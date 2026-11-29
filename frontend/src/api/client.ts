@@ -56,7 +56,8 @@ import type {
   TokenResponse,
   Organization,
   OrganizationCreate,
-  User
+  User,
+  WorkspaceTenant
 } from "../types";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
@@ -178,6 +179,10 @@ export function getCurrentUser(): Promise<User> {
 
 export function getPlatformAdminOverview(): Promise<PlatformAdminOverview> {
   return request<PlatformAdminOverview>("/api/v1/platform-admin/overview");
+}
+
+export function listWorkspaceTenants(signal?: AbortSignal): Promise<WorkspaceTenant[]> {
+  return request<WorkspaceTenant[]>("/api/v1/workspace-tenants", { signal });
 }
 
 export function listCustomers(): Promise<Customer[]> {
