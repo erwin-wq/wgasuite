@@ -1,6 +1,6 @@
 # MT-002.1 Tenant Lifecycle Audit and Architecture
 
-Status: accepted design proposal; no lifecycle feature is implemented by this document.
+Status: accepted design proposal; MT-002.2 foundation implemented in the application afterward.
 
 Date: 2026-11-29
 
@@ -10,6 +10,14 @@ This audit defines the target lifecycle for Google Workspace tenants in WGASuite
 the application does today, identifies unsafe or missing behavior, and supplies contracts for
 MT-002.2 through MT-002.7. It does not change Google Workspace, credentials, Domain-Wide
 Delegation (DWD), database data, or application behavior.
+
+> Implementation note (MT-002.2, 2026-11-29): the lifecycle foundation described here is now
+> implemented as additive connector metadata, centralized pre-credential enforcement, immutable
+> Google customer identity persistence, a revision-bound capability-evidence foundation, and a
+> local Workspace Tenants projection/dashboard. Legacy connectors remain `legacy_unverified`
+> until the existing read-only connection test re-verifies and persists their Google customer ID.
+> Transition operations, staged onboarding/rotation, diagnostics, and removal remain assigned to
+> later MT-002 tasks.
 
 ## Executive summary
 
@@ -464,21 +472,21 @@ smuggled into connector removal.
 
 | Gap | Risk | Severity | Required control | Owner |
 | --- | --- | --- | --- | --- |
-| No lifecycle state or gate | Inactive tenants can still call Google | Critical | Lifecycle field checked before secret access/client creation | MT-002.2/.5 |
-| `Customer.inactive` does not fail closed | Misleading administrative control | High | Define semantics; enforce centrally or decouple label | Product + MT-002.5 |
-| Active credential overwritten in place | Outage or unverifiable tenant rebinding | Critical | Candidate storage, verify, CAS promotion, cleanup outbox | MT-002.4 |
-| Delegated admin edited in place by customer user | Privilege/identity substitution | Critical | Customer-admin-only staged rotation | MT-002.4 |
+| No lifecycle state or gate | Inactive tenants can still call Google | Critical | Lifecycle field checked before secret access/client creation | MT-002.2/.6 |
+| `Customer.inactive` does not fail closed | Misleading administrative control | High | Define semantics; enforce centrally or decouple label | Product + MT-002.2/.6 |
+| Active credential overwritten in place | Outage or unverifiable tenant rebinding | Critical | Candidate storage, verify, CAS promotion, cleanup outbox | MT-002.5 |
+| Delegated admin edited in place by customer user | Privilege/identity substitution | Critical | Customer-admin-only staged rotation | MT-002.2/.5 |
 | Google customer ID not persisted | Domain-based ambiguity and rotation drift | Critical | Server-discovered immutable identity | MT-002.2/.3 |
 | One connection badge for many capabilities | False confidence | High | Per-capability revision-bound evidence | MT-002.2/.3 |
 | Scope lists duplicated/incomplete | Setup failures and excess grants | High | Backend capability/scope manifest | MT-002.3 |
 | No durable draft/cancel | Orphaned configs and candidate secrets | High | Draft expiry and ownership-aware cleanup | MT-002.3 |
-| No disable/disconnect | Unsafe manual offboarding | High | Idempotent explicit transitions | MT-002.5 |
+| No disable/disconnect | Unsafe manual offboarding | High | Idempotent explicit transitions | MT-002.6 |
 | DB cascades differ from secret lifecycle | Data loss plus secret orphaning | Critical | Removal plan, retention policy, outbox | MT-002.6 |
-| External and managed cleanup not explicit | Deleting operator-owned material | Critical | Persist provider ownership | MT-002.4/.6 |
+| External and managed cleanup not explicit | Deleting operator-owned material | Critical | Persist provider ownership | MT-002.5/.6 |
 | No lifecycle dashboard | Stale or failed tenants unnoticed | Medium | Read-model dashboard and filters | MT-002.2 |
 | Stale UI protection lacks uniform abort | Waste and possible transient data mixing | Medium | AbortController plus generation guard | MT-002.2/.7 |
 | Viewer sees operational connector identity | Unnecessary information exposure | Medium | Role-specific response schemas | MT-002.2 |
-| Key-based provider only | Long-lived key burden | High | Research/prototype keyless DWD provider | MT-002.4 |
+| Key-based provider only | Long-lived key burden | High | Research/prototype keyless DWD provider | MT-002.5 |
 
 ## Verification strategy
 
@@ -526,12 +534,12 @@ smuggled into connector removal.
 | --- | --- | --- |
 | MT-002.2 Tenant dashboard and lifecycle foundation | Add aggregate identity, separate lifecycle/health/evidence, centralized gates, projection API/UI; resolve duplicate identity and inactive semantics | Migration/backfill, authorization/state tests, dashboard QA |
 | MT-002.3 Guided onboarding | Server-side drafts, dynamic capability manifest, immutable customer discovery, review/activate, cancel/expiry | Draft cleanup/failure tests and read-only activation acceptance |
-| MT-002.4 Credential and delegated-admin rotation | Candidate provider model, staged verification, CAS promotion, cleanup outbox, admin-only subject rotation; keyless prototype decision | Fault/concurrency tests, ownership proof, rotation acceptance |
-| MT-002.5 Disable, resume, disconnect | Idempotent transitions, pre-secret lifecycle gate, revalidation on resume, external revocation checklist | No-client-on-disabled tests and transition audit evidence |
-| MT-002.6 Permanent removal | Depends on approved retention decisions and MT-002.4/.5; fresh impact manifest, locks, detach/preserve policy, post-commit cleanup | Isolated rollback/cascade tests and unrelated-tenant proof |
+| MT-002.4 Diagnostics and repair guidance | Health history, capability diagnostics, sanitized failure evidence, and operator repair guidance without credential mutation | Failure fixtures, read-only diagnostics acceptance, privacy review |
+| MT-002.5 Credential and delegated-admin rotation | Candidate provider model, staged verification, CAS promotion, cleanup outbox, admin-only subject rotation; keyless prototype decision | Fault/concurrency tests, ownership proof, rotation acceptance |
+| MT-002.6 Disable, resume, disconnect, and removal | Idempotent transitions, revalidation on resume, revocation checklist, and then the approved two-phase removal contract | No-client-on-disabled tests, transition audit evidence, isolated cascade proof |
 | MT-002.7 Hardening and operational acceptance | Cross-flow concurrency, observability, recovery runbooks, browser/security QA | Full regression, failure drills, operational documentation |
 
-MT-002.6 is deliberately blocked until the owner decisions below are recorded. MT-002.2 may start
+The removal portion of MT-002.6 is deliberately blocked until the owner decisions below are recorded. MT-002.2 may start
 with additive fields and fail-closed gates while the other decisions are resolved.
 
 ## Required owner decisions

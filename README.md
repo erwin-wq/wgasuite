@@ -46,6 +46,8 @@ Implemented today:
 - support-access audit events for selected customer, connector, scan and report reads;
 - a read-only Platform Admin overview for platform administrators and support roles;
 - Google Workspace connector configuration metadata and status overview;
+- a Workspace tenant dashboard with independent lifecycle, connection-health, and immutable
+  Google customer identity-verification states;
 - a tenant-scoped file credential provider plus reusable service-account Domain-Wide Delegation
   and explicitly scoped Google API client factories;
 - a real, organization-scoped Admin SDK Directory API connection test with persisted status and

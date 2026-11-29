@@ -7,6 +7,7 @@ from app.models.customer import Customer
 from app.models.customer_membership import CustomerMembership
 from app.models.dread_score import DreadScore
 from app.models.finding import Finding
+from app.models.google_workspace_capability_evidence import GoogleWorkspaceCapabilityEvidence
 from app.models.google_workspace_delegate_confirmation import (
     GoogleWorkspaceDelegateConfirmation,
 )
@@ -40,6 +41,7 @@ __all__ = [
     "DreadScore",
     "Finding",
     "GoogleWorkspaceDelegateConfirmation",
+    "GoogleWorkspaceCapabilityEvidence",
     "GoogleWorkspaceGroupMembershipConfirmation",
     "GoogleWorkspaceOrgUnitCreationConfirmation",
     "GoogleWorkspaceOrgUnitDescriptionConfirmation",

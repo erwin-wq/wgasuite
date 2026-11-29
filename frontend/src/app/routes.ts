@@ -7,6 +7,7 @@ import {
   Globe2,
   LayoutDashboard,
   MailCheck,
+  PanelsTopLeft,
   SearchCheck,
   ShieldCheck,
   UserRoundSearch,
@@ -23,6 +24,7 @@ export type AppRouteId =
   | "orgUnits"
   | "delegations"
   | "connections"
+  | "workspaceTenants"
   | "customers"
   | "organizations"
   | "platform";
@@ -141,6 +143,17 @@ export const appRoutes = {
     group: "settings",
     icon: Cable,
     access: "tenant"
+  },
+  workspaceTenants: {
+    id: "workspaceTenants",
+    path: "/administration/workspace-tenants",
+    title: "Workspace tenants",
+    shortTitle: "Workspace tenants",
+    description: "Review tenant lifecycle, connection health, and verified identity evidence.",
+    breadcrumb: ["Administration", "Workspace tenants"],
+    group: "administration",
+    icon: PanelsTopLeft,
+    access: "authenticated"
   },
   customers: {
     id: "customers",

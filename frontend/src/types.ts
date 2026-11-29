@@ -152,6 +152,13 @@ export interface ConnectorConfig {
   connector_type: "google_workspace";
   auth_method: ConnectorAuthMethod;
   status: ConnectorStatus;
+  lifecycle_state?: WorkspaceTenantLifecycleState;
+  connection_health?: WorkspaceTenantConnectionHealth;
+  identity_verification_status?: "legacy_unverified" | "verified";
+  google_customer_id?: string | null;
+  identity_verified_at?: string | null;
+  last_successful_verification_at?: string | null;
+  last_failed_verification_at?: string | null;
   display_name: string;
   primary_domain: string | null;
   admin_subject_email: string | null;
@@ -748,6 +755,46 @@ export interface PlatformAdminOverview {
   connector_configs: PlatformAdminConnectorSummary[];
   recent_scan_runs: PlatformAdminScanRunSummary[];
   recent_audit_events: PlatformAdminAuditEventSummary[];
+}
+
+export type WorkspaceTenantLifecycleState = "draft" | "active" | "disabled" | "disconnected";
+export type WorkspaceTenantConnectionHealth =
+  | "unknown"
+  | "untested"
+  | "healthy"
+  | "degraded"
+  | "failed"
+  | "stale";
+
+export interface WorkspaceTenantCapabilityEvidence {
+  capability_key: string;
+  status: string;
+  checked_at: string | null;
+  expires_at: string | null;
+  current_revision: boolean;
+}
+
+export interface WorkspaceTenant {
+  id: string;
+  display_name: string;
+  customer_id: string;
+  customer_name: string;
+  customer_status: string;
+  organization_id: string;
+  organization_name: string;
+  lifecycle_state: WorkspaceTenantLifecycleState;
+  connection_health: WorkspaceTenantConnectionHealth;
+  identity_verification_status: "legacy_unverified" | "verified";
+  configured_domain: string | null;
+  verified_primary_domain: string | null;
+  google_customer_id: string | null;
+  delegated_administrator_configured: boolean;
+  credential_ownership: "managed" | "external" | "unconfigured";
+  last_successful_verification_at: string | null;
+  last_failed_verification_at: string | null;
+  last_error_code: string | null;
+  capabilities: WorkspaceTenantCapabilityEvidence[];
+  available_actions: Array<"view_connection" | "test_connection">;
 }
 
 export interface LoginRequest {

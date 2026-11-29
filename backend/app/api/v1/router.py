@@ -160,6 +160,7 @@ from app.schemas.platform_admin import (
 )
 from app.schemas.report import AssessmentReportRead, RiskLevelCounts
 from app.schemas.scan_run import ScanRunRead
+from app.schemas.workspace_tenant import WorkspaceTenantRead
 from app.services.audit import record_audit_event
 from app.services.dread import calculate_dread_score
 from app.services.google_workspace_admin_roles import GoogleWorkspaceAdminRoles
@@ -226,6 +227,7 @@ from app.services.google_workspace_user_status import (
 )
 from app.services.passwords import verify_password
 from app.services.tokens import encode_access_token
+from app.services.workspace_tenants import WorkspaceTenantInventory
 
 api_router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]
@@ -1019,6 +1021,34 @@ def get_organization(
     return organization
 
 
+@api_router.get(
+    "/workspace-tenants",
+    response_model=list[WorkspaceTenantRead],
+    tags=["workspace-tenants"],
+)
+def list_workspace_tenants(
+    db: DbSession,
+    current_user: CurrentUser,
+) -> list[WorkspaceTenantRead]:
+    return WorkspaceTenantInventory(db).list_for_actor(current_user)
+
+
+@api_router.get(
+    "/workspace-tenants/{tenant_id}",
+    response_model=WorkspaceTenantRead,
+    tags=["workspace-tenants"],
+)
+def get_workspace_tenant(
+    tenant_id: UUID,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceTenantRead:
+    tenant = WorkspaceTenantInventory(db).get_for_actor(current_user, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Workspace tenant not found.")
+    return tenant
+
+
 @api_router.post(
     "/organizations/{organization_id}/connector-configs/google-workspace",
     response_model=ConnectorConfigRead,
@@ -1033,7 +1063,9 @@ def upsert_google_workspace_connector_config(
 ) -> ConnectorConfig:
     organization = get_organization_or_404(db, organization_id)
     require_organization_write_access(current_user, organization)
-    if {"credential_provider", "credential_ref"}.intersection(payload.model_fields_set):
+    if {"credential_provider", "credential_ref", "admin_subject_email"}.intersection(
+        payload.model_fields_set
+    ):
         require_customer_admin_access(current_user, organization.customer_id)
     statement = select(ConnectorConfig).where(
         ConnectorConfig.organization_id == organization_id,
@@ -1149,7 +1181,9 @@ def update_connector_config(
 ) -> ConnectorConfig:
     connector_config = get_connector_config_or_404(db, connector_config_id)
     require_connector_config_write_access(current_user, connector_config)
-    if {"credential_provider", "credential_ref"}.intersection(payload.model_fields_set):
+    if {"credential_provider", "credential_ref", "admin_subject_email"}.intersection(
+        payload.model_fields_set
+    ):
         require_connector_config_admin_access(current_user, connector_config)
     update_data = payload.model_dump(exclude_unset=True)
     changed_fields = [

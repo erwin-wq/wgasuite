@@ -14,6 +14,7 @@ describe("typed application routes", () => {
       "/directory/org-units",
       "/gmail/delegations",
       "/settings/connections",
+      "/administration/workspace-tenants",
       "/administration/customers",
       "/administration/organizations",
       "/platform"

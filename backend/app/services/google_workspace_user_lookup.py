@@ -87,7 +87,12 @@ class GoogleWorkspaceUserLookup:
                 )
                 .execute(num_retries=0)
             )
-            return self._to_result(response, normalized_email)
+            result = self._to_result(response, normalized_email)
+            self.client_factory.assert_verified_customer_id(
+                organization_id=organization_id,
+                observed_customer_id=result.customer_id,
+            )
+            return result
         except GoogleWorkspaceError:
             raise
         except HttpError as error:
@@ -139,6 +144,10 @@ class GoogleWorkspaceUserLookup:
             result = self._to_result(response, None)
             if result.id != normalized_id:
                 raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH)
+            self.client_factory.assert_verified_customer_id(
+                organization_id=organization_id,
+                observed_customer_id=result.customer_id,
+            )
             return result
         except GoogleWorkspaceError:
             raise

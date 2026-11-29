@@ -6701,6 +6701,286 @@ h4 {
   }
 }
 
+.workspace-tenants-dashboard {
+  display: grid;
+  gap: var(--density-section-gap);
+  min-width: 0;
+}
+
+.tenant-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  overflow: hidden;
+  background: var(--color-surface-primary);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-xs);
+}
+
+.tenant-summary > div {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--density-panel-padding);
+}
+
+.tenant-summary > div + div {
+  border-left: 1px solid var(--color-border-default);
+}
+
+.tenant-summary dt {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.tenant-summary dd {
+  margin: 0;
+  color: var(--color-text-primary);
+  font-size: var(--font-size-xl);
+  font-weight: var(--font-weight-bold);
+}
+
+.tenant-toolbar {
+  display: grid;
+  grid-template-columns: minmax(15rem, 1fr) minmax(11rem, auto) minmax(11rem, auto) auto;
+  gap: var(--density-inline-gap);
+  align-items: end;
+}
+
+.tenant-toolbar .ui-field,
+.tenant-toolbar .ui-search-field {
+  min-width: 0;
+}
+
+.tenant-inventory-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--density-section-gap);
+  min-width: 0;
+}
+
+.tenant-inventory-layout.detail-open {
+  grid-template-columns: minmax(0, 1fr) minmax(19rem, 24rem);
+}
+
+.tenant-name-button {
+  display: grid;
+  gap: var(--space-1);
+  max-width: 18rem;
+  padding: 0;
+  color: var(--color-text-primary);
+  text-align: left;
+  background: transparent;
+  border: 0;
+}
+
+.tenant-name-button:hover strong {
+  color: var(--color-text-link);
+  text-decoration: underline;
+}
+
+.tenant-name-button span {
+  overflow: hidden;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tenant-table-actions {
+  white-space: nowrap;
+}
+
+.tenant-detail-panel {
+  align-self: start;
+  min-width: 0;
+  padding: var(--density-panel-padding);
+  background: var(--color-surface-primary);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.tenant-detail-heading {
+  display: flex;
+  gap: var(--space-3);
+  align-items: flex-start;
+  justify-content: space-between;
+  padding-bottom: var(--space-4);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.tenant-detail-heading span {
+  color: var(--color-text-tertiary);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  letter-spacing: var(--letter-spacing-label);
+  text-transform: uppercase;
+}
+
+.tenant-detail-heading h2,
+.tenant-detail-heading p {
+  margin: 0;
+}
+
+.tenant-detail-heading h2 {
+  margin-top: var(--space-1);
+  font-size: var(--font-size-lg);
+}
+
+.tenant-detail-heading p {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.tenant-detail-list {
+  display: grid;
+  gap: 0;
+  margin: var(--space-3) 0;
+}
+
+.tenant-detail-list > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 0.8fr) minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.tenant-detail-list dt {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.tenant-detail-list dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+}
+
+.tenant-detail-list dd svg {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+  margin-right: var(--space-1);
+  vertical-align: text-bottom;
+}
+
+.tenant-capabilities {
+  padding: var(--space-4) 0;
+}
+
+.tenant-capabilities h3 {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-md);
+}
+
+.tenant-capabilities h3 svg,
+.tenant-capabilities li > svg {
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  color: var(--color-success-text);
+  flex: 0 0 auto;
+}
+
+.tenant-capabilities p {
+  margin: 0;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.tenant-capabilities ul {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.tenant-capabilities li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+}
+
+.tenant-capabilities li span {
+  display: grid;
+  min-width: 0;
+}
+
+.tenant-capabilities li strong,
+.tenant-capabilities li small {
+  overflow-wrap: anywhere;
+}
+
+.tenant-capabilities li small {
+  color: var(--color-text-secondary);
+}
+
+.tenant-detail-actions {
+  display: grid;
+  gap: var(--space-2);
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--color-border-default);
+}
+
+@media (max-width: 1100px) {
+  .tenant-inventory-layout.detail-open {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tenant-detail-panel {
+    order: -1;
+  }
+}
+
+@media (max-width: 800px) {
+  .tenant-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tenant-summary > div:nth-child(3) {
+    border-left: 0;
+  }
+
+  .tenant-summary > div:nth-child(n + 3) {
+    border-top: 1px solid var(--color-border-default);
+  }
+
+  .tenant-toolbar {
+    grid-template-columns: minmax(0, 1fr) minmax(10rem, 1fr);
+  }
+}
+
+@media (max-width: 520px) {
+  .tenant-summary,
+  .tenant-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tenant-summary > div + div,
+  .tenant-summary > div:nth-child(3) {
+    border-left: 0;
+    border-top: 1px solid var(--color-border-default);
+  }
+
+  .tenant-toolbar > .ui-button,
+  .tenant-detail-actions .ui-button {
+    width: 100%;
+  }
+
+  .tenant-detail-list > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+}
+
 @media print {
   :root,
   body {

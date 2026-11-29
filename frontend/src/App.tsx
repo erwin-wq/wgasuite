@@ -72,6 +72,7 @@ import { DashboardOverview } from "./features/dashboard/DashboardOverview";
 import { CustomerAdministration } from "./features/administration/CustomerAdministration";
 import { OrganizationAdministration } from "./features/administration/OrganizationAdministration";
 import { PlatformAdministration } from "./features/administration/PlatformAdministration";
+import { WorkspaceTenantsDashboard } from "./features/tenants/WorkspaceTenantsDashboard";
 import { AppShell, RouteUnavailable } from "./features/navigation/AppShell";
 import { appRoutes, findRoute, routeList, type AppRouteId } from "./app/routes";
 import type { ActiveSection } from "./features/navigation/AppNavigation";
@@ -1496,7 +1497,19 @@ function App() {
 
 
           <article className={sectionClass("google-workspace", "workspace-admin-panel")}>
-            {currentRoute.id === "connections" ? (
+            {currentRoute.id === "workspaceTenants" ? (
+              <WorkspaceTenantsDashboard
+                key={`workspace-tenants:${tenantEpoch}`}
+                onOpenConnection={(tenant) => {
+                  handleOrganizationContextChange(tenant.organization_id);
+                  navigate(appRoutes.connections.path);
+                }}
+                onTestConnection={async (tenant) => {
+                  const result = await testConnectorConfig(tenant.id);
+                  if (result.status !== "connected") throw new Error(result.message);
+                }}
+              />
+            ) : currentRoute.id === "connections" ? (
               <WorkspaceConnectionOverview
                 organizationId={selectedOrganizationId}
                 organizationName={selectedOrganization?.name ?? null}

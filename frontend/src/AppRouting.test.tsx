@@ -12,7 +12,8 @@ const api = vi.hoisted(() => ({
   getStoredAuthToken: vi.fn(),
   listCustomers: vi.fn(),
   listOrganizationConnectorConfigs: vi.fn(),
-  listOrganizations: vi.fn()
+  listOrganizations: vi.fn(),
+  listWorkspaceTenants: vi.fn()
 }));
 
 vi.mock("./api/client", async () => {
@@ -36,6 +37,7 @@ describe("App URL routing", () => {
     api.listCustomers.mockResolvedValue([{ id: "customer-1", name: "Example Customer", slug: "example", contact_name: null, contact_email: null, status: "active", notes: null, created_at: "2026-11-14T08:00:00Z", updated_at: "2026-11-14T08:00:00Z" }]);
     api.listOrganizations.mockResolvedValue([{ id: "organization-1", customer_id: "customer-1", name: "Example Workspace", description: null, created_at: "2026-11-14T08:00:00Z", updated_at: "2026-11-14T08:00:00Z" }]);
     api.listOrganizationConnectorConfigs.mockResolvedValue([]);
+    api.listWorkspaceTenants.mockResolvedValue([]);
     api.getPlatformAdminOverview.mockResolvedValue({
       counts: { customers: 1, organizations: 1, users: 1, connector_configs: 0, audit_events: 0 },
       customers: [],

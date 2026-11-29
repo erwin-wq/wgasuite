@@ -6,7 +6,8 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import update
+from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.connectors.google_workspace_client import GoogleWorkspaceClientFactory
@@ -16,7 +17,7 @@ from app.connectors.google_workspace_errors import (
     GoogleWorkspaceErrorCode,
     map_google_api_error,
 )
-from app.models import ConnectorConfig, User
+from app.models import ConnectorConfig, GoogleWorkspaceCapabilityEvidence, User
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ class ConnectionTestResult:
     error_category: ErrorCategory | None = None
     retryable: bool = False
     persisted: bool = True
+    verified_customer_id: str | None = None
 
 
 def invalidate_connection_result(connector_config: ConnectorConfig) -> None:
@@ -69,6 +71,8 @@ def invalidate_connection_result(connector_config: ConnectorConfig) -> None:
     connector_config.last_error = None
     connector_config.connection_config_revision += 1
     connector_config.connection_test_generation += 1
+    connector_config.connection_health = "stale"
+    connector_config.identity_verification_status = "legacy_unverified"
 
 
 def categorize_error(code: GoogleWorkspaceErrorCode) -> ErrorCategory:
@@ -116,6 +120,7 @@ class GoogleWorkspaceConnectionTester:
                 service="admin",
                 version="directory_v1",
                 scopes=[DIRECTORY_USER_READONLY_SCOPE],
+                allow_unverified_identity=True,
             )
             response = (
                 google_client.users()
@@ -127,7 +132,8 @@ class GoogleWorkspaceConnectionTester:
                 )
                 .execute(num_retries=0)
             )
-            self._validate_response(response, admin_subject_email)
+            google_customer_id = self._validate_response(response, admin_subject_email)
+            self._validate_identity_binding(connector_config_id, google_customer_id)
             result = ConnectionTestResult(
                 status="connected",
                 tested_at=tested_at,
@@ -135,6 +141,7 @@ class GoogleWorkspaceConnectionTester:
                     "Connected. Google Admin SDK Directory API access was verified with the "
                     "configured delegated administrator."
                 ),
+                verified_customer_id=google_customer_id,
             )
         except GoogleWorkspaceError as error:
             result = self._failure_result(error, tested_at)
@@ -152,13 +159,18 @@ class GoogleWorkspaceConnectionTester:
                             connector_config_id,
                         )
 
-        persisted = self._persist_result(
+        persisted, result = self._persist_result(
             connector_config_id=connector_config_id,
             revision=revision,
             generation=generation,
             result=result,
         )
         if persisted:
+            self._persist_capability_evidence(
+                connector_config_id=connector_config_id,
+                revision=revision,
+                result=result,
+            )
             return result
 
         return ConnectionTestResult(
@@ -197,7 +209,24 @@ class GoogleWorkspaceConnectionTester:
         revision: int,
         generation: int,
         result: ConnectionTestResult,
-    ) -> bool:
+    ) -> tuple[bool, ConnectionTestResult]:
+        values: dict[str, Any] = {
+            "status": result.status,
+            "last_tested_at": result.tested_at,
+            "last_error_code": result.error_code,
+            "last_error": result.message if result.error_code else None,
+            "connection_health": "healthy" if result.status == "connected" else "failed",
+        }
+        if result.status == "connected" and result.verified_customer_id:
+            values.update(
+                lifecycle_state="active",
+                identity_verification_status="verified",
+                google_customer_id=result.verified_customer_id,
+                identity_verified_at=result.tested_at,
+                last_successful_verification_at=result.tested_at,
+            )
+        else:
+            values["last_failed_verification_at"] = result.tested_at
         statement = (
             update(ConnectorConfig)
             .where(
@@ -205,20 +234,42 @@ class GoogleWorkspaceConnectionTester:
                 ConnectorConfig.connection_config_revision == revision,
                 ConnectorConfig.connection_test_generation == generation,
             )
-            .values(
-                status=result.status,
-                last_tested_at=result.tested_at,
-                last_error_code=result.error_code,
-                last_error=result.message if result.error_code else None,
-            )
+            .values(**values)
             .returning(ConnectorConfig.id)
         )
-        persisted_id = self.db.execute(statement).scalar_one_or_none()
-        self.db.commit()
-        return persisted_id is not None
+        try:
+            persisted_id = self.db.execute(statement).scalar_one_or_none()
+            self.db.commit()
+            return persisted_id is not None, result
+        except IntegrityError:
+            self.db.rollback()
+            duplicate_result = self._failure_result(
+                GoogleWorkspaceError(GoogleWorkspaceErrorCode.TENANT_IDENTITY_DUPLICATE),
+                result.tested_at,
+            )
+            fallback = (
+                update(ConnectorConfig)
+                .where(
+                    ConnectorConfig.id == connector_config_id,
+                    ConnectorConfig.connection_config_revision == revision,
+                    ConnectorConfig.connection_test_generation == generation,
+                )
+                .values(
+                    status=duplicate_result.status,
+                    last_tested_at=duplicate_result.tested_at,
+                    last_error_code=duplicate_result.error_code,
+                    last_error=duplicate_result.message,
+                    connection_health="failed",
+                    last_failed_verification_at=duplicate_result.tested_at,
+                )
+                .returning(ConnectorConfig.id)
+            )
+            persisted_id = self.db.execute(fallback).scalar_one_or_none()
+            self.db.commit()
+            return persisted_id is not None, duplicate_result
 
     @staticmethod
-    def _validate_response(response: Any, expected_subject: str | None) -> None:
+    def _validate_response(response: Any, expected_subject: str | None) -> str:
         if not isinstance(response, dict):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_API_ERROR)
         primary_email = response.get("primaryEmail")
@@ -228,6 +279,57 @@ class GoogleWorkspaceConnectionTester:
             or primary_email.casefold() != expected_subject.casefold()
         ):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_SUBJECT_MISMATCH)
+        customer_id = response.get("customerId")
+        if not isinstance(customer_id, str) or not customer_id.strip():
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH)
+        return customer_id.strip()
+
+    def _validate_identity_binding(
+        self,
+        connector_config_id: UUID,
+        google_customer_id: str,
+    ) -> None:
+        connector = self.db.get(ConnectorConfig, connector_config_id)
+        if connector is None:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED)
+        if connector.google_customer_id and connector.google_customer_id != google_customer_id:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH)
+        duplicate_id = self.db.scalar(
+            select(ConnectorConfig.id).where(
+                ConnectorConfig.google_customer_id == google_customer_id,
+                ConnectorConfig.id != connector_config_id,
+            )
+        )
+        if duplicate_id is not None:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.TENANT_IDENTITY_DUPLICATE)
+
+    def _persist_capability_evidence(
+        self,
+        *,
+        connector_config_id: UUID,
+        revision: int,
+        result: ConnectionTestResult,
+    ) -> None:
+        evidence = self.db.scalar(
+            select(GoogleWorkspaceCapabilityEvidence).where(
+                GoogleWorkspaceCapabilityEvidence.connector_config_id == connector_config_id,
+                GoogleWorkspaceCapabilityEvidence.capability_key
+                == "directory.users.get.delegated_admin",
+            )
+        )
+        if evidence is None:
+            evidence = GoogleWorkspaceCapabilityEvidence(
+                connector_config_id=connector_config_id,
+                capability_key="directory.users.get.delegated_admin",
+                config_revision=revision,
+            )
+        evidence.config_revision = revision
+        evidence.status = "verified" if result.status == "connected" else "failed"
+        evidence.checked_at = result.tested_at
+        evidence.expires_at = None
+        evidence.error_code = result.error_code
+        self.db.add(evidence)
+        self.db.commit()
 
     @staticmethod
     def _failure_result(
