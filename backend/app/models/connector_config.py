@@ -4,12 +4,23 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Text, UniqueConstraint, Uuid
+from sqlalchemy import (
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
 
 if TYPE_CHECKING:
+    from app.models.google_workspace_capability_evidence import GoogleWorkspaceCapabilityEvidence
     from app.models.organization import Organization
 
 
@@ -20,6 +31,13 @@ class ConnectorConfig(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "organization_id",
             "connector_type",
             name="uq_connector_configs_organization_type",
+        ),
+        Index(
+            "uq_connector_configs_google_customer_id",
+            "google_customer_id",
+            unique=True,
+            postgresql_where=text("google_customer_id IS NOT NULL"),
+            sqlite_where=text("google_customer_id IS NOT NULL"),
         ),
     )
 
@@ -46,6 +64,34 @@ class ConnectorConfig(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         default="not_configured",
         server_default="not_configured",
         nullable=False,
+    )
+    lifecycle_state: Mapped[str] = mapped_column(
+        String(24),
+        default="draft",
+        server_default="draft",
+        nullable=False,
+    )
+    connection_health: Mapped[str] = mapped_column(
+        String(24),
+        default="untested",
+        server_default="untested",
+        nullable=False,
+    )
+    identity_verification_status: Mapped[str] = mapped_column(
+        String(32),
+        default="legacy_unverified",
+        server_default="legacy_unverified",
+        nullable=False,
+    )
+    google_customer_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    identity_verified_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_successful_verification_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_failed_verification_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     display_name: Mapped[str] = mapped_column(
         String(255),
@@ -82,6 +128,10 @@ class ConnectorConfig(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     )
 
     organization: Mapped["Organization"] = relationship(back_populates="connector_configs")
+    capability_evidence: Mapped[list["GoogleWorkspaceCapabilityEvidence"]] = relationship(
+        back_populates="connector_config",
+        cascade="all, delete-orphan",
+    )
 
     @property
     def credentials_configured(self) -> bool:

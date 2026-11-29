@@ -64,6 +64,7 @@ def connector_config(
     organization_id: UUID,
     *,
     admin_subject_email: str | None = "admin@example.com",
+    google_customer_id: str = "google-customer",
 ) -> ConnectorConfig:
     return ConnectorConfig(
         organization_id=organization_id,
@@ -75,6 +76,10 @@ def connector_config(
         admin_subject_email=admin_subject_email,
         credential_provider="file",
         credential_ref="workspace",
+        lifecycle_state="active",
+        connection_health="healthy",
+        identity_verification_status="verified",
+        google_customer_id=google_customer_id,
     )
 
 
@@ -612,8 +617,8 @@ def create_tenant_data(db: Session) -> tuple[Organization, Organization, User]:
     db.flush()
     db.add_all(
         [
-            connector_config(organization_a.id),
-            connector_config(organization_b.id),
+            connector_config(organization_a.id, google_customer_id="google-customer"),
+            connector_config(organization_b.id, google_customer_id="google-customer-b"),
         ]
     )
     for config in db.new:
@@ -664,6 +669,78 @@ def test_client_factory_enforces_tenant_access_before_credential_resolution(
         )
 
     assert_error_code(error, "organization_access_denied")
+    assert provider.organization_ids == []
+
+
+def test_client_factory_blocks_inactive_customer_before_credential_resolution(
+    db_session: Session,
+) -> None:
+    organization, _, actor = create_tenant_data(db_session)
+    customer = db_session.get(Customer, organization.customer_id)
+    assert customer is not None
+    customer.status = "inactive"
+    db_session.commit()
+    provider = InMemoryCredentialProvider()
+    factory = GoogleWorkspaceClientFactory(
+        db_session,
+        CredentialProviderRegistry([provider]),
+        client_builder=lambda *args, **kwargs: object(),
+    )
+
+    with pytest.raises(GoogleWorkspaceError) as error:
+        factory.for_organization(
+            actor=actor,
+            organization_id=organization.id,
+            service="admin",
+            version="directory_v1",
+            scopes=[DIRECTORY_USER_READONLY_SCOPE],
+        )
+
+    assert_error_code(error, "customer_inactive")
+    assert provider.organization_ids == []
+
+
+@pytest.mark.parametrize(
+    ("lifecycle_state", "identity_status", "customer_id", "expected_code"),
+    [
+        ("disabled", "verified", "google-customer", "tenant_lifecycle_blocked"),
+        ("disconnected", "verified", "google-customer", "tenant_lifecycle_blocked"),
+        ("active", "legacy_unverified", None, "tenant_identity_unverified"),
+    ],
+)
+def test_client_factory_blocks_unavailable_tenant_before_credential_resolution(
+    db_session: Session,
+    lifecycle_state: str,
+    identity_status: str,
+    customer_id: str | None,
+    expected_code: str,
+) -> None:
+    organization, _, actor = create_tenant_data(db_session)
+    connector = db_session.scalar(
+        select(ConnectorConfig).where(ConnectorConfig.organization_id == organization.id)
+    )
+    assert connector is not None
+    connector.lifecycle_state = lifecycle_state
+    connector.identity_verification_status = identity_status
+    connector.google_customer_id = customer_id
+    db_session.commit()
+    provider = InMemoryCredentialProvider()
+    factory = GoogleWorkspaceClientFactory(
+        db_session,
+        CredentialProviderRegistry([provider]),
+        client_builder=lambda *args, **kwargs: object(),
+    )
+
+    with pytest.raises(GoogleWorkspaceError) as error:
+        factory.for_organization(
+            actor=actor,
+            organization_id=organization.id,
+            service="admin",
+            version="directory_v1",
+            scopes=[DIRECTORY_USER_READONLY_SCOPE],
+        )
+
+    assert_error_code(error, expected_code)
     assert provider.organization_ids == []
 
 

@@ -158,7 +158,9 @@ def test_test_endpoint_returns_real_structured_result_and_audits_attempt(
 ) -> None:
     organization = create_organization(client, auth_headers)
     connector_config = create_google_workspace_config(client, auth_headers, organization["id"])
-    google_client = FakeGoogleClient({"primaryEmail": "admin@example.local"})
+    google_client = FakeGoogleClient(
+        {"primaryEmail": "admin@example.local", "customerId": "safe-customer-id"}
+    )
     client_factory = FakeClientFactory(google_client)
 
     with patch(

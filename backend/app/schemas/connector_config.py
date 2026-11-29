@@ -18,6 +18,9 @@ ConnectorStatus = Literal[
 ]
 CredentialProviderInputName = Literal["file"]
 CredentialProviderName = Literal["file", "managed_file"]
+TenantLifecycleState = Literal["draft", "active", "disabled", "disconnected"]
+ConnectionHealth = Literal["unknown", "untested", "healthy", "degraded", "failed", "stale"]
+IdentityVerificationStatus = Literal["legacy_unverified", "verified"]
 
 
 class ConnectorConfigCreate(BaseModel):
@@ -58,6 +61,13 @@ class ConnectorConfigRead(BaseModel):
     connector_type: ConnectorType
     auth_method: ConnectorAuthMethod
     status: ConnectorStatus
+    lifecycle_state: TenantLifecycleState
+    connection_health: ConnectionHealth
+    identity_verification_status: IdentityVerificationStatus
+    google_customer_id: str | None
+    identity_verified_at: datetime | None
+    last_successful_verification_at: datetime | None
+    last_failed_verification_at: datetime | None
     display_name: str
     primary_domain: str | None
     admin_subject_email: str | None

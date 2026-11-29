@@ -126,6 +126,7 @@ def test_connection_probe_uses_exact_directory_request_and_persists_success(
             "service": "admin",
             "version": "directory_v1",
             "scopes": [DIRECTORY_USER_READONLY_SCOPE],
+            "allow_unverified_identity": True,
         }
     ]
     assert client.users_resource.get_kwargs == {
@@ -239,7 +240,9 @@ def test_connection_probe_rejects_unexpected_google_subject(
     db_session: Session,
 ) -> None:
     connector, actor = create_connector(db_session)
-    client = FakeGoogleClient({"primaryEmail": "different@example.com"})
+    client = FakeGoogleClient(
+        {"primaryEmail": "different@example.com", "customerId": "safe-customer-id"}
+    )
 
     result = GoogleWorkspaceConnectionTester(db_session, FakeClientFactory(client)).test(
         actor=actor,
@@ -249,6 +252,73 @@ def test_connection_probe_rejects_unexpected_google_subject(
     assert result.status == "connection_failed"
     assert result.error_code == "google_subject_mismatch"
     assert "different@example.com" not in result.message
+
+
+def test_connection_probe_rejects_duplicate_verified_google_customer_identity(
+    db_session: Session,
+) -> None:
+    first, actor = create_connector(db_session)
+    second, _ = create_connector(db_session)
+    first_result = GoogleWorkspaceConnectionTester(
+        db_session,
+        FakeClientFactory(
+            FakeGoogleClient(
+                {
+                    "id": "first-admin-id",
+                    "primaryEmail": "admin@example.com",
+                    "customerId": "C-duplicate-safe",
+                }
+            )
+        ),
+    ).test(actor=actor, connector_config=first)
+
+    second_result = GoogleWorkspaceConnectionTester(
+        db_session,
+        FakeClientFactory(
+            FakeGoogleClient(
+                {
+                    "id": "second-admin-id",
+                    "primaryEmail": "admin@example.com",
+                    "customerId": "C-duplicate-safe",
+                }
+            )
+        ),
+    ).test(actor=actor, connector_config=second)
+
+    assert first_result.status == "connected"
+    assert second_result.status == "connection_failed"
+    assert second_result.error_code == "tenant_identity_duplicate"
+    assert str(first.id) not in second_result.message
+    db_session.refresh(second)
+    assert second.google_customer_id is None
+    assert second.identity_verification_status == "legacy_unverified"
+
+
+def test_connection_probe_rejects_changed_immutable_google_customer_identity(
+    db_session: Session,
+) -> None:
+    connector, actor = create_connector(db_session)
+    connector.google_customer_id = "C-original"
+    connector.identity_verification_status = "verified"
+    db_session.commit()
+
+    result = GoogleWorkspaceConnectionTester(
+        db_session,
+        FakeClientFactory(
+            FakeGoogleClient(
+                {
+                    "id": "admin-id",
+                    "primaryEmail": "admin@example.com",
+                    "customerId": "C-different",
+                }
+            )
+        ),
+    ).test(actor=actor, connector_config=connector)
+
+    assert result.status == "connection_failed"
+    assert result.error_code == "google_tenant_mismatch"
+    db_session.refresh(connector)
+    assert connector.google_customer_id == "C-original"
 
 
 def test_slow_result_does_not_overwrite_newer_configuration(
@@ -273,7 +343,7 @@ def test_slow_result_does_not_overwrite_newer_configuration(
         db_session.commit()
 
     client = FakeGoogleClient(
-        {"primaryEmail": "admin@example.com"},
+        {"primaryEmail": "admin@example.com", "customerId": "safe-customer-id"},
         on_execute=change_configuration,
     )
 
@@ -305,7 +375,7 @@ def test_older_concurrent_test_does_not_overwrite_newer_generation(
         db_session.commit()
 
     client = FakeGoogleClient(
-        {"primaryEmail": "admin@example.com"},
+        {"primaryEmail": "admin@example.com", "customerId": "safe-customer-id"},
         on_execute=start_newer_test,
     )
 

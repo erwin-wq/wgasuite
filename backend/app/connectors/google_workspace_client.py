@@ -28,7 +28,7 @@ from app.connectors.google_workspace_errors import (
     map_google_api_error,
 )
 from app.core.config import get_settings
-from app.models import ConnectorConfig, Organization, User
+from app.models import ConnectorConfig, Customer, Organization, User
 
 logger = logging.getLogger(__name__)
 GoogleClientBuilder = Callable[..., Any]
@@ -91,20 +91,14 @@ class GoogleWorkspaceClientFactory:
         service: str,
         version: str,
         scopes: Sequence[str],
+        allow_unverified_identity: bool = False,
     ) -> Any:
-        organization = self.db.get(Organization, organization_id)
-        if organization is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_NOT_FOUND)
-        if not user_can_operate_customer_connector(actor, organization.customer_id):
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED)
-
-        statement = select(ConnectorConfig).where(
-            ConnectorConfig.organization_id == organization_id,
-            ConnectorConfig.connector_type == "google_workspace",
+        _, connector_config = self._require_tenant_context(
+            actor=actor,
+            organization_id=organization_id,
+            require_admin=False,
+            allow_unverified_identity=allow_unverified_identity,
         )
-        connector_config = self.db.scalar(statement)
-        if connector_config is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED)
 
         credentials, normalized_scopes = self.credential_factory.create(connector_config, scopes)
         logger.info(
@@ -151,21 +145,14 @@ class GoogleWorkspaceClientFactory:
     ) -> Any:
         """Build a fixed Gmail delegate client for one Directory-verified mailbox owner."""
 
-        organization = self.db.get(Organization, organization_id)
-        if organization is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_NOT_FOUND)
-        if not user_can_admin_customer(actor, organization.customer_id):
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED)
         if not owner.google_user_id or not owner.customer_id:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH)
-
-        statement = select(ConnectorConfig).where(
-            ConnectorConfig.organization_id == organization_id,
-            ConnectorConfig.connector_type == "google_workspace",
+        _, connector_config = self._require_tenant_context(
+            actor=actor,
+            organization_id=organization_id,
+            require_admin=True,
         )
-        connector_config = self.db.scalar(statement)
-        if connector_config is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED)
+        self._require_matching_customer_id(connector_config, owner.customer_id)
 
         credentials, normalized_scopes = self.credential_factory.create_for_gmail_mailbox_owner(
             connector_config,
@@ -216,26 +203,13 @@ class GoogleWorkspaceClientFactory:
     ) -> Any:
         """Build an authorized, operation-scoped Directory groups client."""
 
-        organization = self.db.get(Organization, organization_id)
-        if organization is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_NOT_FOUND)
         requested_scopes = normalize_scopes(scopes)
         is_membership_write = requested_scopes == (DIRECTORY_GROUP_MEMBER_SCOPE,)
-        authorized = (
-            user_can_admin_customer(actor, organization.customer_id)
-            if is_membership_write
-            else user_can_operate_customer_connector(actor, organization.customer_id)
+        _, connector_config = self._require_tenant_context(
+            actor=actor,
+            organization_id=organization_id,
+            require_admin=is_membership_write,
         )
-        if not authorized:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED)
-        connector_config = self.db.scalar(
-            select(ConnectorConfig).where(
-                ConnectorConfig.organization_id == organization_id,
-                ConnectorConfig.connector_type == "google_workspace",
-            )
-        )
-        if connector_config is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED)
         credentials, normalized_scopes = self.credential_factory.create_for_directory_groups(
             connector_config, scopes
         )
@@ -279,26 +253,13 @@ class GoogleWorkspaceClientFactory:
     ) -> Any:
         """Build an authorized, operation-scoped Directory users client."""
 
-        organization = self.db.get(Organization, organization_id)
-        if organization is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_NOT_FOUND)
         requested_scopes = normalize_scopes(scopes)
         is_user_write = requested_scopes == (DIRECTORY_USER_WRITE_SCOPE,)
-        authorized = (
-            user_can_admin_customer(actor, organization.customer_id)
-            if is_user_write
-            else user_can_operate_customer_connector(actor, organization.customer_id)
+        _, connector_config = self._require_tenant_context(
+            actor=actor,
+            organization_id=organization_id,
+            require_admin=is_user_write,
         )
-        if not authorized:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED)
-        connector_config = self.db.scalar(
-            select(ConnectorConfig).where(
-                ConnectorConfig.organization_id == organization_id,
-                ConnectorConfig.connector_type == "google_workspace",
-            )
-        )
-        if connector_config is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED)
         credentials, normalized_scopes = self.credential_factory.create_for_directory_users(
             connector_config, scopes
         )
@@ -342,19 +303,11 @@ class GoogleWorkspaceClientFactory:
     ) -> Any:
         """Build a fresh, read-only Directory organizational-units client."""
 
-        organization = self.db.get(Organization, organization_id)
-        if organization is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_NOT_FOUND)
-        if not user_can_operate_customer_connector(actor, organization.customer_id):
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED)
-        connector_config = self.db.scalar(
-            select(ConnectorConfig).where(
-                ConnectorConfig.organization_id == organization_id,
-                ConnectorConfig.connector_type == "google_workspace",
-            )
+        _, connector_config = self._require_tenant_context(
+            actor=actor,
+            organization_id=organization_id,
+            require_admin=False,
         )
-        if connector_config is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED)
         credentials, normalized_scopes = self.credential_factory.create_for_directory_orgunits(
             connector_config, scopes
         )
@@ -398,19 +351,11 @@ class GoogleWorkspaceClientFactory:
     ) -> Any:
         """Build a fresh, least-privilege Directory domains client."""
 
-        organization = self.db.get(Organization, organization_id)
-        if organization is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_NOT_FOUND)
-        if not user_can_operate_customer_connector(actor, organization.customer_id):
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED)
-        connector_config = self.db.scalar(
-            select(ConnectorConfig).where(
-                ConnectorConfig.organization_id == organization_id,
-                ConnectorConfig.connector_type == "google_workspace",
-            )
+        _, connector_config = self._require_tenant_context(
+            actor=actor,
+            organization_id=organization_id,
+            require_admin=False,
         )
-        if connector_config is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED)
         credentials, normalized_scopes = self.credential_factory.create_for_directory_domains(
             connector_config, scopes
         )
@@ -454,19 +399,11 @@ class GoogleWorkspaceClientFactory:
     ) -> Any:
         """Build a fresh, least-privilege Directory role-management client."""
 
-        organization = self.db.get(Organization, organization_id)
-        if organization is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_NOT_FOUND)
-        if not user_can_operate_customer_connector(actor, organization.customer_id):
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED)
-        connector_config = self.db.scalar(
-            select(ConnectorConfig).where(
-                ConnectorConfig.organization_id == organization_id,
-                ConnectorConfig.connector_type == "google_workspace",
-            )
+        _, connector_config = self._require_tenant_context(
+            actor=actor,
+            organization_id=organization_id,
+            require_admin=False,
         )
-        if connector_config is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED)
         credentials, normalized_scopes = (
             self.credential_factory.create_for_directory_role_management(connector_config, scopes)
         )
@@ -501,3 +438,59 @@ class GoogleWorkspaceClientFactory:
                 connector_config.id,
             )
             raise map_google_api_error(error) from None
+
+    def _require_tenant_context(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        require_admin: bool,
+        allow_unverified_identity: bool = False,
+    ) -> tuple[Organization, ConnectorConfig]:
+        """Fail closed before any credential lookup or Google client construction."""
+
+        organization = self.db.get(Organization, organization_id)
+        if organization is None:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_NOT_FOUND)
+        authorized = (
+            user_can_admin_customer(actor, organization.customer_id)
+            if require_admin
+            else user_can_operate_customer_connector(actor, organization.customer_id)
+        )
+        if not authorized:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED)
+
+        customer = (
+            self.db.get(Customer, organization.customer_id)
+            if organization.customer_id is not None
+            else None
+        )
+        if customer is None or customer.status != "active":
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CUSTOMER_INACTIVE)
+
+        connector_config = self.db.scalar(
+            select(ConnectorConfig).where(
+                ConnectorConfig.organization_id == organization_id,
+                ConnectorConfig.connector_type == "google_workspace",
+            )
+        )
+        if connector_config is None:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED)
+
+        allowed_states = {"draft", "active"} if allow_unverified_identity else {"active"}
+        if connector_config.lifecycle_state not in allowed_states:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.TENANT_LIFECYCLE_BLOCKED)
+        if not allow_unverified_identity and (
+            connector_config.identity_verification_status != "verified"
+            or not connector_config.google_customer_id
+        ):
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.TENANT_IDENTITY_UNVERIFIED)
+        return organization, connector_config
+
+    @staticmethod
+    def _require_matching_customer_id(
+        connector_config: ConnectorConfig,
+        observed_customer_id: str,
+    ) -> None:
+        if connector_config.google_customer_id != observed_customer_id:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH)

@@ -23,6 +23,10 @@ RATE_LIMIT_REASONS = frozenset({"quotaExceeded", "rateLimitExceeded", "userRateL
 
 
 class GoogleWorkspaceErrorCode(StrEnum):
+    CUSTOMER_INACTIVE = "customer_inactive"
+    TENANT_LIFECYCLE_BLOCKED = "tenant_lifecycle_blocked"
+    TENANT_IDENTITY_UNVERIFIED = "tenant_identity_unverified"
+    TENANT_IDENTITY_DUPLICATE = "tenant_identity_duplicate"
     CONNECTOR_NOT_CONFIGURED = "connector_not_configured"
     CREDENTIAL_REFERENCE_MISSING = "credential_reference_missing"
     CREDENTIALS_NOT_FOUND = "credentials_not_found"
@@ -138,6 +142,18 @@ class GoogleWorkspaceErrorCode(StrEnum):
 
 
 SAFE_ERROR_MESSAGES = {
+    GoogleWorkspaceErrorCode.CUSTOMER_INACTIVE: (
+        "Google Workspace operations are disabled while this customer is inactive."
+    ),
+    GoogleWorkspaceErrorCode.TENANT_LIFECYCLE_BLOCKED: (
+        "Google Workspace operations are not allowed in the tenant's current lifecycle state."
+    ),
+    GoogleWorkspaceErrorCode.TENANT_IDENTITY_UNVERIFIED: (
+        "The connector must verify its immutable Google customer identity before use."
+    ),
+    GoogleWorkspaceErrorCode.TENANT_IDENTITY_DUPLICATE: (
+        "That Google Workspace tenant is already connected to this installation."
+    ),
     GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED: (
         "Google Workspace connector metadata is incomplete or not configured."
     ),
