@@ -87,7 +87,9 @@ describe("WorkspaceTenantsDashboard", () => {
       />
     );
 
-    await user.click(await screen.findByRole("button", { name: "View details for Legacy Workspace" }));
+    await user.click(
+      await screen.findByRole("button", { name: /^View details for Legacy Workspace/ })
+    );
     const detail = screen.getByLabelText("Legacy Workspace details");
     expect(detail).toHaveTextContent("Restricted or unavailable");
     expect(detail).toHaveTextContent("No revision-bound capability evidence");
@@ -106,7 +108,9 @@ describe("WorkspaceTenantsDashboard", () => {
       />
     );
 
-    await user.click(await screen.findByRole("button", { name: "View details for Primary Workspace" }));
+    await user.click(
+      await screen.findByRole("button", { name: /^View details for Primary Workspace/ })
+    );
     await user.click(screen.getByRole("button", { name: "Test connection" }));
 
     await waitFor(() => expect(testConnection).toHaveBeenCalledTimes(1));

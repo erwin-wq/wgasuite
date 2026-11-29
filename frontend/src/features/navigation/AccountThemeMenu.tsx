@@ -74,12 +74,12 @@ export function AccountThemeMenu({
         variant="secondary"
         size="sm"
         className="account-menu-trigger"
-        aria-label={`Account and appearance for ${fullName}`}
         aria-haspopup="menu"
         aria-expanded={isOpen}
         aria-controls={isOpen ? "account-theme-menu" : undefined}
         onClick={() => setIsOpen((current) => !current)}
       >
+        <span className="sr-only">Account and appearance for</span>
         <UserRound aria-hidden="true" />
         <span className="account-summary">
           <span>{fullName}</span>

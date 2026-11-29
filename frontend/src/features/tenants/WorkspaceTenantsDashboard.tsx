@@ -159,8 +159,8 @@ export function WorkspaceTenantsDashboard({
           type="button"
           className="tenant-name-button"
           onClick={() => setSelectedId(tenant.id)}
-          aria-label={`View details for ${tenant.display_name}`}
         >
+          <span className="sr-only">View details for</span>
           <strong>{tenant.display_name}</strong>
           <span>{tenant.organization_name}</span>
         </button>
