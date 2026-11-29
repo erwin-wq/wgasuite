@@ -7,6 +7,10 @@ de echte API-operaties omvatten read-only connectietests, gepagineerde user-dire
 user/alias lookup, bewaakte Gmail mailboxdelegatie en bewaakte Google Groups direct-membership
 changes, plus bewaakte user suspension/reactivation.
 
+De voorgestelde tenant-lifecyclearchitectuur, huidige gaps en beslispunten staan in
+[MT-002_TENANT_LIFECYCLE_ARCHITECTURE.md](MT-002_TENANT_LIFECYCLE_ARCHITECTURE.md). Dit is een
+ontwerpdocument; de lifecyclefuncties daarin zijn nog niet geïmplementeerd.
+
 ## Overzicht
 
 De applicatie bestaat uit een FastAPI backend, PostgreSQL database en React/Vite frontend. Alembic beheert schemawijzigingen. Docker Compose verbindt de services in development.
