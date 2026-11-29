@@ -40,4 +40,3 @@ class WorkspaceTenantRead(BaseModel):
     last_error_code: str | None
     capabilities: list[WorkspaceTenantCapabilityEvidenceRead]
     available_actions: list[Literal["view_connection", "test_connection"]]
-

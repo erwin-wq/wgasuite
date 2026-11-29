@@ -15,7 +15,13 @@ from app.connectors.google_workspace_errors import (
     GoogleWorkspaceError,
     GoogleWorkspaceErrorCode,
 )
-from app.models import ConnectorConfig, Customer, Organization, User
+from app.models import (
+    ConnectorConfig,
+    Customer,
+    GoogleWorkspaceCapabilityEvidence,
+    Organization,
+    User,
+)
 from app.services.google_workspace_connection import (
     DIRECTORY_USER_READONLY_SCOPE,
     GoogleWorkspaceConnectionTester,
@@ -146,6 +152,15 @@ def test_connection_probe_uses_exact_directory_request_and_persists_success(
     assert connector.last_tested_at is not None
     assert connector.last_error_code is None
     assert connector.last_error is None
+    evidence = db_session.scalar(
+        select(GoogleWorkspaceCapabilityEvidence).where(
+            GoogleWorkspaceCapabilityEvidence.connector_config_id == connector.id
+        )
+    )
+    assert evidence is not None
+    assert evidence.capability_key == "directory.users.get.delegated_admin"
+    assert evidence.status == "verified"
+    assert evidence.config_revision == connector.connection_config_revision
 
 
 @pytest.mark.parametrize(

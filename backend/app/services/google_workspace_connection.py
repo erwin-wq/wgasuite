@@ -17,7 +17,7 @@ from app.connectors.google_workspace_errors import (
     GoogleWorkspaceErrorCode,
     map_google_api_error,
 )
-from app.models import ConnectorConfig, User
+from app.models import ConnectorConfig, GoogleWorkspaceCapabilityEvidence, User
 
 logger = logging.getLogger(__name__)
 
@@ -166,6 +166,11 @@ class GoogleWorkspaceConnectionTester:
             result=result,
         )
         if persisted:
+            self._persist_capability_evidence(
+                connector_config_id=connector_config_id,
+                revision=revision,
+                result=result,
+            )
             return result
 
         return ConnectionTestResult(
@@ -297,6 +302,34 @@ class GoogleWorkspaceConnectionTester:
         )
         if duplicate_id is not None:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.TENANT_IDENTITY_DUPLICATE)
+
+    def _persist_capability_evidence(
+        self,
+        *,
+        connector_config_id: UUID,
+        revision: int,
+        result: ConnectionTestResult,
+    ) -> None:
+        evidence = self.db.scalar(
+            select(GoogleWorkspaceCapabilityEvidence).where(
+                GoogleWorkspaceCapabilityEvidence.connector_config_id == connector_config_id,
+                GoogleWorkspaceCapabilityEvidence.capability_key
+                == "directory.users.get.delegated_admin",
+            )
+        )
+        if evidence is None:
+            evidence = GoogleWorkspaceCapabilityEvidence(
+                connector_config_id=connector_config_id,
+                capability_key="directory.users.get.delegated_admin",
+                config_revision=revision,
+            )
+        evidence.config_revision = revision
+        evidence.status = "verified" if result.status == "connected" else "failed"
+        evidence.checked_at = result.tested_at
+        evidence.expires_at = None
+        evidence.error_code = result.error_code
+        self.db.add(evidence)
+        self.db.commit()
 
     @staticmethod
     def _failure_result(
