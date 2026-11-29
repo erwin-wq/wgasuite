@@ -26,6 +26,17 @@ automatically:
    WGASuite deliberately does not enforce the optional primary-domain suffix.
 5. Explicitly click **Test connection**. Tests never run on load or while saving credentials.
 
+The connector stores Google's immutable customer ID only after that read-only probe returns it for
+the configured delegated administrator. Older connectors are shown as **legacy unverified** after
+migration and cannot construct ordinary Google clients until the probe succeeds. A customer marked
+inactive, or a connector in a disabled or disconnected lifecycle state, is rejected before
+credential resolution. One verified Google customer ID cannot be attached to multiple connectors.
+
+The **Workspace tenants** page is a bounded local projection of lifecycle, connection health,
+identity verification, and revision-bound capability evidence. Loading it never calls Google or
+resolves credentials. It omits credential references and delegated-administrator addresses, and
+minimizes operational identity fields according to the viewer's role.
+
 Reopening the organization restores safe configuration metadata, current status, last test time,
 and any sanitized error. It never restores or reveals credential content.
 
