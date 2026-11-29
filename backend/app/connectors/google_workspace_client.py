@@ -487,6 +487,29 @@ class GoogleWorkspaceClientFactory:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.TENANT_IDENTITY_UNVERIFIED)
         return organization, connector_config
 
+    def assert_verified_customer_id(
+        self,
+        *,
+        organization_id: UUID,
+        observed_customer_id: str,
+    ) -> None:
+        """Bind authoritative Google responses to the persisted immutable tenant identity."""
+
+        connector_config = self.db.scalar(
+            select(ConnectorConfig).where(
+                ConnectorConfig.organization_id == organization_id,
+                ConnectorConfig.connector_type == "google_workspace",
+            )
+        )
+        if connector_config is None:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED)
+        if (
+            connector_config.identity_verification_status != "verified"
+            or not connector_config.google_customer_id
+        ):
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.TENANT_IDENTITY_UNVERIFIED)
+        self._require_matching_customer_id(connector_config, observed_customer_id)
+
     @staticmethod
     def _require_matching_customer_id(
         connector_config: ConnectorConfig,

@@ -71,6 +71,9 @@ class FakeClientFactory:
             raise self.client_or_error
         return self.client_or_error
 
+    def assert_verified_customer_id(self, **kwargs: Any) -> None:
+        return None
+
 
 def create_connector(db: Session) -> tuple[ConnectorConfig, User]:
     customer = Customer(name="Connection Test Customer", slug=f"connection-{uuid4().hex}")

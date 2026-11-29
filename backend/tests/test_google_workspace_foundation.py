@@ -744,6 +744,29 @@ def test_client_factory_blocks_unavailable_tenant_before_credential_resolution(
     assert provider.organization_ids == []
 
 
+def test_client_factory_binds_live_identity_to_persisted_google_customer(
+    db_session: Session,
+) -> None:
+    organization, _, _ = create_tenant_data(db_session)
+    factory = GoogleWorkspaceClientFactory(
+        db_session,
+        CredentialProviderRegistry([InMemoryCredentialProvider()]),
+        client_builder=lambda *args, **kwargs: object(),
+    )
+
+    factory.assert_verified_customer_id(
+        organization_id=organization.id,
+        observed_customer_id="google-customer",
+    )
+    with pytest.raises(GoogleWorkspaceError) as error:
+        factory.assert_verified_customer_id(
+            organization_id=organization.id,
+            observed_customer_id="different-google-customer",
+        )
+
+    assert_error_code(error, "google_tenant_mismatch")
+
+
 def test_client_factory_uses_requested_service_version_scopes_and_fresh_clients(
     db_session: Session,
 ) -> None:
