@@ -4,6 +4,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -176,13 +177,49 @@ class ManagedCredentialStore:
                     pass
                 os.close(directory_descriptor)
 
+    def load(self, owner_id: object) -> dict[str, Any]:
+        credential_path = (
+            self.root_directory / str(owner_id) / f"{MANAGED_CREDENTIAL_REFERENCE}.json"
+        )
+        owner_directory = credential_path.parent
+        try:
+            if owner_directory.is_symlink() or credential_path.is_symlink():
+                raise OSError
+            resolved = credential_path.resolve()
+            if resolved.parent != owner_directory.resolve() or resolved.stat().st_size > 1_048_576:
+                raise OSError
+            value = json.loads(resolved.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            raise CredentialImportError(
+                "candidate_credential_unavailable", "The credential candidate is unavailable."
+            ) from None
+        if not isinstance(value, dict):
+            raise CredentialImportError(
+                "candidate_credential_unavailable", "The credential candidate is unavailable."
+            )
+        return value
+
+    def remove(self, owner_id: object) -> None:
+        owner_directory = self.root_directory / str(owner_id)
+        try:
+            if (
+                owner_directory.is_symlink()
+                or owner_directory.resolve().parent != self.root_directory.resolve()
+            ):
+                raise OSError
+            if owner_directory.exists():
+                shutil.rmtree(owner_directory)
+        except OSError:
+            raise CredentialImportError(
+                "storage_cleanup_failed",
+                "The managed credential candidate could not be removed safely.",
+            ) from None
+
     @staticmethod
     def _prepare_directory(directory: Path) -> None:
         try:
             if directory.is_symlink():
-                raise CredentialImportError(
-                    "storage_error", "Credential storage is unavailable."
-                )
+                raise CredentialImportError("storage_error", "Credential storage is unavailable.")
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(directory, 0o700)
         except OSError:

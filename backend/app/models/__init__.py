@@ -29,6 +29,7 @@ from app.models.google_workspace_user_status_confirmation import (
 from app.models.organization import Organization
 from app.models.scan_run import ScanRun
 from app.models.user import User
+from app.models.workspace_onboarding_draft import WorkspaceOnboardingDraft
 
 __all__ = [
     "Assessment",
@@ -50,4 +51,5 @@ __all__ = [
     "Organization",
     "ScanRun",
     "User",
+    "WorkspaceOnboardingDraft",
 ]

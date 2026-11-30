@@ -160,6 +160,16 @@ from app.schemas.platform_admin import (
 )
 from app.schemas.report import AssessmentReportRead, RiskLevelCounts
 from app.schemas.scan_run import ScanRunRead
+from app.schemas.workspace_onboarding import (
+    WorkspaceOnboardingActivationRead,
+    WorkspaceOnboardingDraftCreate,
+    WorkspaceOnboardingDraftRead,
+    WorkspaceOnboardingDraftUpdate,
+    WorkspaceOnboardingExternalCredentialRequest,
+    WorkspaceOnboardingManifestRead,
+    WorkspaceOnboardingRevisionRequest,
+    WorkspaceOnboardingVerificationRead,
+)
 from app.schemas.workspace_tenant import WorkspaceTenantRead
 from app.services.audit import record_audit_event
 from app.services.dread import calculate_dread_score
@@ -227,6 +237,11 @@ from app.services.google_workspace_user_status import (
 )
 from app.services.passwords import verify_password
 from app.services.tokens import encode_access_token
+from app.services.workspace_onboarding import (
+    OnboardingError,
+    WorkspaceOnboardingService,
+    onboarding_manifest,
+)
 from app.services.workspace_tenants import WorkspaceTenantInventory
 
 api_router = APIRouter()
@@ -1049,6 +1064,227 @@ def get_workspace_tenant(
     return tenant
 
 
+def _onboarding_error(error: OnboardingError) -> HTTPException:
+    return HTTPException(
+        status_code=error.status_code,
+        detail={"code": error.code, "message": error.message},
+    )
+
+
+@api_router.get(
+    "/workspace-onboarding/manifest",
+    response_model=WorkspaceOnboardingManifestRead,
+    tags=["workspace-onboarding"],
+)
+def get_workspace_onboarding_manifest(_current_user: CurrentUser) -> dict[str, Any]:
+    return onboarding_manifest()
+
+
+@api_router.get(
+    "/workspace-onboarding/drafts",
+    response_model=list[WorkspaceOnboardingDraftRead],
+    tags=["workspace-onboarding"],
+)
+def list_workspace_onboarding_drafts(
+    db: DbSession, current_user: CurrentUser
+) -> list[dict[str, Any]]:
+    service = WorkspaceOnboardingService(db)
+    return [service.read(draft) for draft in service.list(current_user)]
+
+
+@api_router.post(
+    "/workspace-onboarding/drafts",
+    response_model=WorkspaceOnboardingDraftRead,
+    status_code=status.HTTP_201_CREATED,
+    tags=["workspace-onboarding"],
+)
+def create_workspace_onboarding_draft(
+    payload: WorkspaceOnboardingDraftCreate, db: DbSession, current_user: CurrentUser
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        draft = service.create(current_user, payload)
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action="workspace_tenant.onboarding_draft_created",
+        object_type="workspace_onboarding_draft",
+        object_id=draft.id,
+        customer_id=draft.customer_id,
+        metadata={"setup_path": draft.setup_path},
+    )
+    return service.read(draft)
+
+
+@api_router.get(
+    "/workspace-onboarding/drafts/{draft_id}",
+    response_model=WorkspaceOnboardingDraftRead,
+    tags=["workspace-onboarding"],
+)
+def get_workspace_onboarding_draft(
+    draft_id: UUID, db: DbSession, current_user: CurrentUser
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        return service.read(service._require_owned(current_user, draft_id))
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+
+
+@api_router.patch(
+    "/workspace-onboarding/drafts/{draft_id}",
+    response_model=WorkspaceOnboardingDraftRead,
+    tags=["workspace-onboarding"],
+)
+def update_workspace_onboarding_draft(
+    draft_id: UUID,
+    payload: WorkspaceOnboardingDraftUpdate,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        return service.read(service.update(current_user, draft_id, payload))
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+
+
+@api_router.post(
+    "/workspace-onboarding/drafts/{draft_id}/credentials/managed",
+    response_model=WorkspaceOnboardingDraftRead,
+    tags=["workspace-onboarding"],
+)
+async def import_workspace_onboarding_credential(
+    draft_id: UUID,
+    request: Request,
+    db: DbSession,
+    current_user: CurrentUser,
+    revision: int = Query(..., ge=1),
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        raw = await read_credential_request(
+            request, get_settings().google_workspace_credential_max_bytes
+        )
+        return service.read(service.import_managed(current_user, draft_id, revision, raw))
+    except CredentialImportError as error:
+        raise HTTPException(
+            status_code=400, detail={"code": error.code, "message": error.message}
+        ) from None
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+
+
+@api_router.post(
+    "/workspace-onboarding/drafts/{draft_id}/credentials/external",
+    response_model=WorkspaceOnboardingDraftRead,
+    tags=["workspace-onboarding"],
+)
+def select_workspace_onboarding_external_credential(
+    draft_id: UUID,
+    payload: WorkspaceOnboardingExternalCredentialRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        return service.read(
+            service.select_external(
+                current_user, draft_id, payload.revision, payload.credential_ref
+            )
+        )
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+
+
+@api_router.post(
+    "/workspace-onboarding/drafts/{draft_id}/verify",
+    response_model=WorkspaceOnboardingVerificationRead,
+    tags=["workspace-onboarding"],
+)
+def verify_workspace_onboarding_draft(
+    draft_id: UUID,
+    payload: WorkspaceOnboardingRevisionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        draft = service.verify(current_user, draft_id, payload.revision)
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action="workspace_tenant.onboarding_verified",
+        object_type="workspace_onboarding_draft",
+        object_id=draft.id,
+        customer_id=draft.customer_id,
+        metadata={"verified_capabilities": ["directory.users.get.delegated_admin"]},
+    )
+    return {
+        "draft": service.read(draft),
+        "message": "The delegated Directory read and immutable tenant identity were verified.",
+        "verified_capability_ids": ["directory.users.get.delegated_admin"],
+    }
+
+
+@api_router.post(
+    "/workspace-onboarding/drafts/{draft_id}/activate",
+    response_model=WorkspaceOnboardingActivationRead,
+    tags=["workspace-onboarding"],
+)
+def activate_workspace_onboarding_draft(
+    draft_id: UUID,
+    payload: WorkspaceOnboardingRevisionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        draft, connector = service.activate(current_user, draft_id, payload.revision)
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+    return {
+        "draft": service.read(draft),
+        "connector_id": connector.id,
+        "organization_id": connector.organization_id,
+        "customer_id": draft.customer_id,
+        "lifecycle_state": "active",
+        "connection_health": "healthy",
+    }
+
+
+@api_router.post(
+    "/workspace-onboarding/drafts/{draft_id}/cancel",
+    response_model=WorkspaceOnboardingDraftRead,
+    tags=["workspace-onboarding"],
+)
+def cancel_workspace_onboarding_draft(
+    draft_id: UUID,
+    payload: WorkspaceOnboardingRevisionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        draft = service.cancel(current_user, draft_id, payload.revision)
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action="workspace_tenant.onboarding_cancelled",
+        object_type="workspace_onboarding_draft",
+        object_id=draft.id,
+        customer_id=draft.customer_id,
+        metadata={"managed_candidate_removed": True},
+    )
+    return service.read(draft)
+
+
 @api_router.post(
     "/organizations/{organization_id}/connector-configs/google-workspace",
     response_model=ConnectorConfigRead,
@@ -1622,9 +1858,7 @@ def list_google_workspace_users(
             },
         )
         raise HTTPException(
-            status_code=GOOGLE_USER_LOOKUP_HTTP_STATUS.get(
-                error.code, status.HTTP_502_BAD_GATEWAY
-            ),
+            status_code=GOOGLE_USER_LOOKUP_HTTP_STATUS.get(error.code, status.HTTP_502_BAD_GATEWAY),
             detail={"code": error.code.value, "message": str(error)},
         ) from None
 
@@ -2343,17 +2577,13 @@ def require_orgunit_read(
 
 def organizational_unit_http_error(error: GoogleWorkspaceError) -> HTTPException:
     return HTTPException(
-        status_code=ORGANIZATIONAL_UNIT_HTTP_STATUS.get(
-            error.code, status.HTTP_502_BAD_GATEWAY
-        ),
+        status_code=ORGANIZATIONAL_UNIT_HTTP_STATUS.get(error.code, status.HTTP_502_BAD_GATEWAY),
         detail={"code": error.code.value, "message": str(error)},
     )
 
 
 def organizational_unit_read(value: OrganizationalUnit) -> OrganizationalUnitRead:
-    return OrganizationalUnitRead(
-        **value.__dict__, user_move_protected=value.user_move_protected
-    )
+    return OrganizationalUnitRead(**value.__dict__, user_move_protected=value.user_move_protected)
 
 
 def organizational_unit_tree_read(
@@ -2406,11 +2636,7 @@ def list_google_workspace_organizational_units(
             reason=error.code.value,
             metadata={
                 "query_type": "allIncludingParent",
-                **(
-                    {"google_reason": error.google_reason}
-                    if error.google_reason
-                    else {}
-                ),
+                **({"google_reason": error.google_reason} if error.google_reason else {}),
             },
         )
         raise organizational_unit_http_error(error) from None
@@ -2455,9 +2681,7 @@ def get_google_workspace_organizational_unit(
         action=action,
     )
     try:
-        result = GoogleWorkspaceOrganizationalUnits.from_settings(
-            db
-        ).get_organizational_unit(
+        result = GoogleWorkspaceOrganizationalUnits.from_settings(db).get_organizational_unit(
             actor=current_user,
             organization_id=organization.id,
             org_unit_id=payload.org_unit_id,
@@ -2763,9 +2987,7 @@ def preview_google_workspace_organizational_unit_description(
         object_type="google_workspace_organizational_unit",
         object_id=result.org_unit_id,
         customer_id=organization.customer_id,
-        metadata=mutation_audit_metadata(
-            {"path": result.path, "description_change": True}
-        ),
+        metadata=mutation_audit_metadata({"path": result.path, "description_change": True}),
     )
     return OrganizationalUnitDescriptionPreviewRead(**result.__dict__)
 
@@ -2986,19 +3208,13 @@ USER_STATUS_HTTP_STATUS = {
     GoogleWorkspaceErrorCode.GOOGLE_USER_GUEST_STATUS_UNKNOWN: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_SUSPENDED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_ACTIVE: status.HTTP_409_CONFLICT,
-    GoogleWorkspaceErrorCode.GOOGLE_USER_SUSPENSION_REASON_UNSUPPORTED: (
-        status.HTTP_409_CONFLICT
-    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_SUSPENSION_REASON_UNSUPPORTED: (status.HTTP_409_CONFLICT),
     GoogleWorkspaceErrorCode.GOOGLE_USER_STATE_CHANGED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_INVALID: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_EXPIRED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_USED: status.HTTP_409_CONFLICT,
-    GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_NOT_AVAILABLE: (
-        status.HTTP_409_CONFLICT
-    ),
-    GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_EXPIRED: (
-        status.HTTP_409_CONFLICT
-    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_NOT_AVAILABLE: (status.HTTP_409_CONFLICT),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_EXPIRED: (status.HTTP_409_CONFLICT),
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_UNCHANGED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_GUEST_PROTECTED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_STATE_CHANGED: status.HTTP_409_CONFLICT,
@@ -3283,9 +3499,7 @@ def reconcile_user_status_change(
         db=db, current_user=current_user, organization=organization, action=action
     )
     try:
-        result = GoogleWorkspaceUserStatusReconciliationService.from_settings(
-            db
-        ).reconcile_change(
+        result = GoogleWorkspaceUserStatusReconciliationService.from_settings(db).reconcile_change(
             actor=current_user,
             organization_id=organization.id,
             operation=operation,
@@ -3397,9 +3611,7 @@ def preview_google_workspace_user_orgunit_move(
             destination_org_unit_id=payload.destination_org_unit_id,
         )
     except GoogleWorkspaceError as error:
-        metadata = (
-            {"google_reason": error.google_reason} if error.google_reason else None
-        )
+        metadata = {"google_reason": error.google_reason} if error.google_reason else None
         record_audit_event(
             db=db,
             actor=current_user,
@@ -3512,9 +3724,7 @@ def reconcile_google_workspace_user_orgunit_move(
         db=db, current_user=current_user, organization=organization, action=action
     )
     try:
-        result = GoogleWorkspaceUserOrgUnitReconciliationService.from_settings(
-            db
-        ).reconcile_move(
+        result = GoogleWorkspaceUserOrgUnitReconciliationService.from_settings(db).reconcile_move(
             actor=current_user,
             organization_id=organization.id,
             confirmation_token=payload.confirmation_token,
@@ -3987,9 +4197,7 @@ GROUP_HTTP_STATUS = {
     GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_NOT_AVAILABLE: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_EXPIRED: status.HTTP_409_CONFLICT,
-    GoogleWorkspaceErrorCode.GOOGLE_OPERATION_BUDGET_EXCEEDED: (
-        status.HTTP_502_BAD_GATEWAY
-    ),
+    GoogleWorkspaceErrorCode.GOOGLE_OPERATION_BUDGET_EXCEEDED: (status.HTTP_502_BAD_GATEWAY),
 }
 GROUP_REJECTION_CODES = frozenset(
     {
