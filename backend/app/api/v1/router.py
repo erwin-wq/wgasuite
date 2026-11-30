@@ -1858,7 +1858,9 @@ def list_google_workspace_users(
             },
         )
         raise HTTPException(
-            status_code=GOOGLE_USER_LOOKUP_HTTP_STATUS.get(error.code, status.HTTP_502_BAD_GATEWAY),
+            status_code=GOOGLE_USER_LOOKUP_HTTP_STATUS.get(
+                error.code, status.HTTP_502_BAD_GATEWAY
+            ),
             detail={"code": error.code.value, "message": str(error)},
         ) from None
 
@@ -2577,13 +2579,17 @@ def require_orgunit_read(
 
 def organizational_unit_http_error(error: GoogleWorkspaceError) -> HTTPException:
     return HTTPException(
-        status_code=ORGANIZATIONAL_UNIT_HTTP_STATUS.get(error.code, status.HTTP_502_BAD_GATEWAY),
+        status_code=ORGANIZATIONAL_UNIT_HTTP_STATUS.get(
+            error.code, status.HTTP_502_BAD_GATEWAY
+        ),
         detail={"code": error.code.value, "message": str(error)},
     )
 
 
 def organizational_unit_read(value: OrganizationalUnit) -> OrganizationalUnitRead:
-    return OrganizationalUnitRead(**value.__dict__, user_move_protected=value.user_move_protected)
+    return OrganizationalUnitRead(
+        **value.__dict__, user_move_protected=value.user_move_protected
+    )
 
 
 def organizational_unit_tree_read(
@@ -2636,7 +2642,11 @@ def list_google_workspace_organizational_units(
             reason=error.code.value,
             metadata={
                 "query_type": "allIncludingParent",
-                **({"google_reason": error.google_reason} if error.google_reason else {}),
+                **(
+                    {"google_reason": error.google_reason}
+                    if error.google_reason
+                    else {}
+                ),
             },
         )
         raise organizational_unit_http_error(error) from None
@@ -2681,7 +2691,9 @@ def get_google_workspace_organizational_unit(
         action=action,
     )
     try:
-        result = GoogleWorkspaceOrganizationalUnits.from_settings(db).get_organizational_unit(
+        result = GoogleWorkspaceOrganizationalUnits.from_settings(
+            db
+        ).get_organizational_unit(
             actor=current_user,
             organization_id=organization.id,
             org_unit_id=payload.org_unit_id,
@@ -2987,7 +2999,9 @@ def preview_google_workspace_organizational_unit_description(
         object_type="google_workspace_organizational_unit",
         object_id=result.org_unit_id,
         customer_id=organization.customer_id,
-        metadata=mutation_audit_metadata({"path": result.path, "description_change": True}),
+        metadata=mutation_audit_metadata(
+            {"path": result.path, "description_change": True}
+        ),
     )
     return OrganizationalUnitDescriptionPreviewRead(**result.__dict__)
 
@@ -3208,13 +3222,19 @@ USER_STATUS_HTTP_STATUS = {
     GoogleWorkspaceErrorCode.GOOGLE_USER_GUEST_STATUS_UNKNOWN: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_SUSPENDED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_ACTIVE: status.HTTP_409_CONFLICT,
-    GoogleWorkspaceErrorCode.GOOGLE_USER_SUSPENSION_REASON_UNSUPPORTED: (status.HTTP_409_CONFLICT),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_SUSPENSION_REASON_UNSUPPORTED: (
+        status.HTTP_409_CONFLICT
+    ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_STATE_CHANGED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_INVALID: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_EXPIRED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_USED: status.HTTP_409_CONFLICT,
-    GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_NOT_AVAILABLE: (status.HTTP_409_CONFLICT),
-    GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_EXPIRED: (status.HTTP_409_CONFLICT),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_NOT_AVAILABLE: (
+        status.HTTP_409_CONFLICT
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_EXPIRED: (
+        status.HTTP_409_CONFLICT
+    ),
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_UNCHANGED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_GUEST_PROTECTED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_STATE_CHANGED: status.HTTP_409_CONFLICT,
@@ -3499,7 +3519,9 @@ def reconcile_user_status_change(
         db=db, current_user=current_user, organization=organization, action=action
     )
     try:
-        result = GoogleWorkspaceUserStatusReconciliationService.from_settings(db).reconcile_change(
+        result = GoogleWorkspaceUserStatusReconciliationService.from_settings(
+            db
+        ).reconcile_change(
             actor=current_user,
             organization_id=organization.id,
             operation=operation,
@@ -3611,7 +3633,9 @@ def preview_google_workspace_user_orgunit_move(
             destination_org_unit_id=payload.destination_org_unit_id,
         )
     except GoogleWorkspaceError as error:
-        metadata = {"google_reason": error.google_reason} if error.google_reason else None
+        metadata = (
+            {"google_reason": error.google_reason} if error.google_reason else None
+        )
         record_audit_event(
             db=db,
             actor=current_user,
@@ -3724,7 +3748,9 @@ def reconcile_google_workspace_user_orgunit_move(
         db=db, current_user=current_user, organization=organization, action=action
     )
     try:
-        result = GoogleWorkspaceUserOrgUnitReconciliationService.from_settings(db).reconcile_move(
+        result = GoogleWorkspaceUserOrgUnitReconciliationService.from_settings(
+            db
+        ).reconcile_move(
             actor=current_user,
             organization_id=organization.id,
             confirmation_token=payload.confirmation_token,
@@ -4197,7 +4223,9 @@ GROUP_HTTP_STATUS = {
     GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_NOT_AVAILABLE: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_EXPIRED: status.HTTP_409_CONFLICT,
-    GoogleWorkspaceErrorCode.GOOGLE_OPERATION_BUDGET_EXCEEDED: (status.HTTP_502_BAD_GATEWAY),
+    GoogleWorkspaceErrorCode.GOOGLE_OPERATION_BUDGET_EXCEEDED: (
+        status.HTTP_502_BAD_GATEWAY
+    ),
 }
 GROUP_REJECTION_CODES = frozenset(
     {

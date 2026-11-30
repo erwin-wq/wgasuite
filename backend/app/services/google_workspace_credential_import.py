@@ -219,7 +219,9 @@ class ManagedCredentialStore:
     def _prepare_directory(directory: Path) -> None:
         try:
             if directory.is_symlink():
-                raise CredentialImportError("storage_error", "Credential storage is unavailable.")
+                raise CredentialImportError(
+                    "storage_error", "Credential storage is unavailable."
+                )
             directory.mkdir(mode=0o700, parents=True, exist_ok=True)
             os.chmod(directory, 0o700)
         except OSError:
