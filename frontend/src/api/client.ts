@@ -58,6 +58,9 @@ import type {
   OrganizationCreate,
   User,
   WorkspaceTenant
+  ,WorkspaceOnboardingActivation
+  ,WorkspaceOnboardingDraft
+  ,WorkspaceOnboardingManifest
 } from "../types";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
@@ -183,6 +186,56 @@ export function getPlatformAdminOverview(): Promise<PlatformAdminOverview> {
 
 export function listWorkspaceTenants(signal?: AbortSignal): Promise<WorkspaceTenant[]> {
   return request<WorkspaceTenant[]>("/api/v1/workspace-tenants", { signal });
+}
+
+export function getWorkspaceOnboardingManifest(): Promise<WorkspaceOnboardingManifest> {
+  return request<WorkspaceOnboardingManifest>("/api/v1/workspace-onboarding/manifest");
+}
+
+export function listWorkspaceOnboardingDrafts(): Promise<WorkspaceOnboardingDraft[]> {
+  return request<WorkspaceOnboardingDraft[]>("/api/v1/workspace-onboarding/drafts");
+}
+
+export function createWorkspaceOnboardingDraft(payload: Record<string, unknown>): Promise<WorkspaceOnboardingDraft> {
+  return request<WorkspaceOnboardingDraft>("/api/v1/workspace-onboarding/drafts", {
+    method: "POST", body: JSON.stringify(payload)
+  });
+}
+
+export function updateWorkspaceOnboardingDraft(id: string, payload: Record<string, unknown>): Promise<WorkspaceOnboardingDraft> {
+  return request<WorkspaceOnboardingDraft>(`/api/v1/workspace-onboarding/drafts/${id}`, {
+    method: "PATCH", body: JSON.stringify(payload)
+  });
+}
+
+export function importWorkspaceOnboardingCredential(draft: WorkspaceOnboardingDraft, file: File): Promise<WorkspaceOnboardingDraft> {
+  return request<WorkspaceOnboardingDraft>(`/api/v1/workspace-onboarding/drafts/${draft.id}/credentials/managed?revision=${draft.revision}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: file
+  });
+}
+
+export function selectWorkspaceOnboardingExternalCredential(draft: WorkspaceOnboardingDraft, credentialRef: string): Promise<WorkspaceOnboardingDraft> {
+  return request<WorkspaceOnboardingDraft>(`/api/v1/workspace-onboarding/drafts/${draft.id}/credentials/external`, {
+    method: "POST", body: JSON.stringify({ revision: draft.revision, credential_ref: credentialRef })
+  });
+}
+
+export function verifyWorkspaceOnboardingDraft(draft: WorkspaceOnboardingDraft): Promise<{ draft: WorkspaceOnboardingDraft; message: string; verified_capability_ids: string[] }> {
+  return request(`/api/v1/workspace-onboarding/drafts/${draft.id}/verify`, {
+    method: "POST", body: JSON.stringify({ revision: draft.revision })
+  });
+}
+
+export function activateWorkspaceOnboardingDraft(draft: WorkspaceOnboardingDraft): Promise<WorkspaceOnboardingActivation> {
+  return request<WorkspaceOnboardingActivation>(`/api/v1/workspace-onboarding/drafts/${draft.id}/activate`, {
+    method: "POST", body: JSON.stringify({ revision: draft.revision })
+  });
+}
+
+export function cancelWorkspaceOnboardingDraft(draft: WorkspaceOnboardingDraft): Promise<WorkspaceOnboardingDraft> {
+  return request<WorkspaceOnboardingDraft>(`/api/v1/workspace-onboarding/drafts/${draft.id}/cancel`, {
+    method: "POST", body: JSON.stringify({ revision: draft.revision })
+  });
 }
 
 export function listCustomers(): Promise<Customer[]> {

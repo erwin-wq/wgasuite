@@ -61,6 +61,7 @@ describe("WorkspaceTenantsDashboard", () => {
     const user = userEvent.setup();
     render(
       <WorkspaceTenantsDashboard
+        onStartOnboarding={vi.fn()}
         onOpenConnection={vi.fn()}
         onTestConnection={vi.fn()}
       />
@@ -82,6 +83,7 @@ describe("WorkspaceTenantsDashboard", () => {
     const openConnection = vi.fn();
     render(
       <WorkspaceTenantsDashboard
+        onStartOnboarding={vi.fn()}
         onOpenConnection={openConnection}
         onTestConnection={vi.fn()}
       />
@@ -103,6 +105,7 @@ describe("WorkspaceTenantsDashboard", () => {
     const testConnection = vi.fn().mockResolvedValue(undefined);
     render(
       <WorkspaceTenantsDashboard
+        onStartOnboarding={vi.fn()}
         onOpenConnection={vi.fn()}
         onTestConnection={testConnection}
       />
@@ -125,6 +128,7 @@ describe("WorkspaceTenantsDashboard", () => {
     });
     const { unmount } = render(
       <WorkspaceTenantsDashboard
+        onStartOnboarding={vi.fn()}
         onOpenConnection={vi.fn()}
         onTestConnection={vi.fn()}
       />

@@ -797,6 +797,62 @@ export interface WorkspaceTenant {
   available_actions: Array<"view_connection" | "test_connection">;
 }
 
+export interface WorkspaceOnboardingCapability {
+  id: string;
+  module_name: string;
+  required_apis: string[];
+  read_scopes: string[];
+  write_scopes: string[];
+  required_for_activation: boolean;
+  verification_method: string | null;
+  verification_limitations: string;
+}
+
+export interface WorkspaceOnboardingManifest {
+  capabilities: WorkspaceOnboardingCapability[];
+  required_read_scopes: string[];
+  optional_write_scopes: string[];
+  google_cloud_console_url: string;
+  domain_wide_delegation_url: string;
+  documentation_url: string;
+}
+
+export interface WorkspaceOnboardingDraft {
+  id: string;
+  status: "draft" | "cancelled" | "activated";
+  setup_path: "quick" | "guided";
+  revision: number;
+  customer_id: string | null;
+  customer_name: string | null;
+  organization_id: string | null;
+  organization_name: string | null;
+  display_name: string;
+  primary_domain: string | null;
+  admin_subject_email: string | null;
+  credential_provider: "file" | "managed_file" | null;
+  credentials_configured: boolean;
+  service_account_email: string | null;
+  service_account_client_id: string | null;
+  dwd_acknowledged: boolean;
+  optional_scope_ids: string[];
+  verification_status: "not_verified" | "verified" | "stale";
+  verified_google_customer_id: string | null;
+  verified_at: string | null;
+  expires_at: string | null;
+  activated_connector_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkspaceOnboardingActivation {
+  draft: WorkspaceOnboardingDraft;
+  connector_id: string;
+  organization_id: string;
+  customer_id: string;
+  lifecycle_state: "active";
+  connection_health: "healthy";
+}
+
 export interface LoginRequest {
   email: string;
   password: string;

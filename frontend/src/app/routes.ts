@@ -25,6 +25,7 @@ export type AppRouteId =
   | "delegations"
   | "connections"
   | "workspaceTenants"
+  | "tenantOnboarding"
   | "customers"
   | "organizations"
   | "platform";
@@ -153,6 +154,17 @@ export const appRoutes = {
     breadcrumb: ["Administration", "Workspace tenants"],
     group: "administration",
     icon: PanelsTopLeft,
+    access: "authenticated"
+  },
+  tenantOnboarding: {
+    id: "tenantOnboarding",
+    path: "/administration/workspace-tenants/connect",
+    title: "Connect a Workspace tenant",
+    shortTitle: "Connect tenant",
+    description: "Configure, verify, and activate a Google Workspace tenant securely.",
+    breadcrumb: ["Administration", "Workspace tenants", "Connect tenant"],
+    group: "administration",
+    icon: Cable,
     access: "authenticated"
   },
   customers: {

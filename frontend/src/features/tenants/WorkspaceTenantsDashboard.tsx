@@ -21,6 +21,7 @@ import type {
 } from "../../types";
 
 interface WorkspaceTenantsDashboardProps {
+  onStartOnboarding: () => void;
   onOpenConnection: (tenant: WorkspaceTenant) => void;
   onTestConnection: (tenant: WorkspaceTenant) => Promise<void>;
 }
@@ -63,6 +64,7 @@ function formatTimestamp(value: string | null) {
 }
 
 export function WorkspaceTenantsDashboard({
+  onStartOnboarding,
   onOpenConnection,
   onTestConnection
 }: WorkspaceTenantsDashboardProps) {
@@ -214,6 +216,7 @@ export function WorkspaceTenantsDashboard({
   return (
     <section className="workspace-tenants-dashboard" aria-label="Workspace tenant lifecycle">
       {notice ? <Alert variant="success">{notice}</Alert> : null}
+      <div className="tenant-dashboard-actions"><Button onClick={onStartOnboarding}><KeyRound aria-hidden="true" />Connect tenant</Button></div>
       <dl className="tenant-summary" aria-label="Workspace tenant summary">
         <div><dt>Total tenants</dt><dd>{summary.total}</dd></div>
         <div><dt>Healthy</dt><dd>{summary.healthy}</dd></div>
