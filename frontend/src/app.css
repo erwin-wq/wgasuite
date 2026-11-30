@@ -7103,7 +7103,7 @@ h4 {
 .scope-list > div { display: flex; align-items: center; justify-content: space-between; }
 .scope-list h3, .scope-list p { margin: 0; }
 .scope-list p { color: var(--color-text-muted); }
-.scope-list code { display: block; padding: var(--space-3); border: 1px solid var(--color-border); background: var(--color-surface); overflow-x: auto; white-space: nowrap; }
+.scope-list code { display: block; padding: var(--space-3); border: 1px solid var(--color-border); background: var(--color-surface); overflow-wrap: anywhere; white-space: normal; word-break: break-word; }
 .scope-list.optional { opacity: .82; }
 .acknowledgment { grid-template-columns: auto 1fr !important; align-items: start; font-weight: 500 !important; }
 .onboarding-review { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 0; border-block-start: 1px solid var(--color-border); }
@@ -7111,7 +7111,7 @@ h4 {
 .onboarding-review dt { color: var(--color-text-muted); }
 .onboarding-review dd { margin: 0; font-weight: 650; overflow-wrap: anywhere; }
 .activation-step > svg { inline-size: 42px; block-size: 42px; color: var(--color-success); }
-.onboarding-actions { position: sticky; inset-block-end: 0; z-index: 3; display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: var(--space-4) 0; background: color-mix(in srgb, var(--color-background) 94%, transparent); border-block-start: 1px solid var(--color-border); backdrop-filter: blur(10px); }
+.onboarding-actions { display: flex; justify-content: space-between; align-items: center; gap: var(--space-3); padding: var(--space-4) 0; border-block-start: 1px solid var(--color-border); }
 .onboarding-actions > div { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-2); }
 
 @media (max-width: 700px) {
