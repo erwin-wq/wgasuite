@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class OnboardingCapabilityRead(BaseModel):
@@ -28,6 +28,8 @@ class WorkspaceOnboardingManifestRead(BaseModel):
 
 
 class WorkspaceOnboardingDraftCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     setup_path: Literal["quick", "guided"] = "quick"
     customer_id: uuid.UUID | None = None
     customer_name: str | None = Field(default=None, max_length=255)
@@ -47,6 +49,8 @@ class WorkspaceOnboardingDraftCreate(BaseModel):
 
 
 class WorkspaceOnboardingDraftUpdate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     revision: int = Field(..., ge=1)
     setup_path: Literal["quick", "guided"] | None = None
     display_name: str | None = Field(default=None, min_length=1, max_length=255)
@@ -57,6 +61,8 @@ class WorkspaceOnboardingDraftUpdate(BaseModel):
 
 
 class WorkspaceOnboardingExternalCredentialRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
     revision: int = Field(..., ge=1)
     credential_ref: str = Field(..., min_length=1, max_length=128)
 

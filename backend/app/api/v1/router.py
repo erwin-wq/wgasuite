@@ -1280,7 +1280,7 @@ def cancel_workspace_onboarding_draft(
         object_type="workspace_onboarding_draft",
         object_id=draft.id,
         customer_id=draft.customer_id,
-        metadata={"managed_candidate_removed": True},
+        metadata={"managed_candidate_removed": draft.credential_provider == "managed_file"},
     )
     return service.read(draft)
 

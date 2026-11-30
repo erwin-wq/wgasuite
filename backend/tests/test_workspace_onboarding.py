@@ -6,6 +6,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import (
+    AuditEvent,
     ConnectorConfig,
     Customer,
     CustomerMembership,
@@ -202,6 +203,13 @@ def test_activation_requires_fresh_verification_and_cancellation_is_terminal(
     assert cancelled.json()["status"] == "cancelled"
     assert replay.status_code == 409
     assert replay.json()["detail"]["code"] == "draft_not_editable"
+    event = db_session.scalar(
+        select(AuditEvent)
+        .where(AuditEvent.action == "workspace_tenant.onboarding_cancelled")
+        .order_by(AuditEvent.created_at.desc())
+    )
+    assert event is not None
+    assert event.metadata_json == {"managed_candidate_removed": False}
 
 
 def test_expired_draft_is_fail_closed_but_can_be_cancelled(
