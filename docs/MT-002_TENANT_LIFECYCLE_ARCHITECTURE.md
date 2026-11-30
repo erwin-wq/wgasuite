@@ -167,6 +167,16 @@ Editing active fields and replacing credentials are the only practical reconfigu
 
 ### Creation and onboarding
 
+> **MT-002.3 implementation note (2026-11-30):** the separate-screen flow described below remains
+> available for existing connections, while new tenant setup now has a creator-owned, resumable
+> draft and explicit activation boundary. Quick and guided paths share the same backend capability
+> manifest, tenant authorization, immutable-Customer-ID verification, duplicate prevention, and
+> candidate cleanup rules. Managed candidates are isolated under the draft identity and promoted
+> only after a fresh read-only verification; cancellation removes only that candidate. Automatic
+> expiry is configurable but disabled by default because the proposed retention window has not yet
+> received product-owner approval. The historical paragraphs below are retained as baseline audit
+> evidence rather than current behavior.
+
 The operator currently creates three local objects on separate screens. The Connections wizard
 then presents five steps:
 

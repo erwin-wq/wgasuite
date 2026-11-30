@@ -73,6 +73,7 @@ import { CustomerAdministration } from "./features/administration/CustomerAdmini
 import { OrganizationAdministration } from "./features/administration/OrganizationAdministration";
 import { PlatformAdministration } from "./features/administration/PlatformAdministration";
 import { WorkspaceTenantsDashboard } from "./features/tenants/WorkspaceTenantsDashboard";
+import { WorkspaceTenantOnboarding } from "./features/tenants/WorkspaceTenantOnboarding";
 import { AppShell, RouteUnavailable } from "./features/navigation/AppShell";
 import { appRoutes, findRoute, routeList, type AppRouteId } from "./app/routes";
 import type { ActiveSection } from "./features/navigation/AppNavigation";
@@ -705,7 +706,7 @@ function App() {
     ]
   );
   const navigationRoutes = useMemo(
-    () => routeList.filter((route) => isRouteAuthorized(route.id)),
+    () => routeList.filter((route) => route.id !== "tenantOnboarding" && isRouteAuthorized(route.id)),
     [isRouteAuthorized]
   );
 
@@ -1500,6 +1501,7 @@ function App() {
             {currentRoute.id === "workspaceTenants" ? (
               <WorkspaceTenantsDashboard
                 key={`workspace-tenants:${tenantEpoch}`}
+                onStartOnboarding={() => navigate(appRoutes.tenantOnboarding.path)}
                 onOpenConnection={(tenant) => {
                   handleOrganizationContextChange(tenant.organization_id);
                   navigate(appRoutes.connections.path);
@@ -1507,6 +1509,18 @@ function App() {
                 onTestConnection={async (tenant) => {
                   const result = await testConnectorConfig(tenant.id);
                   if (result.status !== "connected") throw new Error(result.message);
+                }}
+              />
+            ) : currentRoute.id === "tenantOnboarding" ? (
+              <WorkspaceTenantOnboarding
+                currentUser={currentUser}
+                customers={customers}
+                organizations={organizations}
+                onExit={() => navigate(appRoutes.workspaceTenants.path)}
+                onComplete={(organizationId) => {
+                  handleOrganizationContextChange(organizationId);
+                  setTenantEpoch((current) => current + 1);
+                  navigate(appRoutes.workspaceTenants.path);
                 }}
               />
             ) : currentRoute.id === "connections" ? (

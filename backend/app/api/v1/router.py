@@ -160,6 +160,16 @@ from app.schemas.platform_admin import (
 )
 from app.schemas.report import AssessmentReportRead, RiskLevelCounts
 from app.schemas.scan_run import ScanRunRead
+from app.schemas.workspace_onboarding import (
+    WorkspaceOnboardingActivationRead,
+    WorkspaceOnboardingDraftCreate,
+    WorkspaceOnboardingDraftRead,
+    WorkspaceOnboardingDraftUpdate,
+    WorkspaceOnboardingExternalCredentialRequest,
+    WorkspaceOnboardingManifestRead,
+    WorkspaceOnboardingRevisionRequest,
+    WorkspaceOnboardingVerificationRead,
+)
 from app.schemas.workspace_tenant import WorkspaceTenantRead
 from app.services.audit import record_audit_event
 from app.services.dread import calculate_dread_score
@@ -227,6 +237,11 @@ from app.services.google_workspace_user_status import (
 )
 from app.services.passwords import verify_password
 from app.services.tokens import encode_access_token
+from app.services.workspace_onboarding import (
+    OnboardingError,
+    WorkspaceOnboardingService,
+    onboarding_manifest,
+)
 from app.services.workspace_tenants import WorkspaceTenantInventory
 
 api_router = APIRouter()
@@ -1047,6 +1062,227 @@ def get_workspace_tenant(
     if tenant is None:
         raise HTTPException(status_code=404, detail="Workspace tenant not found.")
     return tenant
+
+
+def _onboarding_error(error: OnboardingError) -> HTTPException:
+    return HTTPException(
+        status_code=error.status_code,
+        detail={"code": error.code, "message": error.message},
+    )
+
+
+@api_router.get(
+    "/workspace-onboarding/manifest",
+    response_model=WorkspaceOnboardingManifestRead,
+    tags=["workspace-onboarding"],
+)
+def get_workspace_onboarding_manifest(_current_user: CurrentUser) -> dict[str, Any]:
+    return onboarding_manifest()
+
+
+@api_router.get(
+    "/workspace-onboarding/drafts",
+    response_model=list[WorkspaceOnboardingDraftRead],
+    tags=["workspace-onboarding"],
+)
+def list_workspace_onboarding_drafts(
+    db: DbSession, current_user: CurrentUser
+) -> list[dict[str, Any]]:
+    service = WorkspaceOnboardingService(db)
+    return [service.read(draft) for draft in service.list(current_user)]
+
+
+@api_router.post(
+    "/workspace-onboarding/drafts",
+    response_model=WorkspaceOnboardingDraftRead,
+    status_code=status.HTTP_201_CREATED,
+    tags=["workspace-onboarding"],
+)
+def create_workspace_onboarding_draft(
+    payload: WorkspaceOnboardingDraftCreate, db: DbSession, current_user: CurrentUser
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        draft = service.create(current_user, payload)
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action="workspace_tenant.onboarding_draft_created",
+        object_type="workspace_onboarding_draft",
+        object_id=draft.id,
+        customer_id=draft.customer_id,
+        metadata={"setup_path": draft.setup_path},
+    )
+    return service.read(draft)
+
+
+@api_router.get(
+    "/workspace-onboarding/drafts/{draft_id}",
+    response_model=WorkspaceOnboardingDraftRead,
+    tags=["workspace-onboarding"],
+)
+def get_workspace_onboarding_draft(
+    draft_id: UUID, db: DbSession, current_user: CurrentUser
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        return service.read(service._require_owned(current_user, draft_id))
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+
+
+@api_router.patch(
+    "/workspace-onboarding/drafts/{draft_id}",
+    response_model=WorkspaceOnboardingDraftRead,
+    tags=["workspace-onboarding"],
+)
+def update_workspace_onboarding_draft(
+    draft_id: UUID,
+    payload: WorkspaceOnboardingDraftUpdate,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        return service.read(service.update(current_user, draft_id, payload))
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+
+
+@api_router.post(
+    "/workspace-onboarding/drafts/{draft_id}/credentials/managed",
+    response_model=WorkspaceOnboardingDraftRead,
+    tags=["workspace-onboarding"],
+)
+async def import_workspace_onboarding_credential(
+    draft_id: UUID,
+    request: Request,
+    db: DbSession,
+    current_user: CurrentUser,
+    revision: int = Query(..., ge=1),
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        raw = await read_credential_request(
+            request, get_settings().google_workspace_credential_max_bytes
+        )
+        return service.read(service.import_managed(current_user, draft_id, revision, raw))
+    except CredentialImportError as error:
+        raise HTTPException(
+            status_code=400, detail={"code": error.code, "message": error.message}
+        ) from None
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+
+
+@api_router.post(
+    "/workspace-onboarding/drafts/{draft_id}/credentials/external",
+    response_model=WorkspaceOnboardingDraftRead,
+    tags=["workspace-onboarding"],
+)
+def select_workspace_onboarding_external_credential(
+    draft_id: UUID,
+    payload: WorkspaceOnboardingExternalCredentialRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        return service.read(
+            service.select_external(
+                current_user, draft_id, payload.revision, payload.credential_ref
+            )
+        )
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+
+
+@api_router.post(
+    "/workspace-onboarding/drafts/{draft_id}/verify",
+    response_model=WorkspaceOnboardingVerificationRead,
+    tags=["workspace-onboarding"],
+)
+def verify_workspace_onboarding_draft(
+    draft_id: UUID,
+    payload: WorkspaceOnboardingRevisionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        draft = service.verify(current_user, draft_id, payload.revision)
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action="workspace_tenant.onboarding_verified",
+        object_type="workspace_onboarding_draft",
+        object_id=draft.id,
+        customer_id=draft.customer_id,
+        metadata={"verified_capabilities": ["directory.users.get.delegated_admin"]},
+    )
+    return {
+        "draft": service.read(draft),
+        "message": "The delegated Directory read and immutable tenant identity were verified.",
+        "verified_capability_ids": ["directory.users.get.delegated_admin"],
+    }
+
+
+@api_router.post(
+    "/workspace-onboarding/drafts/{draft_id}/activate",
+    response_model=WorkspaceOnboardingActivationRead,
+    tags=["workspace-onboarding"],
+)
+def activate_workspace_onboarding_draft(
+    draft_id: UUID,
+    payload: WorkspaceOnboardingRevisionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        draft, connector = service.activate(current_user, draft_id, payload.revision)
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+    return {
+        "draft": service.read(draft),
+        "connector_id": connector.id,
+        "organization_id": connector.organization_id,
+        "customer_id": draft.customer_id,
+        "lifecycle_state": "active",
+        "connection_health": "healthy",
+    }
+
+
+@api_router.post(
+    "/workspace-onboarding/drafts/{draft_id}/cancel",
+    response_model=WorkspaceOnboardingDraftRead,
+    tags=["workspace-onboarding"],
+)
+def cancel_workspace_onboarding_draft(
+    draft_id: UUID,
+    payload: WorkspaceOnboardingRevisionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> dict[str, Any]:
+    service = WorkspaceOnboardingService(db)
+    try:
+        draft = service.cancel(current_user, draft_id, payload.revision)
+    except OnboardingError as error:
+        raise _onboarding_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action="workspace_tenant.onboarding_cancelled",
+        object_type="workspace_onboarding_draft",
+        object_id=draft.id,
+        customer_id=draft.customer_id,
+        metadata={"managed_candidate_removed": draft.credential_provider == "managed_file"},
+    )
+    return service.read(draft)
 
 
 @api_router.post(
