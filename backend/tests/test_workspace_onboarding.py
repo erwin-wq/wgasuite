@@ -1,10 +1,20 @@
-from uuid import uuid4
+from datetime import UTC, datetime, timedelta
+from uuid import UUID, uuid4
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Customer, CustomerMembership, Organization, User
+from app.models import (
+    ConnectorConfig,
+    Customer,
+    CustomerMembership,
+    Organization,
+    User,
+    WorkspaceOnboardingDraft,
+)
 from app.services.passwords import hash_password
+from app.services.workspace_onboarding import WorkspaceOnboardingService
 
 
 def login(client: TestClient, email: str, password: str) -> dict[str, str]:
@@ -52,9 +62,9 @@ def test_manifest_is_backend_owned_and_separates_read_and_write_scopes(
     assert payload["required_read_scopes"] == [
         "https://www.googleapis.com/auth/admin.directory.user.readonly"
     ]
-    assert "https://www.googleapis.com/auth/admin.directory.user" in payload[
-        "optional_write_scopes"
-    ]
+    assert (
+        "https://www.googleapis.com/auth/admin.directory.user" in payload["optional_write_scopes"]
+    )
     assert any(item["required_for_activation"] for item in payload["capabilities"])
 
 
@@ -79,9 +89,7 @@ def test_draft_is_resumable_revision_guarded_and_secret_free(
         headers=auth_headers,
         json={"revision": draft["revision"], "display_name": "Stale"},
     )
-    resumed = client.get(
-        f"/api/v1/workspace-onboarding/drafts/{draft['id']}", headers=auth_headers
-    )
+    resumed = client.get(f"/api/v1/workspace-onboarding/drafts/{draft['id']}", headers=auth_headers)
 
     assert updated.status_code == 200
     assert updated.json()["revision"] == draft["revision"] + 1
@@ -194,3 +202,63 @@ def test_activation_requires_fresh_verification_and_cancellation_is_terminal(
     assert cancelled.json()["status"] == "cancelled"
     assert replay.status_code == 409
     assert replay.json()["detail"]["code"] == "draft_not_editable"
+
+
+def test_expired_draft_is_fail_closed_but_can_be_cancelled(
+    client: TestClient, auth_headers: dict[str, str], db_session: Session
+) -> None:
+    customer, organization = tenant(db_session)
+    created = create_draft(client, auth_headers, customer, organization)
+    draft = db_session.get(WorkspaceOnboardingDraft, UUID(str(created["id"])))
+    assert draft is not None
+    draft.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    db_session.commit()
+
+    read = client.get(f"/api/v1/workspace-onboarding/drafts/{created['id']}", headers=auth_headers)
+    cancelled = client.post(
+        f"/api/v1/workspace-onboarding/drafts/{created['id']}/cancel",
+        headers=auth_headers,
+        json={"revision": created["revision"]},
+    )
+
+    assert read.status_code == 410
+    assert read.json()["detail"]["code"] == "draft_expired"
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "cancelled"
+
+
+def test_activation_is_idempotent_after_a_fresh_verified_draft(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    db_session: Session,
+) -> None:
+    customer, organization = tenant(db_session)
+    created = create_draft(client, auth_headers, customer, organization)
+    actor = db_session.scalar(select(User).where(User.email == "admin@example.local"))
+    draft = db_session.get(WorkspaceOnboardingDraft, UUID(str(created["id"])))
+    assert actor is not None
+    assert draft is not None
+    draft.admin_subject_email = "admin@example.invalid"
+    draft.credential_provider = "file"
+    draft.candidate_credential_ref = "provisioned-test-reference"
+    draft.service_account_email = "service-account@example.invalid"
+    draft.service_account_client_id = "123456789012345678901"
+    draft.dwd_acknowledged = True
+    draft.verified_google_customer_id = f"C{uuid4().hex}"
+    draft.verified_at = datetime.now(UTC)
+    draft.verified_revision = draft.revision
+    db_session.commit()
+
+    service = WorkspaceOnboardingService(db_session)
+    first_draft, first_connector = service.activate(actor, draft.id, draft.revision)
+    second_draft, second_connector = service.activate(actor, draft.id, draft.revision)
+
+    assert first_draft.status == "activated"
+    assert second_draft.id == first_draft.id
+    assert second_connector.id == first_connector.id
+    assert (
+        db_session.query(ConnectorConfig)
+        .filter(ConnectorConfig.organization_id == organization.id)
+        .count()
+        == 1
+    )

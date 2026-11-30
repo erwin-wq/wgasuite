@@ -37,6 +37,30 @@ identity verification, and revision-bound capability evidence. Loading it never 
 resolves credentials. It omits credential references and delegated-administrator addresses, and
 minimizes operational identity fields according to the viewer's role.
 
+### Guided tenant onboarding
+
+Authorized administrators can open **Workspace tenants > Connect tenant** and choose a quick or
+guided setup path. Progress is stored as a creator-owned, revision-guarded server-side draft, so a
+browser reload does not put credential material into browser storage. Platform administrators may
+create a new Customer and Organization during activation; customer administrators may onboard only
+an existing Customer they administer. Existing Organizations must belong to that Customer.
+
+The credential step stages either a managed JSON candidate in the private credential volume or an
+already provisioned external-file reference. API responses expose only safe service-account email
+and numeric client-ID metadata. Cancellation removes a managed candidate but never deletes an
+operator-provisioned external credential. Draft expiry is intentionally disabled until the product
+owner approves a retention policy; deployments may opt in with
+`GOOGLE_WORKSPACE_ONBOARDING_DRAFT_EXPIRES_HOURS` while explicit cancellation remains available.
+
+The capability manifest is owned by the backend and separates required read scopes from optional
+write scopes. Activation requires only a fresh, no-retry `users.get` probe using
+`admin.directory.user.readonly`. That probe verifies the delegated administrator identity and
+discovers Google's immutable Customer ID; it does **not** prove any unprobed API or optional scope.
+Activation creates or reuses the local Customer and Organization in one guarded database
+transaction, rejects duplicate Google tenant identities, promotes the candidate with compensating
+cleanup on failure, and records narrowly scoped capability evidence. It performs no Google
+Workspace mutation and never changes Domain-Wide Delegation grants.
+
 Reopening the organization restores safe configuration metadata, current status, last test time,
 and any sanitized error. It never restores or reveals credential content.
 

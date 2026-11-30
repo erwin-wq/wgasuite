@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -157,11 +157,16 @@ class WorkspaceOnboardingService:
         )
         self.client_builder = client_builder
 
-    def _require_owned(self, actor: User, draft_id: UUID) -> WorkspaceOnboardingDraft:
+    def _require_owned(
+        self, actor: User, draft_id: UUID, *, enforce_expiry: bool = True
+    ) -> WorkspaceOnboardingDraft:
         draft = self.db.get(WorkspaceOnboardingDraft, draft_id)
         if draft is None or draft.created_by_user_id != actor.id:
             raise OnboardingError("draft_not_found", "Onboarding draft not found.", 404)
-        if draft.expires_at and draft.expires_at <= datetime.now(UTC):
+        expires_at = draft.expires_at
+        if expires_at and expires_at.tzinfo is None:
+            expires_at = expires_at.replace(tzinfo=UTC)
+        if enforce_expiry and expires_at and expires_at <= datetime.now(UTC):
             raise OnboardingError("draft_expired", "This onboarding draft has expired.", 410)
         return draft
 
@@ -250,6 +255,12 @@ class WorkspaceOnboardingService:
             organization_id=payload.organization_id,
             organization_name=organization.name if organization else payload.organization_name,
             setup_path=payload.setup_path,
+            expires_at=(
+                datetime.now(UTC)
+                + timedelta(hours=self.settings.google_workspace_onboarding_draft_expires_hours)
+                if self.settings.google_workspace_onboarding_draft_expires_hours
+                else None
+            ),
         )
         self.db.add(draft)
         self.db.commit()
@@ -341,7 +352,15 @@ class WorkspaceOnboardingService:
         self.db.refresh(draft)
 
     def cancel(self, actor: User, draft_id: UUID, revision: int) -> WorkspaceOnboardingDraft:
-        draft = self._require_editable(actor, draft_id, revision)
+        draft = self._require_owned(actor, draft_id, enforce_expiry=False)
+        if draft.status != "draft":
+            raise OnboardingError(
+                "draft_not_editable", "This onboarding draft is no longer editable.", 409
+            )
+        if draft.revision != revision:
+            raise OnboardingError(
+                "stale_draft", "The onboarding draft changed. Reload it and try again.", 409
+            )
         if draft.credential_provider == "managed_file":
             self.store.remove(draft.id)
         draft.status = "cancelled"
@@ -366,6 +385,7 @@ class WorkspaceOnboardingService:
             raise OnboardingError(
                 "credential_candidate_missing", "Configure a credential candidate first."
             )
+        client = None
         try:
             if draft.credential_provider == "managed_file":
                 info = self.store.load(draft.id)
@@ -431,6 +451,10 @@ class WorkspaceOnboardingService:
         except Exception as error:
             mapped = map_google_api_error(error)
             raise OnboardingError(mapped.code.value, str(mapped), 400) from None
+        finally:
+            close = getattr(client, "close", None)
+            if callable(close):
+                close()
         draft.verified_google_customer_id = customer_id
         draft.verified_at = datetime.now(UTC)
         draft.verified_revision = draft.revision
@@ -442,7 +466,16 @@ class WorkspaceOnboardingService:
     def activate(
         self, actor: User, draft_id: UUID, revision: int
     ) -> tuple[WorkspaceOnboardingDraft, ConnectorConfig]:
-        draft = self._require_owned(actor, draft_id)
+        draft = self.db.scalar(
+            select(WorkspaceOnboardingDraft)
+            .where(
+                WorkspaceOnboardingDraft.id == draft_id,
+                WorkspaceOnboardingDraft.created_by_user_id == actor.id,
+            )
+            .with_for_update()
+        )
+        if draft is None:
+            raise OnboardingError("draft_not_found", "Onboarding draft not found.", 404)
         if draft.status == "activated" and draft.activated_connector_id:
             connector = self.db.get(ConnectorConfig, draft.activated_connector_id)
             if connector:
@@ -508,7 +541,8 @@ class WorkspaceOnboardingService:
             raise OnboardingError(
                 "connector_duplicate", "This organization already has a Workspace connector.", 409
             )
-        if draft.credential_provider == "managed_file":
+        promoted_managed_candidate = draft.credential_provider == "managed_file"
+        if promoted_managed_candidate:
             self.store.store(organization.id, self.store.load(draft.id))
         now = datetime.now(UTC)
         connector = ConnectorConfig(
@@ -550,12 +584,25 @@ class WorkspaceOnboardingService:
             self.db.refresh(connector)
         except IntegrityError:
             self.db.rollback()
+            if promoted_managed_candidate:
+                try:
+                    self.store.remove(organization.id)
+                except CredentialImportError:
+                    pass
             raise OnboardingError(
                 "tenant_identity_duplicate",
                 "This Google Workspace tenant is already connected.",
                 409,
             ) from None
-        if draft.credential_provider == "managed_file":
+        except Exception:
+            self.db.rollback()
+            if promoted_managed_candidate:
+                try:
+                    self.store.remove(organization.id)
+                except CredentialImportError:
+                    pass
+            raise
+        if promoted_managed_candidate:
             try:
                 self.store.remove(draft.id)
             except CredentialImportError:

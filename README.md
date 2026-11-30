@@ -48,6 +48,9 @@ Implemented today:
 - Google Workspace connector configuration metadata and status overview;
 - a Workspace tenant dashboard with independent lifecycle, connection-health, and immutable
   Google customer identity-verification states;
+- a resumable, tenant-scoped Workspace onboarding flow with quick and guided paths, staged
+  credentials, backend-owned capability scopes, read-only identity verification, and explicit
+  activation or cancellation;
 - a tenant-scoped file credential provider plus reusable service-account Domain-Wide Delegation
   and explicitly scoped Google API client factories;
 - a real, organization-scoped Admin SDK Directory API connection test with persisted status and
