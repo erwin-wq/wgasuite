@@ -19,7 +19,7 @@ from app.connectors.google_workspace_credentials import (
 ProbeKind = Literal[
     "delegated_admin_get",
     "groups_list",
-    "root_orgunit_get",
+    "root_orgunit_children_list",
     "domains_list",
     "roles_list",
     "unsupported",
@@ -118,17 +118,18 @@ CAPABILITIES: tuple[WorkspaceCapability, ...] = (
         write_scopes=(DIRECTORY_ORGUNIT_WRITE_SCOPE,),
         required_for_activation=False,
         verification_supported=True,
-        verification_method="Read the root organizational unit for the verified customer.",
-        verification_api_method="admin.directory_v1.orgunits.get",
-        probe_contract_version="orgunits-read-v1",
-        probe_kind="root_orgunit_get",
+        verification_method="List immediate organizational units beneath the customer root.",
+        verification_api_method="admin.directory_v1.orgunits.list",
+        probe_contract_version="orgunits-read-v2",
+        probe_kind="root_orgunit_children_list",
         required_admin_privileges=("Organizational Units: Read",),
         verification_evidence=(
-            "Google returned the root organizational unit for the immutable customer ID."
+            "Google accepted one customer-scoped list of immediate root OU children, including "
+            "an empty result."
         ),
         verification_limitations=(
-            "Does not enumerate the hierarchy and does not prove OU creation, edits, moves, or "
-            "other write access."
+            "Does not retrieve the root resource, descendants below immediate children, user "
+            "assignments, or any OU write access."
         ),
         max_google_requests=1,
         documentation_url=(

@@ -194,11 +194,11 @@ def test_postgres_claim_locks_only_connector_without_nullable_outer_join() -> No
         ),
         (
             "directory.orgunits.read",
-            {"orgUnitId": "id:root", "orgUnitPath": "/"},
+            {"organizationUnits": [{"orgUnitId": "id:child"}]},
             "orgunits",
             DIRECTORY_ORGUNIT_READONLY_SCOPE,
             "orgunits",
-            "get",
+            "list",
         ),
         (
             "directory.domains.read",
@@ -253,6 +253,13 @@ def test_supported_probe_is_one_scoped_non_retried_read_and_closes_client(
     ]
     assert len(client.calls) == 1
     assert client.calls[0][:2] == (resource, method)
+    if capability_id == "directory.orgunits.read":
+        assert client.calls[0][2] == {
+            "customerId": "C-diagnostic",
+            "orgUnitPath": "/",
+            "type": "children",
+            "fields": "organizationUnits(orgUnitId)",
+        }
     assert client.closed is True
     audit = db_session.scalar(
         select(AuditEvent).where(
