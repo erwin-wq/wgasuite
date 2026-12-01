@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app.api.deps import user_can_operate_customer_connector
 from app.connectors.google_workspace_client import GoogleWorkspaceClientFactory
@@ -19,7 +19,6 @@ from app.connectors.google_workspace_errors import (
 from app.models import (
     ConnectorConfig,
     GoogleWorkspaceCapabilityEvidence,
-    Organization,
     User,
 )
 from app.services.audit import record_audit_event
@@ -57,6 +56,19 @@ class DiagnosticContext:
 class DiagnosticOutcome:
     evidence: GoogleWorkspaceCapabilityEvidence
     persisted: bool
+
+
+def _connector_claim_statement(tenant_id: UUID):
+    """Lock only the connector row; PostgreSQL rejects FOR UPDATE on outer-joined rows."""
+
+    return (
+        select(ConnectorConfig)
+        .where(
+            ConnectorConfig.id == tenant_id,
+            ConnectorConfig.connector_type == "google_workspace",
+        )
+        .with_for_update()
+    )
 
 
 def remediation_for_error(error_code: str | None) -> list[str]:
@@ -221,15 +233,7 @@ class WorkspaceTenantDiagnostics:
         capability: WorkspaceCapability,
         expected_config_revision: int,
     ) -> DiagnosticContext:
-        connector = self.db.scalar(
-            select(ConnectorConfig)
-            .where(
-                ConnectorConfig.id == tenant_id,
-                ConnectorConfig.connector_type == "google_workspace",
-            )
-            .options(joinedload(ConnectorConfig.organization).joinedload(Organization.customer))
-            .with_for_update()
-        )
+        connector = self.db.scalar(_connector_claim_statement(tenant_id))
         if connector is None:
             raise DiagnosticError("workspace_tenant_not_found", "Workspace tenant not found.", 404)
         organization = connector.organization

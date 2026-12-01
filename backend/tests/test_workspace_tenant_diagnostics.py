@@ -7,6 +7,7 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 from sqlalchemy.orm import Session
 
 from app.connectors.google_workspace_credentials import (
@@ -34,6 +35,7 @@ from app.services.passwords import hash_password
 from app.services.workspace_tenant_diagnostics import (
     DiagnosticError,
     WorkspaceTenantDiagnostics,
+    _connector_claim_statement,
 )
 
 
@@ -154,6 +156,17 @@ def test_manifest_is_canonical_and_separates_read_write_verification() -> None:
     assert capabilities["directory.users.read"]["max_google_requests"] == 1
     assert capabilities["gmail.delegation.read"]["verification_supported"] is False
     assert capabilities["gmail.delegation.read"]["max_google_requests"] == 0
+
+
+def test_postgres_claim_locks_only_connector_without_nullable_outer_join() -> None:
+    sql = str(
+        _connector_claim_statement(uuid4()).compile(
+            dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        )
+    ).upper()
+
+    assert "FOR UPDATE" in sql
+    assert " JOIN " not in sql
 
 
 @pytest.mark.parametrize(
