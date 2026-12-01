@@ -313,14 +313,13 @@ class GoogleWorkspaceConnectionTester:
         evidence = self.db.scalar(
             select(GoogleWorkspaceCapabilityEvidence).where(
                 GoogleWorkspaceCapabilityEvidence.connector_config_id == connector_config_id,
-                GoogleWorkspaceCapabilityEvidence.capability_key
-                == "directory.users.get.delegated_admin",
+                GoogleWorkspaceCapabilityEvidence.capability_key == "directory.users.read",
             )
         )
         if evidence is None:
             evidence = GoogleWorkspaceCapabilityEvidence(
                 connector_config_id=connector_config_id,
-                capability_key="directory.users.get.delegated_admin",
+                capability_key="directory.users.read",
                 config_revision=revision,
             )
         evidence.config_revision = revision
@@ -328,6 +327,19 @@ class GoogleWorkspaceConnectionTester:
         evidence.checked_at = result.tested_at
         evidence.expires_at = None
         evidence.error_code = result.error_code
+        evidence.error_category = result.error_category
+        evidence.result_message = result.message
+        evidence.probe_contract_version = "users-read-v1"
+        evidence.api_method = "admin.directory_v1.users.get"
+        evidence.required_scope = DIRECTORY_USER_READONLY_SCOPE
+        evidence.request_count = 1
+        evidence.active_run_id = None
+        evidence.verification_started_at = None
+        if result.status == "connected":
+            evidence.last_successful_at = result.tested_at
+            evidence.google_reason = None
+        else:
+            evidence.last_failed_at = result.tested_at
         self.db.add(evidence)
         self.db.commit()
 

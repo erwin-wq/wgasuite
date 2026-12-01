@@ -88,9 +88,14 @@ def test_workspace_tenant_inventory_is_local_sanitized_and_revision_aware(
     assert tenant["customer_id"] == str(customer.id)
     assert tenant["organization_id"] == str(organization.id)
     assert tenant["google_customer_id"] == "C-safe-inventory"
+    assert tenant["service_account_client_id"] == connector.service_account_client_id
     assert tenant["delegated_administrator_configured"] is True
     assert tenant["credential_ownership"] == "managed"
-    assert tenant["available_actions"] == ["view_connection", "test_connection"]
+    assert tenant["available_actions"] == [
+        "view_connection",
+        "test_connection",
+        "run_diagnostics",
+    ]
     assert tenant["capabilities"][0]["status"] == "stale"
     serialized = str(tenant)
     assert "configured-admin@example.invalid" not in serialized
@@ -136,6 +141,7 @@ def test_workspace_tenant_inventory_is_customer_scoped_and_redacts_identity_for_
     assert response.status_code == 200
     assert [item["id"] for item in response.json()] == [str(own_connector.id)]
     assert response.json()[0]["google_customer_id"] is None
+    assert response.json()[0]["service_account_client_id"] is None
     assert (
         client.get(f"/api/v1/workspace-tenants/{other_connector.id}", headers=headers).status_code
         == 404

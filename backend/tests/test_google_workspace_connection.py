@@ -158,7 +158,7 @@ def test_connection_probe_uses_exact_directory_request_and_persists_success(
         )
     )
     assert evidence is not None
-    assert evidence.capability_key == "directory.users.get.delegated_admin"
+    assert evidence.capability_key == "directory.users.read"
     assert evidence.status == "verified"
     assert evidence.config_revision == connector.connection_config_revision
 

@@ -17,6 +17,7 @@ from app.schemas.workspace_tenant import (
     WorkspaceTenantCapabilityEvidenceRead,
     WorkspaceTenantRead,
 )
+from app.services.workspace_tenant_diagnostics import remediation_for_error
 
 
 class WorkspaceTenantInventory:
@@ -81,24 +82,49 @@ class WorkspaceTenantInventory:
         actions: list[str] = ["view_connection"]
         if can_test:
             actions.append("test_connection")
+        if (
+            can_test
+            and connector.lifecycle_state == "active"
+            and connector.identity_verification_status == "verified"
+            and connector.google_customer_id
+        ):
+            actions.append("run_diagnostics")
         now = datetime.now(UTC)
-        capabilities = [
-            WorkspaceTenantCapabilityEvidenceRead(
-                capability_key=evidence.capability_key,
-                status=(
-                    "stale"
-                    if evidence.config_revision != connector.connection_config_revision
-                    or (evidence.expires_at is not None and evidence.expires_at <= now)
-                    else evidence.status
-                ),
-                checked_at=evidence.checked_at,
-                expires_at=evidence.expires_at,
-                current_revision=evidence.config_revision == connector.connection_config_revision,
+        capabilities = []
+        for evidence in sorted(
+            connector.capability_evidence, key=lambda item: item.capability_key
+        ):
+            expires_at = evidence.expires_at
+            if expires_at is not None and expires_at.tzinfo is None:
+                expires_at = expires_at.replace(tzinfo=UTC)
+            current_revision = (
+                evidence.config_revision == connector.connection_config_revision
             )
-            for evidence in sorted(
-                connector.capability_evidence, key=lambda item: item.capability_key
+            evidence_status = (
+                "stale"
+                if not current_revision or (expires_at is not None and expires_at <= now)
+                else evidence.status
             )
-        ]
+            capabilities.append(
+                WorkspaceTenantCapabilityEvidenceRead(
+                    capability_key=evidence.capability_key,
+                    status=evidence_status,
+                    checked_at=evidence.checked_at,
+                    expires_at=evidence.expires_at,
+                    current_revision=current_revision,
+                    last_successful_at=evidence.last_successful_at,
+                    last_failed_at=evidence.last_failed_at,
+                    error_code=evidence.error_code,
+                    error_category=evidence.error_category,
+                    result_message=evidence.result_message,
+                    probe_contract_version=evidence.probe_contract_version,
+                    api_method=evidence.api_method,
+                    required_scope=evidence.required_scope,
+                    request_count=evidence.request_count,
+                    in_progress=evidence.active_run_id is not None,
+                    remediation_steps=remediation_for_error(evidence.error_code),
+                )
+            )
         ownership = "unconfigured"
         if connector.credentials_configured:
             ownership = "managed" if connector.credential_provider == "managed_file" else "external"
@@ -117,11 +143,17 @@ class WorkspaceTenantInventory:
             google_customer_id=(
                 connector.google_customer_id if can_view_operational_identity else None
             ),
+            service_account_client_id=(
+                connector.service_account_client_id
+                if can_view_operational_identity
+                else None
+            ),
             delegated_administrator_configured=bool(connector.admin_subject_email),
             credential_ownership=ownership,
             last_successful_verification_at=connector.last_successful_verification_at,
             last_failed_verification_at=connector.last_failed_verification_at,
             last_error_code=connector.last_error_code,
+            connection_config_revision=connector.connection_config_revision,
             capabilities=capabilities,
             available_actions=actions,
         )
