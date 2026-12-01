@@ -60,7 +60,8 @@ import type {
   WorkspaceOnboardingActivation,
   WorkspaceOnboardingDraft,
   WorkspaceOnboardingManifest,
-  WorkspaceTenant
+  WorkspaceTenant,
+  WorkspaceTenantCapabilityEvidence
 } from "../types";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
@@ -188,8 +189,24 @@ export function listWorkspaceTenants(signal?: AbortSignal): Promise<WorkspaceTen
   return request<WorkspaceTenant[]>("/api/v1/workspace-tenants", { signal });
 }
 
-export function getWorkspaceOnboardingManifest(): Promise<WorkspaceOnboardingManifest> {
-  return request<WorkspaceOnboardingManifest>("/api/v1/workspace-onboarding/manifest");
+export function getWorkspaceOnboardingManifest(signal?: AbortSignal): Promise<WorkspaceOnboardingManifest> {
+  return request<WorkspaceOnboardingManifest>("/api/v1/workspace-onboarding/manifest", { signal });
+}
+
+export function verifyWorkspaceTenantCapability(
+  tenantId: string,
+  capabilityId: string,
+  expectedConfigRevision: number,
+  signal?: AbortSignal
+): Promise<WorkspaceTenantCapabilityEvidence> {
+  return request<WorkspaceTenantCapabilityEvidence>(
+    `/api/v1/workspace-tenants/${tenantId}/capabilities/${capabilityId}/verify`,
+    {
+      method: "POST",
+      body: JSON.stringify({ expected_config_revision: expectedConfigRevision }),
+      signal
+    }
+  );
 }
 
 export function listWorkspaceOnboardingDrafts(): Promise<WorkspaceOnboardingDraft[]> {

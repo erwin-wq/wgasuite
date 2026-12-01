@@ -1,21 +1,27 @@
 import {
   CheckCircle2,
   CircleAlert,
+  Clipboard,
   ExternalLink,
   KeyRound,
   RefreshCw,
   ShieldCheck,
   X
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { listWorkspaceTenants } from "../../api/client";
+import {
+  getWorkspaceOnboardingManifest,
+  listWorkspaceTenants,
+  verifyWorkspaceTenantCapability
+} from "../../api/client";
 import { Button, IconButton } from "../../components/ui/Button";
 import { DataTable, type DataTableColumn } from "../../components/ui/DataTable";
 import { Alert, Badge } from "../../components/ui/Feedback";
 import { SearchField, Select } from "../../components/ui/FormControls";
 import type {
   WorkspaceTenant,
+  WorkspaceOnboardingManifest,
   WorkspaceTenantConnectionHealth,
   WorkspaceTenantLifecycleState
 } from "../../types";
@@ -69,27 +75,36 @@ export function WorkspaceTenantsDashboard({
   onTestConnection
 }: WorkspaceTenantsDashboardProps) {
   const [tenants, setTenants] = useState<WorkspaceTenant[]>([]);
+  const [manifest, setManifest] = useState<WorkspaceOnboardingManifest | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [lifecycle, setLifecycle] = useState("all");
   const [health, setHealth] = useState("all");
   const [loading, setLoading] = useState(true);
   const [testingId, setTestingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [runningCapability, setRunningCapability] = useState<string | null>(null);
+  const [copied, setCopied] = useState<string | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const diagnosticController = useRef<AbortController | null>(null);
 
   const loadTenants = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
-    setError(null);
+    setLoadError(null);
     try {
-      const result = await listWorkspaceTenants(signal);
+      const [result, capabilityManifest] = await Promise.all([
+        listWorkspaceTenants(signal),
+        getWorkspaceOnboardingManifest(signal)
+      ]);
       setTenants(result);
+      setManifest(capabilityManifest);
       setSelectedId((current) =>
         current && result.some((tenant) => tenant.id === current) ? current : null
       );
     } catch (loadError) {
       if ((loadError as Error).name !== "AbortError") {
-        setError((loadError as Error).message || "Workspace tenants could not be loaded.");
+        setLoadError((loadError as Error).message || "Workspace tenants could not be loaded.");
       }
     } finally {
       if (!signal?.aborted) setLoading(false);
@@ -99,7 +114,10 @@ export function WorkspaceTenantsDashboard({
   useEffect(() => {
     const controller = new AbortController();
     void loadTenants(controller.signal);
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      diagnosticController.current?.abort();
+    };
   }, [loadTenants]);
 
   const filteredTenants = useMemo(() => {
@@ -118,6 +136,22 @@ export function WorkspaceTenantsDashboard({
   }, [health, lifecycle, search, tenants]);
 
   const selectedTenant = tenants.find((tenant) => tenant.id === selectedId) ?? null;
+  const selectedCapabilities = useMemo(() => {
+    if (!selectedTenant || !manifest) return [];
+    const evidence = new Map(
+      selectedTenant.capabilities.map((item) => [item.capability_key, item])
+    );
+    return manifest.capabilities.map((capability) => ({
+      capability,
+      evidence: evidence.get(capability.id) ?? null
+    }));
+  }, [manifest, selectedTenant]);
+  const capabilitySummary = useMemo(() => ({
+    verified: selectedCapabilities.filter(({ evidence }) => evidence?.status === "verified").length,
+    attention: selectedCapabilities.filter(({ evidence }) => evidence?.status === "failed").length,
+    untested: selectedCapabilities.filter(({ capability, evidence }) => capability.verification_supported && !evidence).length,
+    stale: selectedCapabilities.filter(({ evidence }) => evidence?.status === "stale").length
+  }), [selectedCapabilities]);
   const summary = useMemo(
     () => ({
       total: tenants.length,
@@ -141,14 +175,57 @@ export function WorkspaceTenantsDashboard({
   async function handleTest(tenant: WorkspaceTenant) {
     setTestingId(tenant.id);
     setNotice(null);
+    setActionError(null);
     try {
       await onTestConnection(tenant);
       setNotice(`Connection verification completed for ${tenant.display_name}.`);
       await loadTenants();
     } catch (testError) {
-      setError((testError as Error).message || "Connection verification failed.");
+      setActionError((testError as Error).message || "Connection verification failed.");
     } finally {
       setTestingId(null);
+    }
+  }
+
+  async function handleCapabilityCheck(tenant: WorkspaceTenant, capabilityId: string) {
+    diagnosticController.current?.abort();
+    const controller = new AbortController();
+    diagnosticController.current = controller;
+    setRunningCapability(capabilityId);
+    setActionError(null);
+    setNotice(null);
+    try {
+      const evidence = await verifyWorkspaceTenantCapability(
+        tenant.id,
+        capabilityId,
+        tenant.connection_config_revision,
+        controller.signal
+      );
+      setNotice(
+        evidence.status === "verified"
+          ? `${capabilityId} was verified with one bounded read.`
+          : `${capabilityId} completed with status ${evidence.status}.`
+      );
+      await loadTenants();
+    } catch (checkError) {
+      if ((checkError as Error).name !== "AbortError") {
+        setActionError((checkError as Error).message || "The capability check could not be completed.");
+      }
+    } finally {
+      if (diagnosticController.current === controller) {
+        diagnosticController.current = null;
+        setRunningCapability(null);
+      }
+    }
+  }
+
+  async function copy(value: string, key: string) {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopied(key);
+      window.setTimeout(() => setCopied((current) => current === key ? null : current), 1500);
+    } catch {
+      setActionError("The value could not be copied. Select it manually instead.");
     }
   }
 
@@ -216,6 +293,7 @@ export function WorkspaceTenantsDashboard({
   return (
     <section className="workspace-tenants-dashboard" aria-label="Workspace tenant lifecycle">
       {notice ? <Alert variant="success">{notice}</Alert> : null}
+      {actionError ? <Alert variant="danger">{actionError}</Alert> : null}
       <div className="tenant-dashboard-actions"><Button onClick={onStartOnboarding}><KeyRound aria-hidden="true" />Connect tenant</Button></div>
       <dl className="tenant-summary" aria-label="Workspace tenant summary">
         <div><dt>Total tenants</dt><dd>{summary.total}</dd></div>
@@ -267,7 +345,7 @@ export function WorkspaceTenantsDashboard({
           rows={filteredTenants}
           rowKey={(tenant) => tenant.id}
           loading={loading}
-          error={error}
+          error={loadError}
           errorTitle="Workspace tenants unavailable"
           onRetry={() => void loadTenants()}
           emptyTitle={tenants.length ? "No matching tenants" : "No Workspace tenants"}
@@ -301,24 +379,98 @@ export function WorkspaceTenantsDashboard({
               <div><dt>Connection health</dt><dd>{healthLabels[selectedTenant.connection_health]}</dd></div>
               <div><dt>Identity</dt><dd>{selectedTenant.identity_verification_status === "verified" ? "Verified" : "Legacy unverified"}</dd></div>
               <div><dt>Verified Google customer ID</dt><dd>{selectedTenant.google_customer_id ?? "Restricted or unavailable"}</dd></div>
+              <div><dt>OAuth client ID</dt><dd>{selectedTenant.service_account_client_id ?? "Restricted or unavailable"}</dd></div>
               <div><dt>Configured domain</dt><dd>{selectedTenant.configured_domain ?? "Not configured"}</dd></div>
               <div><dt>Verified primary domain</dt><dd>{selectedTenant.verified_primary_domain ?? "Not independently verified"}</dd></div>
               <div><dt>Credential ownership</dt><dd><KeyRound aria-hidden="true" /> {selectedTenant.credential_ownership}</dd></div>
               <div><dt>Delegated administrator</dt><dd>{selectedTenant.delegated_administrator_configured ? "Configured" : "Not configured"}</dd></div>
             </dl>
             <section className="tenant-capabilities" aria-labelledby="tenant-capabilities-title">
-              <h3 id="tenant-capabilities-title"><ShieldCheck aria-hidden="true" /> Capability evidence</h3>
-              {selectedTenant.capabilities.length ? (
+              <h3 id="tenant-capabilities-title"><ShieldCheck aria-hidden="true" /> Capability diagnostics</h3>
+              <p>Checks run only when requested. Each supported check makes at most one read-only Google API request and never proves write access.</p>
+              <dl className="tenant-capability-summary" aria-label="Capability evidence summary">
+                <div><dt>Verified</dt><dd>{capabilitySummary.verified}</dd></div>
+                <div><dt>Attention</dt><dd>{capabilitySummary.attention}</dd></div>
+                <div><dt>Not tested</dt><dd>{capabilitySummary.untested}</dd></div>
+                <div><dt>Stale</dt><dd>{capabilitySummary.stale}</dd></div>
+              </dl>
+              {selectedCapabilities.length ? (
                 <ul>
-                  {selectedTenant.capabilities.map((capability) => (
-                    <li key={capability.capability_key}>
-                      {capability.status === "verified" ? <CheckCircle2 aria-hidden="true" /> : <CircleAlert aria-hidden="true" />}
-                      <span><strong>{capability.capability_key}</strong><small>{capability.status} · {formatTimestamp(capability.checked_at)}</small></span>
-                    </li>
-                  ))}
+                  {selectedCapabilities.map(({ capability, evidence }) => {
+                    const status = !capability.verification_supported
+                      ? "Unsupported"
+                      : evidence?.in_progress
+                        ? "In progress"
+                        : evidence?.status === "verified"
+                          ? "Verified"
+                          : evidence?.status === "failed"
+                            ? "Failed"
+                            : evidence?.status === "stale"
+                              ? "Stale"
+                              : "Not tested";
+                    const verified = status === "Verified";
+                    return (
+                      <li key={capability.id} className="tenant-capability-item">
+                        {verified ? <CheckCircle2 aria-hidden="true" /> : <CircleAlert aria-hidden="true" />}
+                        <div>
+                          <div className="tenant-capability-heading">
+                            <span><strong>{capability.module_name}</strong><small>{capability.id} · {status}</small></span>
+                            {capability.verification_supported && selectedTenant.available_actions.includes("run_diagnostics") ? (
+                              <Button
+                                variant="secondary"
+                                size="sm"
+                                loading={runningCapability === capability.id}
+                                loadingLabel={`Checking ${capability.module_name}`}
+                                disabled={runningCapability !== null && runningCapability !== capability.id}
+                                onClick={() => void handleCapabilityCheck(selectedTenant, capability.id)}
+                              >
+                                <RefreshCw aria-hidden="true" /> Run check
+                              </Button>
+                            ) : null}
+                          </div>
+                          <small>{evidence?.result_message ?? capability.verification_evidence}</small>
+                          <details>
+                            <summary>Evidence and troubleshooting</summary>
+                            <dl>
+                              <div><dt>Last checked</dt><dd>{formatTimestamp(evidence?.checked_at ?? null)}</dd></div>
+                              <div><dt>API method</dt><dd>{capability.verification_api_method ?? "No safe generic probe"}</dd></div>
+                              <div><dt>Required API</dt><dd>{capability.required_apis.join(", ")}</dd></div>
+                              <div><dt>Last successful</dt><dd>{formatTimestamp(evidence?.last_successful_at ?? null)}</dd></div>
+                              <div><dt>Request limit</dt><dd>{capability.max_google_requests}</dd></div>
+                              <div><dt>Proof boundary</dt><dd>{capability.verification_limitations}</dd></div>
+                            </dl>
+                            {capability.read_scopes.map((scope) => (
+                              <div className="tenant-scope" key={scope}>
+                                <code>{scope}</code>
+                                <Button variant="ghost" size="sm" onClick={() => void copy(scope, capability.id)}>
+                                  <Clipboard aria-hidden="true" />{copied === capability.id ? "Copied" : "Copy scope"}
+                                </Button>
+                              </div>
+                            ))}
+                            {capability.write_scopes.length ? <p>Write scopes are listed for setup context only and are not requested or verified by this check.</p> : null}
+                            {evidence?.remediation_steps?.length ? <ul className="tenant-remediation">{evidence.remediation_steps.map((step) => <li key={step}>{step}</li>)}</ul> : null}
+                            <a href={capability.documentation_url} target="_blank" rel="noreferrer">Google API documentation <ExternalLink aria-hidden="true" /></a>
+                          </details>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
-              ) : <p>No revision-bound capability evidence has been recorded.</p>}
+              ) : <p>Capability definitions could not be loaded.</p>}
             </section>
+            {manifest ? (
+              <section className="tenant-dwd-guidance" aria-labelledby="tenant-dwd-title">
+                <h3 id="tenant-dwd-title">Domain-Wide Delegation guidance</h3>
+                <p>Compare the active numeric client ID and exact scope with the existing Admin Console entry. An untested or failed check does not prove a scope is missing.</p>
+                <div className="tenant-scope">
+                  <code>{selectedTenant.service_account_client_id ?? "Numeric OAuth client ID is restricted or unavailable"}</code>
+                  <Button variant="ghost" size="sm" disabled={!selectedTenant.service_account_client_id} onClick={() => void copy(selectedTenant.service_account_client_id ?? "", "client-id")}>
+                    <Clipboard aria-hidden="true" />{copied === "client-id" ? "Copied" : "Copy client ID"}
+                  </Button>
+                </div>
+                <a href={manifest.domain_wide_delegation_url} target="_blank" rel="noreferrer">Open Domain-Wide Delegation <ExternalLink aria-hidden="true" /></a>
+              </section>
+            ) : null}
             <div className="tenant-detail-actions">
               <Button variant="secondary" onClick={() => onOpenConnection(selectedTenant)}>
                 <ExternalLink aria-hidden="true" /> View connection
