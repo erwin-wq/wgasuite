@@ -37,6 +37,12 @@ identity verification, and revision-bound capability evidence. Loading it never 
 resolves credentials. It omits credential references and delegated-administrator addresses, and
 minimizes operational identity fields according to the viewer's role.
 
+An authorized operator may explicitly run one bounded capability check from tenant details. The
+five supported Directory checks, Gmail limitation, evidence lifecycle, health semantics, and DWD
+troubleshooting contract are documented in
+[`MT-002_CONNECTION_DIAGNOSTICS.md`](MT-002_CONNECTION_DIAGNOSTICS.md). A successful read check is
+evidence only for its listed API method and scope; it never proves optional write access.
+
 ### Guided tenant onboarding
 
 Authorized administrators can open **Workspace tenants > Connect tenant** and choose a quick or

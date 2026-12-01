@@ -6890,7 +6890,7 @@ h4 {
 }
 
 .tenant-capabilities p {
-  margin: 0;
+  margin: 0 0 var(--space-3);
   color: var(--color-text-secondary);
   font-size: var(--font-size-sm);
 }
@@ -6903,6 +6903,37 @@ h4 {
   list-style: none;
 }
 
+.tenant-capability-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-1);
+  margin: 0 0 var(--space-3);
+}
+
+.tenant-capability-summary > div {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: var(--space-2);
+  background: var(--color-surface-secondary);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.tenant-capability-summary dt,
+.tenant-capability-summary dd {
+  margin: 0;
+  font-size: var(--font-size-xs);
+}
+
+.tenant-capability-summary dt {
+  color: var(--color-text-secondary);
+}
+
+.tenant-capability-summary dd {
+  font-weight: var(--font-weight-bold);
+}
+
 .tenant-capabilities li {
   display: flex;
   gap: var(--space-2);
@@ -6912,6 +6943,135 @@ h4 {
 .tenant-capabilities li span {
   display: grid;
   min-width: 0;
+}
+
+.tenant-capability-item > div {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  width: 100%;
+}
+
+.tenant-capability-heading {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.tenant-capability-heading > span {
+  display: grid;
+  min-width: 0;
+}
+
+.tenant-capabilities details {
+  min-width: 0;
+  padding: var(--space-2);
+  background: var(--color-surface-secondary);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.tenant-capabilities summary {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+
+.tenant-capabilities details dl {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0;
+}
+
+.tenant-capabilities details dl > div {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.tenant-capabilities details dt,
+.tenant-capabilities details dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-xs);
+}
+
+.tenant-capabilities details dt {
+  color: var(--color-text-tertiary);
+}
+
+.tenant-scope {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-bottom: var(--space-2);
+}
+
+.tenant-scope code {
+  min-width: 0;
+  padding: var(--space-2);
+  overflow-wrap: anywhere;
+  white-space: normal;
+  background: var(--color-surface-primary);
+  border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-sm);
+}
+
+.tenant-scope .ui-button {
+  justify-self: start;
+}
+
+.tenant-capabilities .tenant-remediation {
+  margin: var(--space-2) 0;
+  padding-left: var(--space-5);
+  list-style: disc;
+}
+
+.tenant-capabilities .tenant-remediation li {
+  display: list-item;
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
+.tenant-capabilities details > a {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  font-size: var(--font-size-sm);
+}
+
+.tenant-capabilities details > a svg {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
+}
+
+.tenant-dwd-guidance {
+  padding: var(--space-4) 0;
+  border-top: 1px solid var(--color-border-default);
+}
+
+.tenant-dwd-guidance h3 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--font-size-md);
+}
+
+.tenant-dwd-guidance p {
+  margin: 0 0 var(--space-3);
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+}
+
+.tenant-dwd-guidance > a {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  font-size: var(--font-size-sm);
+}
+
+.tenant-dwd-guidance > a svg {
+  width: var(--icon-size-sm);
+  height: var(--icon-size-sm);
 }
 
 .tenant-capabilities li strong,
@@ -6978,6 +7138,18 @@ h4 {
   .tenant-detail-list > div {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-1);
+  }
+
+  .tenant-capability-heading {
+    display: grid;
+  }
+
+  .tenant-capability-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .tenant-capability-heading .ui-button {
+    width: 100%;
   }
 }
 

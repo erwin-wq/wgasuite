@@ -16,16 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import is_platform_admin, user_can_admin_customer
 from app.connectors.google_workspace_credentials import (
-    DIRECTORY_DOMAIN_READONLY_SCOPE,
-    DIRECTORY_GROUP_MEMBER_SCOPE,
-    DIRECTORY_GROUP_READONLY_SCOPE,
-    DIRECTORY_ORGUNIT_READONLY_SCOPE,
-    DIRECTORY_ORGUNIT_WRITE_SCOPE,
-    DIRECTORY_ROLE_MANAGEMENT_READONLY_SCOPE,
     DIRECTORY_USER_READONLY_SCOPE,
-    DIRECTORY_USER_WRITE_SCOPE,
-    GMAIL_DELEGATE_READ_SCOPE,
-    GMAIL_DELEGATE_WRITE_SCOPE,
     is_valid_admin_subject,
 )
 from app.connectors.google_workspace_errors import map_google_api_error
@@ -39,6 +30,10 @@ from app.models import (
     WorkspaceOnboardingDraft,
 )
 from app.services.audit import record_audit_event
+from app.services.google_workspace_capabilities import (
+    CAPABILITIES,
+    workspace_capability_manifest,
+)
 from app.services.google_workspace_credential_import import (
     MANAGED_CREDENTIAL_REFERENCE,
     CredentialImportError,
@@ -56,90 +51,8 @@ class OnboardingError(Exception):
         self.status_code = status_code
 
 
-CAPABILITIES: tuple[dict[str, Any], ...] = (
-    {
-        "id": "directory.users.read",
-        "module_name": "Users",
-        "required_apis": ["Admin SDK API"],
-        "read_scopes": [DIRECTORY_USER_READONLY_SCOPE],
-        "write_scopes": [DIRECTORY_USER_WRITE_SCOPE],
-        "required_for_activation": True,
-        "verification_method": "Directory users.get for the delegated administrator",
-        "verification_limitations": (
-            "Proves only this read call for the configured delegated administrator."
-        ),
-    },
-    {
-        "id": "directory.groups.read",
-        "module_name": "Groups",
-        "required_apis": ["Admin SDK API"],
-        "read_scopes": [DIRECTORY_GROUP_READONLY_SCOPE],
-        "write_scopes": [DIRECTORY_GROUP_MEMBER_SCOPE],
-        "required_for_activation": False,
-        "verification_method": None,
-        "verification_limitations": "Not independently probed during onboarding.",
-    },
-    {
-        "id": "directory.orgunits.read",
-        "module_name": "Organizational units",
-        "required_apis": ["Admin SDK API"],
-        "read_scopes": [DIRECTORY_ORGUNIT_READONLY_SCOPE],
-        "write_scopes": [DIRECTORY_ORGUNIT_WRITE_SCOPE],
-        "required_for_activation": False,
-        "verification_method": None,
-        "verification_limitations": "Not independently probed during onboarding.",
-    },
-    {
-        "id": "directory.domains.read",
-        "module_name": "Domains",
-        "required_apis": ["Admin SDK API"],
-        "read_scopes": [DIRECTORY_DOMAIN_READONLY_SCOPE],
-        "write_scopes": [],
-        "required_for_activation": False,
-        "verification_method": None,
-        "verification_limitations": "Not independently probed during onboarding.",
-    },
-    {
-        "id": "directory.roles.read",
-        "module_name": "Administrator roles",
-        "required_apis": ["Admin SDK API"],
-        "read_scopes": [DIRECTORY_ROLE_MANAGEMENT_READONLY_SCOPE],
-        "write_scopes": [],
-        "required_for_activation": False,
-        "verification_method": None,
-        "verification_limitations": "Not independently probed during onboarding.",
-    },
-    {
-        "id": "gmail.delegation.read",
-        "module_name": "Gmail delegations",
-        "required_apis": ["Gmail API"],
-        "read_scopes": [GMAIL_DELEGATE_READ_SCOPE],
-        "write_scopes": [GMAIL_DELEGATE_WRITE_SCOPE],
-        "required_for_activation": False,
-        "verification_method": None,
-        "verification_limitations": "Gmail mailbox access is not probed during onboarding.",
-    },
-)
-
-
 def onboarding_manifest() -> dict[str, Any]:
-    required = sorted(
-        {
-            scope
-            for item in CAPABILITIES
-            if item["required_for_activation"]
-            for scope in item["read_scopes"]
-        }
-    )
-    optional = sorted({scope for item in CAPABILITIES for scope in item["write_scopes"]})
-    return {
-        "capabilities": list(CAPABILITIES),
-        "required_read_scopes": required,
-        "optional_write_scopes": optional,
-        "google_cloud_console_url": "https://console.cloud.google.com/iam-admin/serviceaccounts",
-        "domain_wide_delegation_url": "https://admin.google.com/ac/owl/domainwidedelegation",
-        "documentation_url": "https://developers.google.com/workspace/guides/create-credentials",
-    }
+    return workspace_capability_manifest()
 
 
 @dataclass(frozen=True)
@@ -280,7 +193,7 @@ class WorkspaceOnboardingService:
         draft = self._require_editable(actor, draft_id, payload.revision)
         values = payload.model_dump(exclude_unset=True, exclude={"revision"})
         if "optional_scope_ids" in values:
-            allowed = {item["id"] for item in CAPABILITIES if item["write_scopes"]}
+            allowed = {item.id for item in CAPABILITIES if item.write_scopes}
             if not set(values["optional_scope_ids"]).issubset(allowed):
                 raise OnboardingError(
                     "invalid_capability", "One or more capabilities are unavailable."
@@ -569,9 +482,18 @@ class WorkspaceOnboardingService:
             self.db.add(
                 GoogleWorkspaceCapabilityEvidence(
                     connector_config_id=connector.id,
-                    capability_key="directory.users.get.delegated_admin",
+                    capability_key="directory.users.read",
                     status="verified",
                     checked_at=now,
+                    last_successful_at=now,
+                    result_message=(
+                        "The configured delegated administrator was read successfully and "
+                        "Google's returned immutable customer ID matched the active connector."
+                    ),
+                    probe_contract_version="users-read-v1",
+                    api_method="admin.directory_v1.users.get",
+                    required_scope=DIRECTORY_USER_READONLY_SCOPE,
+                    request_count=1,
                     config_revision=connector.connection_config_revision,
                 )
             )
@@ -617,7 +539,7 @@ class WorkspaceOnboardingService:
             metadata={
                 "setup_path": draft.setup_path,
                 "credential_provider": draft.credential_provider,
-                "verified_capabilities": ["directory.users.get.delegated_admin"],
+                "verified_capabilities": ["directory.users.read"],
             },
         )
         return draft, connector

@@ -14,8 +14,15 @@ class OnboardingCapabilityRead(BaseModel):
     read_scopes: list[str]
     write_scopes: list[str]
     required_for_activation: bool
+    verification_supported: bool
     verification_method: str | None
+    verification_api_method: str | None
+    probe_contract_version: str | None
+    required_admin_privileges: list[str]
+    verification_evidence: str
     verification_limitations: str
+    max_google_requests: int
+    documentation_url: str
 
 
 class WorkspaceOnboardingManifestRead(BaseModel):

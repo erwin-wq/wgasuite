@@ -170,7 +170,11 @@ from app.schemas.workspace_onboarding import (
     WorkspaceOnboardingRevisionRequest,
     WorkspaceOnboardingVerificationRead,
 )
-from app.schemas.workspace_tenant import WorkspaceTenantRead
+from app.schemas.workspace_tenant import (
+    WorkspaceTenantCapabilityEvidenceRead,
+    WorkspaceTenantCapabilityVerifyRequest,
+    WorkspaceTenantRead,
+)
 from app.services.audit import record_audit_event
 from app.services.dread import calculate_dread_score
 from app.services.google_workspace_admin_roles import GoogleWorkspaceAdminRoles
@@ -241,6 +245,10 @@ from app.services.workspace_onboarding import (
     OnboardingError,
     WorkspaceOnboardingService,
     onboarding_manifest,
+)
+from app.services.workspace_tenant_diagnostics import (
+    DiagnosticError,
+    WorkspaceTenantDiagnostics,
 )
 from app.services.workspace_tenants import WorkspaceTenantInventory
 
@@ -1064,6 +1072,58 @@ def get_workspace_tenant(
     return tenant
 
 
+@api_router.post(
+    "/workspace-tenants/{tenant_id}/capabilities/{capability_id}/verify",
+    response_model=WorkspaceTenantCapabilityEvidenceRead,
+    tags=["workspace-tenants"],
+)
+def verify_workspace_tenant_capability(
+    tenant_id: UUID,
+    capability_id: str,
+    payload: WorkspaceTenantCapabilityVerifyRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceTenantCapabilityEvidenceRead:
+    service = WorkspaceTenantDiagnostics.from_settings(db)
+    try:
+        service.verify(
+            actor=current_user,
+            tenant_id=tenant_id,
+            capability_id=capability_id,
+            expected_config_revision=payload.expected_config_revision,
+        )
+    except DiagnosticError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action="workspace_tenant.capability_verification_denied",
+            object_type="connector_config",
+            object_id=tenant_id,
+            outcome="denied",
+            reason=error.code,
+            metadata={"capability_id": capability_id},
+        )
+        raise HTTPException(
+            status_code=error.status_code,
+            detail={"code": error.code, "message": error.message},
+        ) from None
+
+    tenant = WorkspaceTenantInventory(db).get_for_actor(current_user, tenant_id)
+    if tenant is None:
+        raise HTTPException(status_code=404, detail="Workspace tenant not found.")
+    evidence = next(
+        (
+            item
+            for item in tenant.capabilities
+            if item.capability_key == capability_id
+        ),
+        None,
+    )
+    if evidence is None:
+        raise HTTPException(status_code=409, detail="Diagnostic evidence was not persisted.")
+    return evidence
+
+
 def _onboarding_error(error: OnboardingError) -> HTTPException:
     return HTTPException(
         status_code=error.status_code,
@@ -1222,12 +1282,12 @@ def verify_workspace_onboarding_draft(
         object_type="workspace_onboarding_draft",
         object_id=draft.id,
         customer_id=draft.customer_id,
-        metadata={"verified_capabilities": ["directory.users.get.delegated_admin"]},
+        metadata={"verified_capabilities": ["directory.users.read"]},
     )
     return {
         "draft": service.read(draft),
         "message": "The delegated Directory read and immutable tenant identity were verified.",
-        "verified_capability_ids": ["directory.users.get.delegated_admin"],
+        "verified_capability_ids": ["directory.users.read"],
     }
 
 

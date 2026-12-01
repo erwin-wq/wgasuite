@@ -772,6 +772,17 @@ export interface WorkspaceTenantCapabilityEvidence {
   checked_at: string | null;
   expires_at: string | null;
   current_revision: boolean;
+  last_successful_at: string | null;
+  last_failed_at: string | null;
+  error_code: string | null;
+  error_category: string | null;
+  result_message: string | null;
+  probe_contract_version: string | null;
+  api_method: string | null;
+  required_scope: string | null;
+  request_count: number;
+  in_progress: boolean;
+  remediation_steps: string[];
 }
 
 export interface WorkspaceTenant {
@@ -788,13 +799,15 @@ export interface WorkspaceTenant {
   configured_domain: string | null;
   verified_primary_domain: string | null;
   google_customer_id: string | null;
+  service_account_client_id: string | null;
   delegated_administrator_configured: boolean;
   credential_ownership: "managed" | "external" | "unconfigured";
   last_successful_verification_at: string | null;
   last_failed_verification_at: string | null;
   last_error_code: string | null;
+  connection_config_revision: number;
   capabilities: WorkspaceTenantCapabilityEvidence[];
-  available_actions: Array<"view_connection" | "test_connection">;
+  available_actions: Array<"view_connection" | "test_connection" | "run_diagnostics">;
 }
 
 export interface WorkspaceOnboardingCapability {
@@ -804,8 +817,15 @@ export interface WorkspaceOnboardingCapability {
   read_scopes: string[];
   write_scopes: string[];
   required_for_activation: boolean;
+  verification_supported: boolean;
   verification_method: string | null;
+  verification_api_method: string | null;
+  probe_contract_version: string | null;
+  required_admin_privileges: string[];
+  verification_evidence: string;
   verification_limitations: string;
+  max_google_requests: number;
+  documentation_url: string;
 }
 
 export interface WorkspaceOnboardingManifest {
