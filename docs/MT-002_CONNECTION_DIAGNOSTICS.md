@@ -59,6 +59,9 @@ does not enumerate or edit Google Cloud IAM or DWD grants.
   probes, lifecycle/RBAC/revision/concurrency gates, safe audit and error persistence.
 - Checkpoint C: tenant detail diagnostics, explicit state counts, individual run action,
   troubleshooting, scope and DWD guidance, cancellation and responsive layout.
-- Remaining before release: full regression, migration and isolated smoke validation, browser QA,
-  protected pull request/CI, persistent deployment, bounded read-only live acceptance, and Asana
-  reconciliation.
+- Validation checkpoint: 664 backend and 232 frontend tests passed; lint, compilation, typecheck,
+  production build, both npm audits, the 709-capability parity validator, restored-database
+  migration upgrade/downgrade/upgrade, and isolated API smoke passed. The audit-discovered
+  `cross-spawn` development dependency was updated compatibly from 7.0.6 to 7.1.2.
+- Remaining before release: browser QA, protected pull request/CI, persistent deployment, bounded
+  read-only live acceptance, and Asana reconciliation.
