@@ -332,7 +332,7 @@ class WorkspaceTenantDiagnostics:
             return self.client_factory.for_directory_users(**kwargs)
         if capability.probe_kind == "groups_list":
             return self.client_factory.for_directory_groups(**kwargs)
-        if capability.probe_kind == "root_orgunit_get":
+        if capability.probe_kind == "root_orgunit_children_list":
             return self.client_factory.for_directory_orgunits(**kwargs)
         if capability.probe_kind == "domains_list":
             return self.client_factory.for_directory_domains(**kwargs)
@@ -380,19 +380,17 @@ class WorkspaceTenantDiagnostics:
                 )
                 .execute(num_retries=0)
             )
-        elif capability.probe_kind == "root_orgunit_get":
+        elif capability.probe_kind == "root_orgunit_children_list":
             response = (
                 client.orgunits()
-                .get(
+                .list(
                     customerId=context.google_customer_id,
                     orgUnitPath="/",
-                    fields="orgUnitId,orgUnitPath,parentOrgUnitId,parentOrgUnitPath",
+                    type="children",
+                    fields="organizationUnits(orgUnitId)",
                 )
                 .execute(num_retries=0)
             )
-            if not isinstance(response, dict) or response.get("orgUnitPath") != "/":
-                raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH)
-            return 1
         elif capability.probe_kind == "domains_list":
             response = (
                 client.domains()

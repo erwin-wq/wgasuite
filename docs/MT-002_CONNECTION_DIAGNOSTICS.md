@@ -10,7 +10,7 @@ an authorized operator selects **Run check** for one supported capability.
 | --- | --- | --- | ---: | --- |
 | `directory.users.read` | `users.get` for the configured delegated administrator | `admin.directory.user.readonly` | 1 | Returned administrator and immutable customer match. Does not prove lists or writes. |
 | `directory.groups.read` | `groups.list(customer, maxResults=1)` | `admin.directory.group.readonly` | 1 | Google accepted a customer-scoped list, including an empty result. Does not prove member reads or writes. |
-| `directory.orgunits.read` | `orgunits.get` for `/` | `admin.directory.orgunit.readonly` | 1 | Google returned the customer's root OU. Does not enumerate the hierarchy or prove writes. |
+| `directory.orgunits.read` | `orgunits.list` for immediate children of `/` | `admin.directory.orgunit.readonly` | 1 | Google accepted a customer/root-scoped list with minimal ID fields, including an empty result. Does not retrieve deeper descendants, user assignments, or prove writes. |
 | `directory.domains.read` | `domains.list(customer)` | `admin.directory.domain.readonly` | 1 | Google accepted a customer-scoped domain list. Does not prove domain-alias reads, DNS ownership, or writes. |
 | `directory.roles.read` | `roles.list(customer, maxResults=1)` | `admin.directory.rolemanagement.readonly` | 1 | Google accepted a customer-scoped role list. Does not prove assignments, principal resolution, effective access, or writes. |
 | `gmail.delegation.read` | Unsupported generic probe | `gmail.settings.sharing` | 0 | Delegate reads require an explicitly selected mailbox owner; diagnostics do not probe arbitrary mailboxes. |
