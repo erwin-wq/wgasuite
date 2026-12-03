@@ -7253,6 +7253,7 @@ h4 {
 .replacement-capabilities li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--color-border); background: var(--color-surface); }
 .replacement-capabilities li > span { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: var(--space-2); }
 .replacement-capabilities li small { grid-column: 2; color: var(--color-text-muted); }
+.replacement-workflow .onboarding-review { grid-template-columns: minmax(0, 1fr); }
 @media (max-width: 760px) {
   .replacement-options { grid-template-columns: 1fr; }
   .replacement-capabilities li { align-items: flex-start; flex-direction: column; }
