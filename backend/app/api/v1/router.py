@@ -1841,17 +1841,6 @@ async def import_google_workspace_credential(
     current_user: CurrentUser,
 ) -> ConnectorCredentialRead:
     connector_config = get_connector_config_or_404(db, connector_config_id)
-    if (
-        connector_config.lifecycle_state == "active"
-        and connector_config.identity_verification_status == "verified"
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "staged_replacement_required",
-                "message": "Use the staged connection replacement workflow.",
-            },
-        )
     try:
         require_connector_config_admin_access(current_user, connector_config)
     except HTTPException:
@@ -1867,6 +1856,17 @@ async def import_google_workspace_credential(
             metadata={"credential_provider": "managed_file"},
         )
         raise
+    if (
+        connector_config.lifecycle_state == "active"
+        and connector_config.identity_verification_status == "verified"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "staged_replacement_required",
+                "message": "Use the staged connection replacement workflow.",
+            },
+        )
     settings = get_settings()
     try:
         raw_content = await read_credential_request(
@@ -1949,17 +1949,6 @@ def select_external_google_workspace_credential(
     current_user: CurrentUser,
 ) -> ConnectorCredentialRead:
     connector_config = get_connector_config_or_404(db, connector_config_id)
-    if (
-        connector_config.lifecycle_state == "active"
-        and connector_config.identity_verification_status == "verified"
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "code": "staged_replacement_required",
-                "message": "Use the staged connection replacement workflow.",
-            },
-        )
     try:
         require_connector_config_admin_access(current_user, connector_config)
     except HTTPException:
@@ -1975,6 +1964,17 @@ def select_external_google_workspace_credential(
             metadata={"credential_provider": "file"},
         )
         raise
+    if (
+        connector_config.lifecycle_state == "active"
+        and connector_config.identity_verification_status == "verified"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "staged_replacement_required",
+                "message": "Use the staged connection replacement workflow.",
+            },
+        )
     try:
         credential_importer(db).select_external(connector_config, payload.credential_ref)
     except CredentialImportError as error:

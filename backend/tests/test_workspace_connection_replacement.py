@@ -272,6 +272,11 @@ def test_active_verified_connector_legacy_replacement_paths_are_blocked(
         headers={**auth_headers, "Content-Type": "application/json"},
         content=json.dumps(service_account_key()),
     )
+    external_response = client.put(
+        f"/api/v1/connector-configs/{connector.id}/credentials/external",
+        headers=auth_headers,
+        json={"credential_ref": "replacement"},
+    )
     metadata_response = client.patch(
         f"/api/v1/connector-configs/{connector.id}",
         headers=auth_headers,
@@ -282,6 +287,8 @@ def test_active_verified_connector_legacy_replacement_paths_are_blocked(
     assert patch_response.json()["detail"]["code"] == "staged_replacement_required"
     assert upload_response.status_code == 409
     assert upload_response.json()["detail"]["code"] == "staged_replacement_required"
+    assert external_response.status_code == 409
+    assert external_response.json()["detail"]["code"] == "staged_replacement_required"
     assert metadata_response.status_code == 200
 
 
@@ -549,3 +556,15 @@ def test_customer_user_cannot_create_or_read_replacement_candidate(
 
     assert response.status_code == 404
     assert response.json()["detail"]["code"] == "workspace_tenant_not_found"
+    upload_response = client.put(
+        f"/api/v1/connector-configs/{connector.id}/credentials",
+        headers={**headers, "Content-Type": "application/json"},
+        content=json.dumps(service_account_key()),
+    )
+    external_response = client.put(
+        f"/api/v1/connector-configs/{connector.id}/credentials/external",
+        headers=headers,
+        json={"credential_ref": "replacement"},
+    )
+    assert upload_response.status_code == 403
+    assert external_response.status_code == 403
