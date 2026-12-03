@@ -211,6 +211,14 @@ preserved.
 
 ### Credential replacement
 
+> **MT-002.5 implementation note (2026-12-01):** active verified connectors now reject direct
+> credential and delegated-administrator replacement. Customer administrators prepare a
+> creator-owned, connector/customer/revision-bound candidate; verify the exact immutable Google
+> customer and explicitly selected MT-002.4 read capabilities; and promote with separate row locks,
+> revision CAS, idempotency, and durable ownership-aware cleanup. External credentials are never
+> deleted. Reconnect from `disconnected` remains assigned to MT-002.6. The historical unsafe flow
+> below is retained as baseline evidence.
+
 Managed import performs strong syntactic and filesystem validation: bounded JSON, required fields,
 trusted token URI, numeric client ID, private-key parsing, tenant-partitioned paths, traversal and
 symlink resistance, atomic file replacement, directory mode 0700, and file mode 0600.

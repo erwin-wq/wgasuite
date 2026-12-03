@@ -29,6 +29,11 @@ from app.models.google_workspace_user_status_confirmation import (
 from app.models.organization import Organization
 from app.models.scan_run import ScanRun
 from app.models.user import User
+from app.models.workspace_connection_candidate import (
+    WorkspaceConnectionCandidate,
+    WorkspaceConnectionCandidateEvidence,
+    WorkspaceCredentialCleanupJob,
+)
 from app.models.workspace_onboarding_draft import WorkspaceOnboardingDraft
 
 __all__ = [
@@ -52,4 +57,7 @@ __all__ = [
     "ScanRun",
     "User",
     "WorkspaceOnboardingDraft",
+    "WorkspaceConnectionCandidate",
+    "WorkspaceConnectionCandidateEvidence",
+    "WorkspaceCredentialCleanupJob",
 ]

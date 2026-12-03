@@ -807,7 +807,49 @@ export interface WorkspaceTenant {
   last_error_code: string | null;
   connection_config_revision: number;
   capabilities: WorkspaceTenantCapabilityEvidence[];
-  available_actions: Array<"view_connection" | "test_connection" | "run_diagnostics">;
+  available_actions: Array<
+    "view_connection" | "test_connection" | "run_diagnostics" | "replace_connection"
+  >;
+}
+
+export interface WorkspaceConnectionCandidateEvidence {
+  capability_key: string;
+  status: string;
+  current_revision: boolean;
+  checked_at: string;
+  error_code: string | null;
+  result_message: string | null;
+  probe_contract_version: string | null;
+  api_method: string | null;
+  required_scope: string | null;
+  request_count: number;
+}
+
+export interface WorkspaceConnectionCandidate {
+  id: string;
+  connector_config_id: string;
+  organization_id: string;
+  customer_id: string;
+  workflow: "credential_rotation" | "administrator_change" | "connection_repair";
+  status: "draft" | "verified" | "promoted" | "cancelled";
+  expected_active_revision: number;
+  revision: number;
+  credential_provider: "file" | "managed_file";
+  credential_ownership: "managed" | "external";
+  credentials_configured: boolean;
+  service_account_email: string;
+  service_account_client_id: string;
+  admin_subject_email: string;
+  selected_capability_ids: string[];
+  identity_verification_status: "not_verified" | "verified";
+  verified_at: string | null;
+  promoted_at: string | null;
+  cancelled_at: string | null;
+  promoted_active_revision: number | null;
+  cleanup_status: "not_required" | "pending" | "completed" | "failed" | null;
+  evidence: WorkspaceConnectionCandidateEvidence[];
+  created_at: string;
+  updated_at: string;
 }
 
 export interface WorkspaceOnboardingCapability {

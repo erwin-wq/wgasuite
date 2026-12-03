@@ -62,6 +62,7 @@ import type {
   WorkspaceOnboardingManifest,
   WorkspaceTenant,
   WorkspaceTenantCapabilityEvidence
+  ,WorkspaceConnectionCandidate
 } from "../types";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
@@ -206,6 +207,118 @@ export function verifyWorkspaceTenantCapability(
       body: JSON.stringify({ expected_config_revision: expectedConfigRevision }),
       signal
     }
+  );
+}
+
+export function listWorkspaceConnectionCandidates(
+  tenantId: string,
+  signal?: AbortSignal
+): Promise<WorkspaceConnectionCandidate[]> {
+  return request(`/api/v1/workspace-tenants/${tenantId}/replacement-candidates`, { signal });
+}
+
+export function createWorkspaceConnectionCandidate(
+  tenant: WorkspaceTenant,
+  workflow: WorkspaceConnectionCandidate["workflow"]
+): Promise<WorkspaceConnectionCandidate> {
+  return request(`/api/v1/workspace-tenants/${tenant.id}/replacement-candidates`, {
+    method: "POST",
+    body: JSON.stringify({
+      workflow,
+      expected_active_revision: tenant.connection_config_revision,
+      selected_capability_ids: tenant.capabilities
+        .filter((item) => item.status === "verified" && item.current_revision)
+        .map((item) => item.capability_key)
+    })
+  });
+}
+
+export function updateWorkspaceConnectionCandidate(
+  candidate: WorkspaceConnectionCandidate,
+  payload: Record<string, unknown>
+): Promise<WorkspaceConnectionCandidate> {
+  return request(
+    `/api/v1/workspace-tenants/${candidate.connector_config_id}/replacement-candidates/${candidate.id}`,
+    { method: "PATCH", body: JSON.stringify({ revision: candidate.revision, ...payload }) }
+  );
+}
+
+export function importWorkspaceConnectionCandidateCredential(
+  candidate: WorkspaceConnectionCandidate,
+  file: File
+): Promise<WorkspaceConnectionCandidate> {
+  return request(
+    `/api/v1/workspace-tenants/${candidate.connector_config_id}/replacement-candidates/${candidate.id}/credentials/managed?revision=${candidate.revision}`,
+    { method: "PUT", headers: { "Content-Type": "application/json" }, body: file }
+  );
+}
+
+export function selectWorkspaceConnectionCandidateExternalCredential(
+  candidate: WorkspaceConnectionCandidate,
+  credentialRef: string
+): Promise<WorkspaceConnectionCandidate> {
+  return request(
+    `/api/v1/workspace-tenants/${candidate.connector_config_id}/replacement-candidates/${candidate.id}/credentials/external`,
+    {
+      method: "PUT",
+      body: JSON.stringify({ revision: candidate.revision, credential_ref: credentialRef })
+    }
+  );
+}
+
+export function verifyWorkspaceConnectionCandidateIdentity(
+  candidate: WorkspaceConnectionCandidate
+): Promise<WorkspaceConnectionCandidate> {
+  return request(
+    `/api/v1/workspace-tenants/${candidate.connector_config_id}/replacement-candidates/${candidate.id}/verify-identity`,
+    { method: "POST", body: JSON.stringify({ revision: candidate.revision }) }
+  );
+}
+
+export function verifyWorkspaceConnectionCandidateCapability(
+  candidate: WorkspaceConnectionCandidate,
+  capabilityId: string
+): Promise<WorkspaceConnectionCandidate> {
+  return request(
+    `/api/v1/workspace-tenants/${candidate.connector_config_id}/replacement-candidates/${candidate.id}/verify-capability`,
+    {
+      method: "POST",
+      body: JSON.stringify({ revision: candidate.revision, capability_id: capabilityId })
+    }
+  );
+}
+
+export function promoteWorkspaceConnectionCandidate(
+  candidate: WorkspaceConnectionCandidate
+): Promise<WorkspaceConnectionCandidate> {
+  return request(
+    `/api/v1/workspace-tenants/${candidate.connector_config_id}/replacement-candidates/${candidate.id}/promote`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        revision: candidate.revision,
+        expected_active_revision: candidate.expected_active_revision,
+        idempotency_key: crypto.randomUUID()
+      })
+    }
+  );
+}
+
+export function cancelWorkspaceConnectionCandidate(
+  candidate: WorkspaceConnectionCandidate
+): Promise<WorkspaceConnectionCandidate> {
+  return request(
+    `/api/v1/workspace-tenants/${candidate.connector_config_id}/replacement-candidates/${candidate.id}/cancel`,
+    { method: "POST", body: JSON.stringify({ revision: candidate.revision }) }
+  );
+}
+
+export function retryWorkspaceConnectionCandidateCleanup(
+  candidate: WorkspaceConnectionCandidate
+): Promise<WorkspaceConnectionCandidate> {
+  return request(
+    `/api/v1/workspace-tenants/${candidate.connector_config_id}/replacement-candidates/${candidate.id}/retry-cleanup`,
+    { method: "POST" }
   );
 }
 

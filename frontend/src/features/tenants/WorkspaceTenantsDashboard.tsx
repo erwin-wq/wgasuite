@@ -25,6 +25,7 @@ import type {
   WorkspaceTenantConnectionHealth,
   WorkspaceTenantLifecycleState
 } from "../../types";
+import { WorkspaceConnectionReplacement } from "./WorkspaceConnectionReplacement";
 
 interface WorkspaceTenantsDashboardProps {
   onStartOnboarding: () => void;
@@ -87,6 +88,7 @@ export function WorkspaceTenantsDashboard({
   const [loadError, setLoadError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [replacementOpen, setReplacementOpen] = useState(false);
   const diagnosticController = useRef<AbortController | null>(null);
 
   const loadTenants = useCallback(async (signal?: AbortSignal) => {
@@ -237,7 +239,10 @@ export function WorkspaceTenantsDashboard({
         <button
           type="button"
           className="tenant-name-button"
-          onClick={() => setSelectedId(tenant.id)}
+          onClick={() => {
+            setReplacementOpen(false);
+            setSelectedId(tenant.id);
+          }}
         >
           <span className="sr-only">View details for</span>
           <strong>{tenant.display_name}</strong>
@@ -283,7 +288,10 @@ export function WorkspaceTenantsDashboard({
       header: "Actions",
       className: "tenant-table-actions",
       cell: (tenant) => (
-        <Button variant="ghost" size="sm" onClick={() => setSelectedId(tenant.id)}>
+        <Button variant="ghost" size="sm" onClick={() => {
+          setReplacementOpen(false);
+          setSelectedId(tenant.id);
+        }}>
           Details
         </Button>
       )
@@ -369,9 +377,20 @@ export function WorkspaceTenantsDashboard({
               <IconButton
                 label="Close tenant details"
                 icon={<X aria-hidden="true" />}
-                onClick={() => setSelectedId(null)}
+                onClick={() => {
+                  setReplacementOpen(false);
+                  setSelectedId(null);
+                }}
               />
             </div>
+            {replacementOpen && manifest ? (
+              <WorkspaceConnectionReplacement
+                tenant={selectedTenant}
+                manifest={manifest}
+                onClose={() => setReplacementOpen(false)}
+                onChanged={() => loadTenants()}
+              />
+            ) : null}
             <dl className="tenant-detail-list">
               <div><dt>Customer</dt><dd>{selectedTenant.customer_name}</dd></div>
               <div><dt>Customer status</dt><dd>{selectedTenant.customer_status}</dd></div>
@@ -472,6 +491,11 @@ export function WorkspaceTenantsDashboard({
               </section>
             ) : null}
             <div className="tenant-detail-actions">
+              {selectedTenant.available_actions.includes("replace_connection") ? (
+                <Button variant="secondary" onClick={() => setReplacementOpen(true)}>
+                  <KeyRound aria-hidden="true" /> Replace or repair
+                </Button>
+              ) : null}
               <Button variant="secondary" onClick={() => onOpenConnection(selectedTenant)}>
                 <ExternalLink aria-hidden="true" /> View connection
               </Button>
