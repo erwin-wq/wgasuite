@@ -89,6 +89,13 @@ class WorkspaceTenantInventory:
             and connector.google_customer_id
         ):
             actions.append("run_diagnostics")
+        if (
+            customer.status == "active"
+            and connector.lifecycle_state == "active"
+            and connector.identity_verification_status == "verified"
+            and user_can_admin_customer(actor, customer.id)
+        ):
+            actions.append("replace_connection")
         now = datetime.now(UTC)
         capabilities = []
         for evidence in sorted(

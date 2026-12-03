@@ -13,6 +13,7 @@ const routes = [
   { path: "/directory/org-units", title: "Organizational units", marker: ".organizational-units" },
   { path: "/gmail/delegations", title: "Gmail delegations", marker: ".gmail-mailbox-lookup" },
   { path: "/settings/connections", title: "Connections", marker: ".workspace-connection-overview" },
+  { path: "/administration/workspace-tenants", title: "Workspace tenants", marker: ".workspace-tenants-dashboard" },
   { path: "/administration/customers", title: "Customers", marker: "[aria-label='Customer administration']" },
   { path: "/administration/organizations", title: "Organizations", marker: "[aria-label='Organization administration']" },
   { path: "/platform", title: "Platform administration", marker: "[aria-label='Platform support overview']" }
@@ -124,6 +125,51 @@ test("theme and density persist without exposing account or tenant identifiers",
   await page.getByRole("button", { name: "Inloggen" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "graphite-copper");
   await expect(page.locator("html")).toHaveAttribute("data-density", "compact");
+});
+
+test("staged connection replacement preserves active-state messaging through explicit promotion", async ({ page }, testInfo) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const appearances = {
+    desktop: ["navy-teal", "comfortable"],
+    laptop: ["cobalt-ice", "compact"],
+    mobile: ["graphite-copper", "compact"]
+  } as const;
+  const [theme, density] = appearances[testInfo.project.name as keyof typeof appearances];
+  await seedAppearance(page, theme, density);
+  const api = await installApiHarness(page);
+
+  await page.goto("/administration/workspace-tenants");
+  await page.getByRole("button", { name: /View details for Northstar Google Workspace/ }).click();
+  await page.getByRole("button", { name: "Replace or repair" }).click();
+  await expect(page.getByRole("heading", { name: "Replace or repair the active connection" })).toBeVisible();
+  await page.getByRole("button", { name: /Rotate credentials/ }).click();
+  await expect(page.getByText(/active connection remains unchanged/i)).toBeVisible();
+  await expect(page.getByText(/revision 4 remains active/i)).toBeVisible();
+  const promote = page.getByRole("button", { name: "Promote verified candidate" });
+  await expect(promote).toBeDisabled();
+  await page.getByRole("button", { name: "Verify tenant identity" }).click();
+  await expect(promote).toBeEnabled();
+  page.once("dialog", (dialog) => dialog.accept());
+  await promote.click();
+  await expect(page.getByText("Replacement promoted successfully.")).toBeVisible();
+  await expect(page.getByText(/Local replacement does not revoke a Google key/i)).toBeVisible();
+  await expectHealthyPage(page);
+  const accessibility = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+  if (process.env.QA_SCREENSHOT_DIR) {
+    await page.screenshot({
+      path: `${process.env.QA_SCREENSHOT_DIR}/mt-0025-${testInfo.project.name}.png`,
+      fullPage: false
+    });
+  }
 });
 
 test("tenant switching rejects stale directory state and keeps identifiers out of the URL", async ({ page }, testInfo) => {

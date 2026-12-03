@@ -57,5 +57,10 @@ class WorkspaceTenantRead(BaseModel):
     connection_config_revision: int
     capabilities: list[WorkspaceTenantCapabilityEvidenceRead]
     available_actions: list[
-        Literal["view_connection", "test_connection", "run_diagnostics"]
+        Literal[
+            "view_connection",
+            "test_connection",
+            "run_diagnostics",
+            "replace_connection",
+        ]
     ]

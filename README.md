@@ -54,6 +54,9 @@ Implemented today:
 - revision-bound, on-demand connection diagnostics for five bounded Directory read capabilities,
   with distinct verified, failed, stale, untested and unsupported states, safe remediation guidance,
   and no automatic Google requests on dashboard load;
+- customer-admin-only staged credential rotation, delegated-administrator change, and active
+  connection repair with immutable-tenant verification, capability comparison, atomic promotion,
+  and recoverable ownership-aware managed-secret cleanup;
 - a tenant-scoped file credential provider plus reusable service-account Domain-Wide Delegation
   and explicitly scoped Google API client factories;
 - a real, organization-scoped Admin SDK Directory API connection test with persisted status and

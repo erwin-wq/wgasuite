@@ -33,6 +33,73 @@ export const connector = {
   last_error: null
 };
 
+export const workspaceTenant = {
+  id: connector.id,
+  display_name: connector.display_name,
+  customer_id: customers[0].id,
+  customer_name: customers[0].name,
+  customer_status: "active",
+  organization_id: organizations[0].id,
+  organization_name: organizations[0].name,
+  lifecycle_state: "active",
+  connection_health: "healthy",
+  identity_verification_status: "verified",
+  configured_domain: connector.primary_domain,
+  verified_primary_domain: connector.primary_domain,
+  google_customer_id: "C00000000",
+  service_account_client_id: connector.service_account_client_id,
+  delegated_administrator_configured: true,
+  credential_ownership: "managed",
+  last_successful_verification_at: now,
+  last_failed_verification_at: null,
+  last_error_code: null,
+  connection_config_revision: 4,
+  capabilities: [{
+    capability_key: "directory.users.read",
+    status: "verified",
+    checked_at: now,
+    expires_at: null,
+    current_revision: true,
+    last_successful_at: now,
+    last_failed_at: null,
+    error_code: null,
+    error_category: null,
+    result_message: "Verified with one bounded read.",
+    probe_contract_version: "users-read-v1",
+    api_method: "admin.directory_v1.users.get",
+    required_scope: "https://www.googleapis.com/auth/admin.directory.user.readonly",
+    request_count: 1,
+    in_progress: false,
+    remediation_steps: []
+  }],
+  available_actions: ["view_connection", "test_connection", "run_diagnostics", "replace_connection"]
+};
+
+export const workspaceManifest = {
+  capabilities: [{
+    id: "directory.users.read",
+    module_name: "Users",
+    required_apis: ["Admin SDK API"],
+    read_scopes: ["https://www.googleapis.com/auth/admin.directory.user.readonly"],
+    write_scopes: [],
+    required_for_activation: true,
+    verification_supported: true,
+    verification_method: "Read the delegated administrator.",
+    verification_api_method: "admin.directory_v1.users.get",
+    probe_contract_version: "users-read-v1",
+    required_admin_privileges: ["Users: Read"],
+    verification_evidence: "The delegated administrator was read successfully.",
+    verification_limitations: "Does not prove write access.",
+    max_google_requests: 1,
+    documentation_url: "https://developers.google.com/workspace/admin/directory/reference/rest/v1/users/get"
+  }],
+  required_read_scopes: ["https://www.googleapis.com/auth/admin.directory.user.readonly"],
+  optional_write_scopes: [],
+  google_cloud_console_url: "https://console.cloud.google.com/iam-admin/serviceaccounts",
+  domain_wide_delegation_url: "https://admin.google.com/ac/owl/domainwidedelegation",
+  documentation_url: "https://developers.google.com/workspace/guides/create-credentials"
+};
+
 export const directoryUser = {
   id: "user-fictional",
   full_name: "Alex Example",
@@ -160,6 +227,7 @@ export async function installApiHarness(
   const delayedUsers = new Promise<void>((resolve) => {
     releaseDelayedUsers = resolve;
   });
+  let replacementCandidate: Record<string, unknown> | null = null;
 
   await page.route("**/api/v1/**", async (route: Route) => {
     const request = route.request();
@@ -189,6 +257,71 @@ export async function installApiHarness(
     }
     if (path === "/api/v1/customers") return respond(customers);
     if (path === "/api/v1/organizations") return respond(organizations);
+    if (path === "/api/v1/workspace-tenants") return respond([workspaceTenant]);
+    if (path === "/api/v1/workspace-onboarding/manifest") return respond(workspaceManifest);
+    if (path.endsWith("/replacement-candidates") && method === "GET") {
+      return respond(replacementCandidate ? [replacementCandidate] : []);
+    }
+    if (path.endsWith("/replacement-candidates") && method === "POST") {
+      replacementCandidate = {
+        id: "candidate-fictional",
+        connector_config_id: workspaceTenant.id,
+        organization_id: workspaceTenant.organization_id,
+        customer_id: workspaceTenant.customer_id,
+        workflow: "credential_rotation",
+        status: "draft",
+        expected_active_revision: workspaceTenant.connection_config_revision,
+        revision: 1,
+        credential_provider: "managed_file",
+        credential_ownership: "managed",
+        credentials_configured: true,
+        service_account_email: connector.service_account_email,
+        service_account_client_id: connector.service_account_client_id,
+        admin_subject_email: connector.admin_subject_email,
+        selected_capability_ids: ["directory.users.read"],
+        identity_verification_status: "not_verified",
+        verified_at: null,
+        promoted_at: null,
+        cancelled_at: null,
+        promoted_active_revision: null,
+        cleanup_status: null,
+        evidence: [],
+        created_at: now,
+        updated_at: now
+      };
+      return respond(replacementCandidate, 201);
+    }
+    if (path.endsWith("/verify-identity") && method === "POST" && replacementCandidate) {
+      replacementCandidate = {
+        ...replacementCandidate,
+        status: "verified",
+        identity_verification_status: "verified",
+        verified_at: now,
+        evidence: [{
+          capability_key: "directory.users.read",
+          status: "verified",
+          current_revision: true,
+          checked_at: now,
+          error_code: null,
+          result_message: "Verified with one bounded read.",
+          probe_contract_version: "users-read-v1",
+          api_method: "admin.directory_v1.users.get",
+          required_scope: "https://www.googleapis.com/auth/admin.directory.user.readonly",
+          request_count: 1
+        }]
+      };
+      return respond(replacementCandidate);
+    }
+    if (path.endsWith("/promote") && method === "POST" && replacementCandidate) {
+      replacementCandidate = {
+        ...replacementCandidate,
+        status: "promoted",
+        promoted_at: now,
+        promoted_active_revision: 5,
+        cleanup_status: "completed"
+      };
+      return respond(replacementCandidate);
+    }
     if (path.endsWith("/connector-configs")) {
       return respond(path.includes(organizations[0].id) ? [connector] : [{ ...connector, id: "connector-summit", organization_id: organizations[1].id, display_name: "Summit Google Workspace", primary_domain: "summit.example.invalid" }]);
     }

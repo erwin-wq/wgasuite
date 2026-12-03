@@ -13,6 +13,7 @@ from google.oauth2 import service_account
 from sqlalchemy.orm import Session
 
 from app.connectors.google_workspace_credentials import (
+    CREDENTIAL_REFERENCE_PATTERN,
     DIRECTORY_USER_READONLY_SCOPE,
     REQUIRED_SERVICE_ACCOUNT_FIELDS,
     FileCredentialProvider,
@@ -122,13 +123,20 @@ class ManagedCredentialStore:
         self.root_directory = root_directory
 
     def store(self, organization_id: object, credential_info: dict[str, Any]) -> None:
+        self.store_reference(organization_id, MANAGED_CREDENTIAL_REFERENCE, credential_info)
+
+    def store_reference(
+        self, owner_id: object, credential_ref: str, credential_info: dict[str, Any]
+    ) -> None:
+        if not CREDENTIAL_REFERENCE_PATTERN.fullmatch(credential_ref):
+            raise CredentialImportError("storage_error", "Credential storage is unavailable.")
         self._prepare_directory(self.root_directory)
-        organization_directory = self.root_directory / str(organization_id)
+        organization_directory = self.root_directory / str(owner_id)
         self._prepare_directory(organization_directory)
         if organization_directory.resolve().parent != self.root_directory.resolve():
             raise CredentialImportError("storage_error", "Credential storage is unavailable.")
 
-        destination_name = f"{MANAGED_CREDENTIAL_REFERENCE}.json"
+        destination_name = f"{credential_ref}.json"
         temporary_name = f".credential-{secrets.token_hex(16)}.tmp"
         payload = json.dumps(credential_info, separators=(",", ":"), sort_keys=True).encode("utf-8")
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
@@ -178,8 +186,15 @@ class ManagedCredentialStore:
                 os.close(directory_descriptor)
 
     def load(self, owner_id: object) -> dict[str, Any]:
+        return self.load_reference(owner_id, MANAGED_CREDENTIAL_REFERENCE)
+
+    def load_reference(self, owner_id: object, credential_ref: str) -> dict[str, Any]:
+        if not CREDENTIAL_REFERENCE_PATTERN.fullmatch(credential_ref):
+            raise CredentialImportError(
+                "candidate_credential_unavailable", "The credential candidate is unavailable."
+            )
         credential_path = (
-            self.root_directory / str(owner_id) / f"{MANAGED_CREDENTIAL_REFERENCE}.json"
+            self.root_directory / str(owner_id) / f"{credential_ref}.json"
         )
         owner_directory = credential_path.parent
         try:
@@ -213,6 +228,29 @@ class ManagedCredentialStore:
             raise CredentialImportError(
                 "storage_cleanup_failed",
                 "The managed credential candidate could not be removed safely.",
+            ) from None
+
+    def remove_reference(self, owner_id: object, credential_ref: str) -> None:
+        if not CREDENTIAL_REFERENCE_PATTERN.fullmatch(credential_ref):
+            raise CredentialImportError(
+                "storage_cleanup_failed", "The managed credential could not be removed safely."
+            )
+        owner_directory = self.root_directory / str(owner_id)
+        credential_path = owner_directory / f"{credential_ref}.json"
+        try:
+            if (
+                owner_directory.is_symlink()
+                or credential_path.is_symlink()
+                or owner_directory.resolve().parent != self.root_directory.resolve()
+                or credential_path.resolve().parent != owner_directory.resolve()
+            ):
+                raise OSError
+            credential_path.unlink(missing_ok=True)
+            if owner_directory.exists() and not any(owner_directory.iterdir()):
+                owner_directory.rmdir()
+        except OSError:
+            raise CredentialImportError(
+                "storage_cleanup_failed", "The managed credential could not be removed safely."
             ) from None
 
     @staticmethod

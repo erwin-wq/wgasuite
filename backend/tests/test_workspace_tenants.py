@@ -95,6 +95,7 @@ def test_workspace_tenant_inventory_is_local_sanitized_and_revision_aware(
         "view_connection",
         "test_connection",
         "run_diagnostics",
+            "replace_connection",
     ]
     assert tenant["capabilities"][0]["status"] == "stale"
     serialized = str(tenant)

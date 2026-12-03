@@ -160,6 +160,15 @@ from app.schemas.platform_admin import (
 )
 from app.schemas.report import AssessmentReportRead, RiskLevelCounts
 from app.schemas.scan_run import ScanRunRead
+from app.schemas.workspace_connection_replacement import (
+    WorkspaceConnectionCandidateCapabilityRequest,
+    WorkspaceConnectionCandidateCreate,
+    WorkspaceConnectionCandidateExternalCredentialRequest,
+    WorkspaceConnectionCandidatePromoteRequest,
+    WorkspaceConnectionCandidateRead,
+    WorkspaceConnectionCandidateRevisionRequest,
+    WorkspaceConnectionCandidateUpdate,
+)
 from app.schemas.workspace_onboarding import (
     WorkspaceOnboardingActivationRead,
     WorkspaceOnboardingDraftCreate,
@@ -241,6 +250,10 @@ from app.services.google_workspace_user_status import (
 )
 from app.services.passwords import verify_password
 from app.services.tokens import encode_access_token
+from app.services.workspace_connection_replacement import (
+    ReplacementError,
+    WorkspaceConnectionReplacementService,
+)
 from app.services.workspace_onboarding import (
     OnboardingError,
     WorkspaceOnboardingService,
@@ -1112,11 +1125,7 @@ def verify_workspace_tenant_capability(
     if tenant is None:
         raise HTTPException(status_code=404, detail="Workspace tenant not found.")
     evidence = next(
-        (
-            item
-            for item in tenant.capabilities
-            if item.capability_key == capability_id
-        ),
+        (item for item in tenant.capabilities if item.capability_key == capability_id),
         None,
     )
     if evidence is None:
@@ -1129,6 +1138,224 @@ def _onboarding_error(error: OnboardingError) -> HTTPException:
         status_code=error.status_code,
         detail={"code": error.code, "message": error.message},
     )
+
+
+def _replacement_error(error: ReplacementError) -> HTTPException:
+    return HTTPException(
+        status_code=error.status_code,
+        detail={"code": error.code, "message": error.message},
+    )
+
+
+@api_router.get(
+    "/workspace-tenants/{tenant_id}/replacement-candidates",
+    response_model=list[WorkspaceConnectionCandidateRead],
+    tags=["workspace-tenants"],
+)
+def list_workspace_connection_candidates(
+    tenant_id: UUID, db: DbSession, current_user: CurrentUser
+) -> list[WorkspaceConnectionCandidateRead]:
+    service = WorkspaceConnectionReplacementService(db)
+    try:
+        return [service.read(item) for item in service.list(current_user, tenant_id)]
+    except ReplacementError as error:
+        raise _replacement_error(error) from None
+
+
+@api_router.post(
+    "/workspace-tenants/{tenant_id}/replacement-candidates",
+    response_model=WorkspaceConnectionCandidateRead,
+    status_code=status.HTTP_201_CREATED,
+    tags=["workspace-tenants"],
+)
+def create_workspace_connection_candidate(
+    tenant_id: UUID,
+    payload: WorkspaceConnectionCandidateCreate,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceConnectionCandidateRead:
+    service = WorkspaceConnectionReplacementService(db)
+    try:
+        return service.read(service.create(current_user, tenant_id, payload))
+    except ReplacementError as error:
+        raise _replacement_error(error) from None
+
+
+@api_router.patch(
+    "/workspace-tenants/{tenant_id}/replacement-candidates/{candidate_id}",
+    response_model=WorkspaceConnectionCandidateRead,
+    tags=["workspace-tenants"],
+)
+def update_workspace_connection_candidate(
+    tenant_id: UUID,
+    candidate_id: UUID,
+    payload: WorkspaceConnectionCandidateUpdate,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceConnectionCandidateRead:
+    service = WorkspaceConnectionReplacementService(db)
+    try:
+        return service.read(service.update(current_user, tenant_id, candidate_id, payload))
+    except ReplacementError as error:
+        raise _replacement_error(error) from None
+
+
+@api_router.put(
+    "/workspace-tenants/{tenant_id}/replacement-candidates/{candidate_id}/credentials/managed",
+    response_model=WorkspaceConnectionCandidateRead,
+    tags=["workspace-tenants"],
+)
+async def import_workspace_connection_candidate_credential(
+    tenant_id: UUID,
+    candidate_id: UUID,
+    revision: int,
+    request: Request,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceConnectionCandidateRead:
+    service = WorkspaceConnectionReplacementService(db)
+    try:
+        raw = await read_credential_request(
+            request, get_settings().google_workspace_credential_max_bytes
+        )
+        return service.read(
+            service.import_managed(current_user, tenant_id, candidate_id, revision, raw)
+        )
+    except ReplacementError as error:
+        raise _replacement_error(error) from None
+    except CredentialImportError as error:
+        raise HTTPException(
+            status_code=422, detail={"code": error.code, "message": error.message}
+        ) from None
+
+
+@api_router.put(
+    "/workspace-tenants/{tenant_id}/replacement-candidates/{candidate_id}/credentials/external",
+    response_model=WorkspaceConnectionCandidateRead,
+    tags=["workspace-tenants"],
+)
+def select_workspace_connection_candidate_external_credential(
+    tenant_id: UUID,
+    candidate_id: UUID,
+    payload: WorkspaceConnectionCandidateExternalCredentialRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceConnectionCandidateRead:
+    service = WorkspaceConnectionReplacementService(db)
+    try:
+        return service.read(
+            service.select_external(
+                current_user, tenant_id, candidate_id, payload.revision, payload.credential_ref
+            )
+        )
+    except ReplacementError as error:
+        raise _replacement_error(error) from None
+
+
+@api_router.post(
+    "/workspace-tenants/{tenant_id}/replacement-candidates/{candidate_id}/verify-identity",
+    response_model=WorkspaceConnectionCandidateRead,
+    tags=["workspace-tenants"],
+)
+def verify_workspace_connection_candidate_identity(
+    tenant_id: UUID,
+    candidate_id: UUID,
+    payload: WorkspaceConnectionCandidateRevisionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceConnectionCandidateRead:
+    service = WorkspaceConnectionReplacementService(db)
+    try:
+        return service.read(
+            service.verify_identity(current_user, tenant_id, candidate_id, payload.revision)
+        )
+    except ReplacementError as error:
+        raise _replacement_error(error) from None
+
+
+@api_router.post(
+    "/workspace-tenants/{tenant_id}/replacement-candidates/{candidate_id}/verify-capability",
+    response_model=WorkspaceConnectionCandidateRead,
+    tags=["workspace-tenants"],
+)
+def verify_workspace_connection_candidate_capability(
+    tenant_id: UUID,
+    candidate_id: UUID,
+    payload: WorkspaceConnectionCandidateCapabilityRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceConnectionCandidateRead:
+    service = WorkspaceConnectionReplacementService(db)
+    try:
+        service.verify_capability(
+            current_user, tenant_id, candidate_id, payload.revision, payload.capability_id
+        )
+        candidate = next(
+            item for item in service.list(current_user, tenant_id) if item.id == candidate_id
+        )
+        return service.read(candidate)
+    except ReplacementError as error:
+        raise _replacement_error(error) from None
+
+
+@api_router.post(
+    "/workspace-tenants/{tenant_id}/replacement-candidates/{candidate_id}/promote",
+    response_model=WorkspaceConnectionCandidateRead,
+    tags=["workspace-tenants"],
+)
+def promote_workspace_connection_candidate(
+    tenant_id: UUID,
+    candidate_id: UUID,
+    payload: WorkspaceConnectionCandidatePromoteRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceConnectionCandidateRead:
+    service = WorkspaceConnectionReplacementService(db)
+    try:
+        return service.read(service.promote(current_user, tenant_id, candidate_id, payload))
+    except ReplacementError as error:
+        raise _replacement_error(error) from None
+
+
+@api_router.post(
+    "/workspace-tenants/{tenant_id}/replacement-candidates/{candidate_id}/cancel",
+    response_model=WorkspaceConnectionCandidateRead,
+    tags=["workspace-tenants"],
+)
+def cancel_workspace_connection_candidate(
+    tenant_id: UUID,
+    candidate_id: UUID,
+    payload: WorkspaceConnectionCandidateRevisionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceConnectionCandidateRead:
+    service = WorkspaceConnectionReplacementService(db)
+    try:
+        return service.read(service.cancel(current_user, tenant_id, candidate_id, payload.revision))
+    except ReplacementError as error:
+        raise _replacement_error(error) from None
+
+
+@api_router.post(
+    "/workspace-tenants/{tenant_id}/replacement-candidates/{candidate_id}/retry-cleanup",
+    response_model=WorkspaceConnectionCandidateRead,
+    tags=["workspace-tenants"],
+)
+def retry_workspace_connection_candidate_cleanup(
+    tenant_id: UUID,
+    candidate_id: UUID,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceConnectionCandidateRead:
+    service = WorkspaceConnectionReplacementService(db)
+    try:
+        service.retry_cleanup(current_user, tenant_id, candidate_id)
+        candidate = next(
+            item for item in service.list(current_user, tenant_id) if item.id == candidate_id
+        )
+        return service.read(candidate)
+    except ReplacementError as error:
+        raise _replacement_error(error) from None
 
 
 @api_router.get(
@@ -1369,6 +1596,24 @@ def upsert_google_workspace_connector_config(
     )
     connector_config = db.scalar(statement)
     is_created = connector_config is None
+    if (
+        not is_created
+        and connector_config.lifecycle_state == "active"
+        and connector_config.identity_verification_status == "verified"
+        and {"credential_provider", "credential_ref", "admin_subject_email"}.intersection(
+            payload.model_fields_set
+        )
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "staged_replacement_required",
+                "message": (
+                    "Use the staged connection replacement workflow for credentials or the "
+                    "delegated administrator."
+                ),
+            },
+        )
     payload_data = payload.model_dump()
 
     if is_created:
@@ -1482,6 +1727,23 @@ def update_connector_config(
     ):
         require_connector_config_admin_access(current_user, connector_config)
     update_data = payload.model_dump(exclude_unset=True)
+    if (
+        connector_config.lifecycle_state == "active"
+        and connector_config.identity_verification_status == "verified"
+        and {"credential_provider", "credential_ref", "admin_subject_email"}.intersection(
+            payload.model_fields_set
+        )
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "staged_replacement_required",
+                "message": (
+                    "Use the staged connection replacement workflow for credentials or the "
+                    "delegated administrator."
+                ),
+            },
+        )
     changed_fields = [
         field for field, value in update_data.items() if getattr(connector_config, field) != value
     ]
@@ -1594,6 +1856,17 @@ async def import_google_workspace_credential(
             metadata={"credential_provider": "managed_file"},
         )
         raise
+    if (
+        connector_config.lifecycle_state == "active"
+        and connector_config.identity_verification_status == "verified"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "staged_replacement_required",
+                "message": "Use the staged connection replacement workflow.",
+            },
+        )
     settings = get_settings()
     try:
         raw_content = await read_credential_request(
@@ -1691,6 +1964,17 @@ def select_external_google_workspace_credential(
             metadata={"credential_provider": "file"},
         )
         raise
+    if (
+        connector_config.lifecycle_state == "active"
+        and connector_config.identity_verification_status == "verified"
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "staged_replacement_required",
+                "message": "Use the staged connection replacement workflow.",
+            },
+        )
     try:
         credential_importer(db).select_external(connector_config, payload.credential_ref)
     except CredentialImportError as error:
@@ -1918,9 +2202,7 @@ def list_google_workspace_users(
             },
         )
         raise HTTPException(
-            status_code=GOOGLE_USER_LOOKUP_HTTP_STATUS.get(
-                error.code, status.HTTP_502_BAD_GATEWAY
-            ),
+            status_code=GOOGLE_USER_LOOKUP_HTTP_STATUS.get(error.code, status.HTTP_502_BAD_GATEWAY),
             detail={"code": error.code.value, "message": str(error)},
         ) from None
 
@@ -2639,17 +2921,13 @@ def require_orgunit_read(
 
 def organizational_unit_http_error(error: GoogleWorkspaceError) -> HTTPException:
     return HTTPException(
-        status_code=ORGANIZATIONAL_UNIT_HTTP_STATUS.get(
-            error.code, status.HTTP_502_BAD_GATEWAY
-        ),
+        status_code=ORGANIZATIONAL_UNIT_HTTP_STATUS.get(error.code, status.HTTP_502_BAD_GATEWAY),
         detail={"code": error.code.value, "message": str(error)},
     )
 
 
 def organizational_unit_read(value: OrganizationalUnit) -> OrganizationalUnitRead:
-    return OrganizationalUnitRead(
-        **value.__dict__, user_move_protected=value.user_move_protected
-    )
+    return OrganizationalUnitRead(**value.__dict__, user_move_protected=value.user_move_protected)
 
 
 def organizational_unit_tree_read(
@@ -2702,11 +2980,7 @@ def list_google_workspace_organizational_units(
             reason=error.code.value,
             metadata={
                 "query_type": "allIncludingParent",
-                **(
-                    {"google_reason": error.google_reason}
-                    if error.google_reason
-                    else {}
-                ),
+                **({"google_reason": error.google_reason} if error.google_reason else {}),
             },
         )
         raise organizational_unit_http_error(error) from None
@@ -2751,9 +3025,7 @@ def get_google_workspace_organizational_unit(
         action=action,
     )
     try:
-        result = GoogleWorkspaceOrganizationalUnits.from_settings(
-            db
-        ).get_organizational_unit(
+        result = GoogleWorkspaceOrganizationalUnits.from_settings(db).get_organizational_unit(
             actor=current_user,
             organization_id=organization.id,
             org_unit_id=payload.org_unit_id,
@@ -3059,9 +3331,7 @@ def preview_google_workspace_organizational_unit_description(
         object_type="google_workspace_organizational_unit",
         object_id=result.org_unit_id,
         customer_id=organization.customer_id,
-        metadata=mutation_audit_metadata(
-            {"path": result.path, "description_change": True}
-        ),
+        metadata=mutation_audit_metadata({"path": result.path, "description_change": True}),
     )
     return OrganizationalUnitDescriptionPreviewRead(**result.__dict__)
 
@@ -3282,19 +3552,13 @@ USER_STATUS_HTTP_STATUS = {
     GoogleWorkspaceErrorCode.GOOGLE_USER_GUEST_STATUS_UNKNOWN: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_SUSPENDED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_ACTIVE: status.HTTP_409_CONFLICT,
-    GoogleWorkspaceErrorCode.GOOGLE_USER_SUSPENSION_REASON_UNSUPPORTED: (
-        status.HTTP_409_CONFLICT
-    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_SUSPENSION_REASON_UNSUPPORTED: (status.HTTP_409_CONFLICT),
     GoogleWorkspaceErrorCode.GOOGLE_USER_STATE_CHANGED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_INVALID: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_EXPIRED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_USED: status.HTTP_409_CONFLICT,
-    GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_NOT_AVAILABLE: (
-        status.HTTP_409_CONFLICT
-    ),
-    GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_EXPIRED: (
-        status.HTTP_409_CONFLICT
-    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_NOT_AVAILABLE: (status.HTTP_409_CONFLICT),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_EXPIRED: (status.HTTP_409_CONFLICT),
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_UNCHANGED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_GUEST_PROTECTED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_STATE_CHANGED: status.HTTP_409_CONFLICT,
@@ -3579,9 +3843,7 @@ def reconcile_user_status_change(
         db=db, current_user=current_user, organization=organization, action=action
     )
     try:
-        result = GoogleWorkspaceUserStatusReconciliationService.from_settings(
-            db
-        ).reconcile_change(
+        result = GoogleWorkspaceUserStatusReconciliationService.from_settings(db).reconcile_change(
             actor=current_user,
             organization_id=organization.id,
             operation=operation,
@@ -3693,9 +3955,7 @@ def preview_google_workspace_user_orgunit_move(
             destination_org_unit_id=payload.destination_org_unit_id,
         )
     except GoogleWorkspaceError as error:
-        metadata = (
-            {"google_reason": error.google_reason} if error.google_reason else None
-        )
+        metadata = {"google_reason": error.google_reason} if error.google_reason else None
         record_audit_event(
             db=db,
             actor=current_user,
@@ -3808,9 +4068,7 @@ def reconcile_google_workspace_user_orgunit_move(
         db=db, current_user=current_user, organization=organization, action=action
     )
     try:
-        result = GoogleWorkspaceUserOrgUnitReconciliationService.from_settings(
-            db
-        ).reconcile_move(
+        result = GoogleWorkspaceUserOrgUnitReconciliationService.from_settings(db).reconcile_move(
             actor=current_user,
             organization_id=organization.id,
             confirmation_token=payload.confirmation_token,
@@ -4283,9 +4541,7 @@ GROUP_HTTP_STATUS = {
     GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_NOT_AVAILABLE: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_EXPIRED: status.HTTP_409_CONFLICT,
-    GoogleWorkspaceErrorCode.GOOGLE_OPERATION_BUDGET_EXCEEDED: (
-        status.HTTP_502_BAD_GATEWAY
-    ),
+    GoogleWorkspaceErrorCode.GOOGLE_OPERATION_BUDGET_EXCEEDED: (status.HTTP_502_BAD_GATEWAY),
 }
 GROUP_REJECTION_CODES = frozenset(
     {

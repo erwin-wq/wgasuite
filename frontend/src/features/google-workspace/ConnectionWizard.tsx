@@ -100,6 +100,10 @@ export function ConnectionWizard({
     "client" | "user-scope" | "domain-scope" | "orgunit-scope" | null
   >(null);
   const initializedConfigId = useRef<string | null>(connectorConfig?.id ?? null);
+  const replacementRequired = Boolean(
+    connectorConfig?.lifecycle_state === "active" &&
+      connectorConfig.identity_verification_status === "verified"
+  );
 
   useEffect(() => {
     if (connectorConfig && initializedConfigId.current !== connectorConfig.id) {
@@ -207,6 +211,13 @@ export function ConnectionWizard({
           );
         })}
       </nav>
+      {replacementRequired ? (
+        <div className="helper-note">
+          <ShieldCheck aria-hidden="true" />
+          Active credentials and the delegated administrator are protected from direct edits. Use
+          Workspace tenants → Replace or repair to stage, verify, and promote a candidate.
+        </div>
+      ) : null}
 
       <section className="wizard-body" aria-labelledby={`wizard-step-${step}`}>
         {step === 1 && (
@@ -247,7 +258,7 @@ export function ConnectionWizard({
             {!canManageCredentials && (
               <div className="helper-note"><ShieldCheck aria-hidden="true" />Customer admin access is required.</div>
             )}
-            <fieldset className="credential-options" disabled={!canManageCredentials}>
+            <fieldset className="credential-options" disabled={!canManageCredentials || replacementRequired}>
               <legend>Credential source</legend>
               <label className={credentialMode === "upload" ? "selected" : ""}>
                 <input type="radio" name="credential-mode" checked={credentialMode === "upload"} onChange={() => setCredentialMode("upload")} />
@@ -265,9 +276,9 @@ export function ConnectionWizard({
               <div className="credential-entry">
                 <label>
                   Service-account JSON file
-                  <input type="file" accept="application/json,.json" onChange={(event) => setCredentialFile(event.target.files?.[0] ?? null)} disabled={!canManageCredentials || isCredentialSaving} />
+                  <input type="file" accept="application/json,.json" onChange={(event) => setCredentialFile(event.target.files?.[0] ?? null)} disabled={!canManageCredentials || replacementRequired || isCredentialSaving} />
                 </label>
-                <button type="button" onClick={uploadCredential} disabled={!credentialFile || !canManageCredentials || isCredentialSaving}>
+                <button type="button" onClick={uploadCredential} disabled={!credentialFile || !canManageCredentials || replacementRequired || isCredentialSaving}>
                   {isCredentialSaving ? <Loader2 className="spin" aria-hidden="true" /> : <FileKey2 aria-hidden="true" />}
                   Validate and store
                 </button>
@@ -276,9 +287,9 @@ export function ConnectionWizard({
               <div className="credential-entry">
                 <label>
                   Provisioned credential reference
-                  <input value={externalReference} onChange={(event) => setExternalReference(event.target.value)} placeholder="workspace-production" pattern="[A-Za-z0-9][A-Za-z0-9._-]*" maxLength={128} disabled={!canManageCredentials || isCredentialSaving} />
+                  <input value={externalReference} onChange={(event) => setExternalReference(event.target.value)} placeholder="workspace-production" pattern="[A-Za-z0-9][A-Za-z0-9._-]*" maxLength={128} disabled={!canManageCredentials || replacementRequired || isCredentialSaving} />
                 </label>
-                <button type="button" onClick={selectExternalCredential} disabled={!externalReference.trim() || !canManageCredentials || isCredentialSaving}>
+                <button type="button" onClick={selectExternalCredential} disabled={!externalReference.trim() || !canManageCredentials || replacementRequired || isCredentialSaving}>
                   {isCredentialSaving ? <Loader2 className="spin" aria-hidden="true" /> : <ServerCog aria-hidden="true" />}
                   Validate and use reference
                 </button>
@@ -346,11 +357,11 @@ export function ConnectionWizard({
             <p className="wizard-lead">Use an active Google Workspace administrator allowed to read users. Any valid Workspace domain is accepted.</p>
             <label>Display name<input value={displayName} onChange={(event) => onDisplayNameChange(event.target.value)} required /></label>
             <label>Primary domain (optional)<input value={primaryDomain} onChange={(event) => onPrimaryDomainChange(event.target.value)} placeholder="example.com" /></label>
-            <label>Admin subject email<input type="email" value={adminSubjectEmail} onChange={(event) => onAdminSubjectEmailChange(event.target.value)} placeholder="workspace-admin@example.com" required /></label>
+            <label>Admin subject email<input type="email" value={adminSubjectEmail} onChange={(event) => onAdminSubjectEmailChange(event.target.value)} placeholder="workspace-admin@example.com" required disabled={replacementRequired} /></label>
             <label>Notes (optional)<textarea value={notes} onChange={(event) => onNotesChange(event.target.value)} rows={3} /></label>
             <div className="wizard-footer">
               <button type="button" className="secondary-button" onClick={() => setStep(3)}>Back</button>
-              <button type="submit" disabled={!displayName.trim() || !adminSubjectEmail.trim() || isSaving}>
+              <button type="submit" disabled={replacementRequired || !displayName.trim() || !adminSubjectEmail.trim() || isSaving}>
                 {isSaving && <Loader2 className="spin" aria-hidden="true" />}Save and continue
               </button>
             </div>

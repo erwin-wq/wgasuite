@@ -43,6 +43,13 @@ troubleshooting contract are documented in
 [`MT-002_CONNECTION_DIAGNOSTICS.md`](MT-002_CONNECTION_DIAGNOSTICS.md). A successful read check is
 evidence only for its listed API method and scope; it never proves optional write access.
 
+Active verified connections use **Workspace tenants → Replace or repair** for credential rotation,
+delegated-administrator changes, and repair. The current binding stays active until an isolated
+candidate proves the same immutable Google Customer ID and all previously verified required
+capabilities. Promotion uses revision compare-and-swap and durable post-commit cleanup; direct
+legacy sensitive edits fail with `staged_replacement_required`. See
+[`MT-002_CONNECTION_REPLACEMENT.md`](MT-002_CONNECTION_REPLACEMENT.md).
+
 ### Guided tenant onboarding
 
 Authorized administrators can open **Workspace tenants > Connect tenant** and choose a quick or
@@ -621,8 +628,10 @@ make UID/GID `10001` its owner and restrict host and snapshot access.
 
 Back up the encrypted credential volume together with the database. Recovery requires both, then
 migrations and a manual test of every restored connector. A database-only restore cannot reconnect.
-For rotation, create a new Google key, upload it, update DWD if its numeric client ID changed, test,
-and only then revoke the old key. Upload automatically clears the old verified state.
+For rotation, create a new Google key, prepare it as an isolated replacement candidate, update DWD
+for its numeric client ID when required, verify identity and selected read capabilities, and
+explicitly promote it. Revoke the old Google key only after promotion and local cleanup are
+authoritatively reported. Candidate upload never clears or overwrites the active binding.
 
 ### Operator-provisioned file
 
