@@ -113,6 +113,12 @@ Not implemented today:
 
 ## Google Workspace status
 
+The Workspace tenant dashboard supports customer-admin-only local disable, read-only verified
+resume, local disconnect, and staged verified reconnect. These lifecycle actions preserve tenant
+and business history. Local disconnect never deletes Google Workspace resources or automatically
+revokes Google Cloud keys or Domain-Wide Delegation. Permanent tenant removal remains planned and
+is not exposed.
+
 WGASuite provides a five-step connection wizard and can perform a real connection test through
 `admin.directory_v1.users.get` for the
 configured delegated administrator, using only the

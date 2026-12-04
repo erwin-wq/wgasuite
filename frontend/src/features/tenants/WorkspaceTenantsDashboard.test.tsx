@@ -77,6 +77,10 @@ const verifiedTenant: WorkspaceTenant = {
   last_failed_verification_at: null,
   last_error_code: null,
   connection_config_revision: 3,
+  lifecycle_revision: 1,
+  cleanup_status: "not_required",
+  open_candidate_count: 0,
+  pending_activity: [],
   capabilities: [],
   available_actions: ["view_connection", "test_connection", "run_diagnostics"]
 };
@@ -113,6 +117,7 @@ describe("WorkspaceTenantsDashboard", () => {
         onStartOnboarding={vi.fn()}
         onOpenConnection={vi.fn()}
         onTestConnection={vi.fn()}
+        onTenantAvailabilityChanged={vi.fn()}
       />
     );
 
@@ -135,6 +140,7 @@ describe("WorkspaceTenantsDashboard", () => {
         onStartOnboarding={vi.fn()}
         onOpenConnection={openConnection}
         onTestConnection={vi.fn()}
+        onTenantAvailabilityChanged={vi.fn()}
       />
     );
 
@@ -158,6 +164,7 @@ describe("WorkspaceTenantsDashboard", () => {
         onStartOnboarding={vi.fn()}
         onOpenConnection={vi.fn()}
         onTestConnection={testConnection}
+        onTenantAvailabilityChanged={vi.fn()}
       />
     );
 
@@ -181,6 +188,7 @@ describe("WorkspaceTenantsDashboard", () => {
         onStartOnboarding={vi.fn()}
         onOpenConnection={vi.fn()}
         onTestConnection={vi.fn()}
+        onTenantAvailabilityChanged={vi.fn()}
       />
     );
 
@@ -213,6 +221,7 @@ describe("WorkspaceTenantsDashboard", () => {
         onStartOnboarding={vi.fn()}
         onOpenConnection={vi.fn()}
         onTestConnection={vi.fn()}
+        onTenantAvailabilityChanged={vi.fn()}
       />
     );
 

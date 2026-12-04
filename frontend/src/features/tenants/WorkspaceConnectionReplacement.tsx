@@ -31,7 +31,8 @@ interface WorkspaceConnectionReplacementProps {
 const workflowLabels: Record<WorkspaceConnectionCandidate["workflow"], string> = {
   credential_rotation: "Rotate credentials",
   administrator_change: "Change delegated administrator",
-  connection_repair: "Repair connection"
+  connection_repair: "Repair connection",
+  reconnect: "Reconnect tenant"
 };
 
 export function WorkspaceConnectionReplacement({
@@ -159,8 +160,8 @@ export function WorkspaceConnectionReplacement({
       <header className="replacement-heading">
         <div>
           <span>Secure connection management</span>
-          <h3 id="replacement-title">Replace or repair the active connection</h3>
-          <p>Prepare and verify a candidate while revision {tenant.connection_config_revision} remains active.</p>
+          <h3 id="replacement-title">{tenant.lifecycle_state === "disconnected" ? "Reconnect this tenant" : "Replace or repair the active connection"}</h3>
+          <p>Prepare and verify an isolated candidate for revision {tenant.connection_config_revision}.</p>
         </div>
         <IconButton label="Close replacement workflow" icon={<X aria-hidden="true" />} onClick={onClose} />
       </header>
@@ -169,7 +170,9 @@ export function WorkspaceConnectionReplacement({
 
       {!candidate ? (
         <div className="replacement-options">
-          {(Object.keys(workflowLabels) as WorkspaceConnectionCandidate["workflow"][]).map(
+          {(tenant.lifecycle_state === "disconnected"
+            ? (["reconnect"] as WorkspaceConnectionCandidate["workflow"][])
+            : (Object.keys(workflowLabels).filter((item) => item !== "reconnect") as WorkspaceConnectionCandidate["workflow"][])).map(
             (workflow) => (
               <button
                 type="button"
@@ -184,7 +187,9 @@ export function WorkspaceConnectionReplacement({
                     ? "Stage a managed upload or external reference."
                     : workflow === "administrator_change"
                       ? "Verify a new delegated subject with the existing credential."
-                      : "Repair a degraded, failed, or stale active connection."}
+                      : workflow === "connection_repair"
+                        ? "Repair a degraded, failed, or stale active connection."
+                        : "Verify a new binding against the retained immutable Google customer identity."}
                 </span>
               </button>
             )
@@ -200,7 +205,7 @@ export function WorkspaceConnectionReplacement({
 
           <section>
             <h4>1. Candidate configuration</h4>
-            <Alert variant="info">Ordinary Workspace operations continue to use the active configuration until promotion commits.</Alert>
+            <Alert variant="info">{candidate.workflow === "reconnect" ? "The disconnected tenant remains unavailable until verified promotion commits." : "Ordinary Workspace operations continue to use the active configuration until promotion commits."}</Alert>
             <label>
               Delegated administrator
               <input type="email" value={adminEmail} disabled={candidate.status === "promoted"} onChange={(event) => setAdminEmail(event.target.value)} />

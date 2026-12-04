@@ -19,6 +19,12 @@ Delegation (DWD), database data, or application behavior.
 > Transition operations, staged onboarding/rotation, diagnostics, and removal remain assigned to
 > later MT-002 tasks.
 
+> **MT-002.6 Phase-A implementation note (2026-12-04):** disable, resume, disconnect, and
+> reconnect now follow the revision-checked, customer-admin-only, audited state machine described
+> here. Disconnect reuses durable ownership-aware cleanup and reconnect reuses staged candidate
+> promotion. Permanent removal remains unavailable pending the owner decisions in this document.
+> See `docs/MT-002_TENANT_LIFECYCLE_OPERATIONS.md` for the implemented operational contract.
+
 ## Executive summary
 
 WGASuite has a strong connector foundation: tenant-scoped authorization, managed credential file

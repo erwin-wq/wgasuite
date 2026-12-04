@@ -87,10 +87,17 @@ class WorkspaceCredentialCleanupJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     connector_config_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("connector_configs.id", ondelete="CASCADE"), index=True
     )
-    candidate_id: Mapped[uuid.UUID] = mapped_column(
+    candidate_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
         ForeignKey("workspace_connection_candidates.id", ondelete="CASCADE"),
         index=True,
+        nullable=True,
+    )
+    lifecycle_operation_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspace_tenant_lifecycle_operations.id", ondelete="CASCADE"),
+        index=True,
+        nullable=True,
     )
     customer_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("customers.id", ondelete="CASCADE"), index=True
