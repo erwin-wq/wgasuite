@@ -44,6 +44,10 @@ const tenant: WorkspaceTenant = {
   last_failed_verification_at: null,
   last_error_code: null,
   connection_config_revision: 4,
+  lifecycle_revision: 1,
+  cleanup_status: "not_required",
+  open_candidate_count: 0,
+  pending_activity: [],
   capabilities: [
     {
       capability_key: "directory.users.read",
@@ -148,7 +152,7 @@ describe("WorkspaceConnectionReplacement", () => {
       )
     );
     expect(screen.getByText(/active connection remains unchanged/i)).toBeVisible();
-    expect(screen.getByText(/revision 4 remains active/i)).toBeVisible();
+    expect(screen.getByText(/isolated candidate for revision 4/i)).toBeVisible();
   });
 
   it("requires fresh identity and capability evidence before explicit promotion", async () => {

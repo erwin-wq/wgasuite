@@ -38,6 +38,7 @@ import {
   listGoogleWorkspaceChecks,
   listOrganizationConnectorConfigs,
   listOrganizations,
+  listWorkspaceTenants,
   login,
   runMockGoogleWorkspaceScan,
   setStoredAuthToken,
@@ -58,6 +59,7 @@ import type {
   PlatformAdminOverview,
   ScanRun,
   User
+  ,WorkspaceTenant
 } from "./types";
 import { ConnectionWizard } from "./features/google-workspace/ConnectionWizard";
 import { DomainsInventory } from "./features/google-workspace/DomainsInventory";
@@ -157,6 +159,7 @@ function App() {
   const [scanRuns, setScanRuns] = useState<ScanRun[]>([]);
   const [googleWorkspaceChecks, setGoogleWorkspaceChecks] = useState<GoogleWorkspaceCheck[]>([]);
   const [connectorConfigs, setConnectorConfigs] = useState<ConnectorConfig[]>([]);
+  const [workspaceTenants, setWorkspaceTenants] = useState<WorkspaceTenant[]>([]);
   const [selectedCustomerId, setSelectedCustomerId] = useState("");
   const [selectedOrganizationId, setSelectedOrganizationId] = useState("");
   const [selectedAssessmentId, setSelectedAssessmentId] = useState("");
@@ -233,6 +236,15 @@ function App() {
         : organizations,
     [organizations, selectedCustomerId]
   );
+  const selectableOrganizations = useMemo(() => {
+    const tenantByOrganization = new Map(
+      workspaceTenants.map((tenant) => [tenant.organization_id, tenant])
+    );
+    return visibleOrganizations.filter((organization) => {
+      const tenant = tenantByOrganization.get(organization.id);
+      return !tenant || tenant.lifecycle_state === "active" || tenant.lifecycle_state === "draft";
+    });
+  }, [visibleOrganizations, workspaceTenants]);
   const selectedOrganization = useMemo(
     () => organizations.find((organization) => organization.id === selectedOrganizationId),
     [organizations, selectedOrganizationId]
@@ -385,6 +397,7 @@ function App() {
     setScanRuns([]);
     setGoogleWorkspaceChecks([]);
     setConnectorConfigs([]);
+    setWorkspaceTenants([]);
     setIsConnectorConfigLoading(false);
     setHasConnectorConfigLoadError(false);
     setPlatformAdminOverview(null);
@@ -500,9 +513,10 @@ function App() {
       workspaceRequestSequence.current = sequence;
       setIsLoading(true);
       try {
-        const [loadedCustomers, loadedOrganizations, demoData] = await Promise.all([
+        const [loadedCustomers, loadedOrganizations, loadedWorkspaceTenants, demoData] = await Promise.all([
           listCustomers(),
           listOrganizations(),
+          listWorkspaceTenants(),
           DEMO_FEATURES_ENABLED
             ? Promise.all([
                 listAssessments(),
@@ -523,6 +537,7 @@ function App() {
 
         setCustomers(loadedCustomers);
         setOrganizations(loadedOrganizations);
+        setWorkspaceTenants(loadedWorkspaceTenants);
         setAssessments(loadedAssessments);
         setAssets(loadedAssets);
         setFindings(loadedFindings);
@@ -538,16 +553,23 @@ function App() {
           loadedOrganizations[0]?.customer_id ||
           loadedCustomers[0]?.id ||
           "";
+        const lifecycleByOrganization = new Map(
+          loadedWorkspaceTenants.map((tenant) => [tenant.organization_id, tenant.lifecycle_state])
+        );
+        const selectableLoadedOrganizations = loadedOrganizations.filter((organization) => {
+          const lifecycle = lifecycleByOrganization.get(organization.id);
+          return !lifecycle || lifecycle === "active" || lifecycle === "draft";
+        });
         const organizationOptions = nextCustomerId
-          ? loadedOrganizations.filter((organization) => organization.customer_id === nextCustomerId)
-          : loadedOrganizations;
+          ? selectableLoadedOrganizations.filter((organization) => organization.customer_id === nextCustomerId)
+          : selectableLoadedOrganizations;
         const canUsePreferredOrganization =
           preferredOrganization &&
           (!nextCustomerId || preferredOrganization.customer_id === nextCustomerId);
         const nextOrganizationId =
           (canUsePreferredOrganization ? preferredOrganization.id : null) ??
           organizationOptions[0]?.id ??
-          loadedOrganizations[0]?.id ??
+          selectableLoadedOrganizations[0]?.id ??
           "";
         const nextAssessmentId =
           preferredAssessmentId ??
@@ -597,10 +619,11 @@ function App() {
       return;
     }
 
-    if (!visibleOrganizations.some((organization) => organization.id === selectedOrganizationId)) {
-      setSelectedOrganizationId(visibleOrganizations[0]?.id ?? "");
+    if (!selectableOrganizations.some((organization) => organization.id === selectedOrganizationId)) {
+      setSelectedOrganizationId(selectableOrganizations[0]?.id ?? "");
+      setTenantEpoch((current) => current + 1);
     }
-  }, [selectedCustomerId, selectedOrganizationId, visibleOrganizations]);
+  }, [selectableOrganizations, selectedCustomerId, selectedOrganizationId]);
 
   useEffect(() => {
     if (!selectedOrganizationId) {
@@ -1408,7 +1431,7 @@ function App() {
       currentRoute={currentRoute}
       navigationRoutes={navigationRoutes}
       customers={customers}
-      organizations={visibleOrganizations}
+      organizations={selectableOrganizations}
       selectedCustomerId={selectedCustomerId}
       selectedOrganizationId={selectedOrganizationId}
       isLoading={isLoading}
@@ -1509,6 +1532,13 @@ function App() {
                 onTestConnection={async (tenant) => {
                   const result = await testConnectorConfig(tenant.id);
                   if (result.status !== "connected") throw new Error(result.message);
+                }}
+                onTenantAvailabilityChanged={async () => {
+                  workspaceRequestSequence.current += 1;
+                  connectorConfigRequestSequence.current += 1;
+                  setConnectorConfigs([]);
+                  setWorkspaceTenants(await listWorkspaceTenants());
+                  setTenantEpoch((current) => current + 1);
                 }}
               />
             ) : currentRoute.id === "tenantOnboarding" ? (

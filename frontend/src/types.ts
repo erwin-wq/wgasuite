@@ -806,10 +806,33 @@ export interface WorkspaceTenant {
   last_failed_verification_at: string | null;
   last_error_code: string | null;
   connection_config_revision: number;
+  lifecycle_revision: number;
+  cleanup_status: "not_required" | "pending" | "completed" | "failed";
+  open_candidate_count: number;
+  pending_activity: string[];
   capabilities: WorkspaceTenantCapabilityEvidence[];
   available_actions: Array<
-    "view_connection" | "test_connection" | "run_diagnostics" | "replace_connection"
+    | "view_connection"
+    | "test_connection"
+    | "run_diagnostics"
+    | "replace_connection"
+    | "disable"
+    | "resume"
+    | "disconnect"
+    | "reconnect"
+    | "retry_cleanup"
   >;
+}
+
+export interface WorkspaceTenantLifecycleOperation {
+  operation_id: string;
+  operation: "disable" | "resume" | "disconnect" | "reconnect";
+  lifecycle_state: WorkspaceTenantLifecycleState;
+  connection_config_revision: number;
+  lifecycle_revision: number;
+  cleanup_status: "not_required" | "pending" | "completed" | "failed";
+  google_requests: number;
+  idempotent_replay: boolean;
 }
 
 export interface WorkspaceConnectionCandidateEvidence {
@@ -830,11 +853,11 @@ export interface WorkspaceConnectionCandidate {
   connector_config_id: string;
   organization_id: string;
   customer_id: string;
-  workflow: "credential_rotation" | "administrator_change" | "connection_repair";
+  workflow: "credential_rotation" | "administrator_change" | "connection_repair" | "reconnect";
   status: "draft" | "verified" | "promoted" | "cancelled";
   expected_active_revision: number;
   revision: number;
-  credential_provider: "file" | "managed_file";
+  credential_provider: "file" | "managed_file" | "unconfigured";
   credential_ownership: "managed" | "external";
   credentials_configured: boolean;
   service_account_email: string;

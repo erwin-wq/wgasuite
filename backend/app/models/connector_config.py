@@ -120,6 +120,12 @@ class ConnectorConfig(UUIDPrimaryKeyMixin, TimestampMixin, Base):
         server_default="1",
         nullable=False,
     )
+    lifecycle_revision: Mapped[int] = mapped_column(
+        Integer,
+        default=1,
+        server_default="1",
+        nullable=False,
+    )
     connection_test_generation: Mapped[int] = mapped_column(
         Integer,
         default=0,

@@ -6,7 +6,9 @@ from pydantic import BaseModel, Field
 
 
 class WorkspaceConnectionCandidateCreate(BaseModel):
-    workflow: Literal["credential_rotation", "administrator_change", "connection_repair"]
+    workflow: Literal[
+        "credential_rotation", "administrator_change", "connection_repair", "reconnect"
+    ]
     expected_active_revision: int = Field(ge=1)
     admin_subject_email: str | None = Field(default=None, max_length=255)
     selected_capability_ids: list[str] = Field(default_factory=list, max_length=5)

@@ -34,6 +34,28 @@ class WorkspaceTenantCapabilityVerifyRequest(BaseModel):
     expected_config_revision: int = Field(..., ge=1)
 
 
+class WorkspaceTenantTransitionRequest(BaseModel):
+    expected_config_revision: int = Field(..., ge=1)
+    expected_lifecycle_revision: int = Field(..., ge=1)
+    idempotency_key: UUID
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class WorkspaceTenantDisconnectRequest(WorkspaceTenantTransitionRequest):
+    confirmation: Literal["DISCONNECT"]
+
+
+class WorkspaceTenantLifecycleOperationRead(BaseModel):
+    operation_id: UUID
+    operation: Literal["disable", "resume", "disconnect", "reconnect"]
+    lifecycle_state: TenantLifecycleState
+    connection_config_revision: int
+    lifecycle_revision: int
+    cleanup_status: Literal["not_required", "pending", "completed", "failed"]
+    google_requests: int
+    idempotent_replay: bool = False
+
+
 class WorkspaceTenantRead(BaseModel):
     id: UUID
     display_name: str
@@ -55,6 +77,10 @@ class WorkspaceTenantRead(BaseModel):
     last_failed_verification_at: datetime | None
     last_error_code: str | None
     connection_config_revision: int
+    lifecycle_revision: int
+    cleanup_status: Literal["not_required", "pending", "completed", "failed"]
+    open_candidate_count: int
+    pending_activity: list[str]
     capabilities: list[WorkspaceTenantCapabilityEvidenceRead]
     available_actions: list[
         Literal[
@@ -62,5 +88,10 @@ class WorkspaceTenantRead(BaseModel):
             "test_connection",
             "run_diagnostics",
             "replace_connection",
+            "disable",
+            "resume",
+            "disconnect",
+            "reconnect",
+            "retry_cleanup",
         ]
     ]

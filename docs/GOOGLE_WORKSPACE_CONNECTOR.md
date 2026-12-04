@@ -653,6 +653,17 @@ remove old keys promptly after verified rotation.
 
 ## Connector API compatibility
 
+### Tenant lifecycle
+
+Authorized customer administrators can disable, resume, disconnect, and reconnect a verified
+Workspace tenant from Administration > Workspace tenants. Disabled and disconnected tenants are
+excluded from ordinary Workspace workflows. Resume performs one bounded read-only identity check;
+disconnect performs no Google request and never claims to revoke a key or DWD grant. Reconnect uses
+the isolated candidate and verified promotion workflow. See
+`docs/MT-002_TENANT_LIFECYCLE_OPERATIONS.md` for cleanup, recovery, and manual revocation details.
+
+Permanent removal is not implemented.
+
 The wizard is preferred. A trusted admin may still configure an external opaque reference through
 the organization-scoped connector API; it is a reference, not a filesystem path:
 

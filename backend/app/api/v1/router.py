@@ -182,7 +182,10 @@ from app.schemas.workspace_onboarding import (
 from app.schemas.workspace_tenant import (
     WorkspaceTenantCapabilityEvidenceRead,
     WorkspaceTenantCapabilityVerifyRequest,
+    WorkspaceTenantDisconnectRequest,
+    WorkspaceTenantLifecycleOperationRead,
     WorkspaceTenantRead,
+    WorkspaceTenantTransitionRequest,
 )
 from app.services.audit import record_audit_event
 from app.services.dread import calculate_dread_score
@@ -262,6 +265,10 @@ from app.services.workspace_onboarding import (
 from app.services.workspace_tenant_diagnostics import (
     DiagnosticError,
     WorkspaceTenantDiagnostics,
+)
+from app.services.workspace_tenant_lifecycle import (
+    LifecycleError,
+    WorkspaceTenantLifecycleService,
 )
 from app.services.workspace_tenants import WorkspaceTenantInventory
 
@@ -1083,6 +1090,80 @@ def get_workspace_tenant(
     if tenant is None:
         raise HTTPException(status_code=404, detail="Workspace tenant not found.")
     return tenant
+
+
+def _lifecycle_error(error: LifecycleError) -> HTTPException:
+    return HTTPException(
+        status_code=error.status_code,
+        detail={"code": error.code, "message": error.message},
+    )
+
+
+@api_router.post(
+    "/workspace-tenants/{tenant_id}/disable",
+    response_model=WorkspaceTenantLifecycleOperationRead,
+    tags=["workspace-tenants"],
+)
+def disable_workspace_tenant(
+    tenant_id: UUID,
+    payload: WorkspaceTenantTransitionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceTenantLifecycleOperationRead:
+    try:
+        return WorkspaceTenantLifecycleService(db).disable(current_user, tenant_id, payload)
+    except LifecycleError as error:
+        raise _lifecycle_error(error) from None
+
+
+@api_router.post(
+    "/workspace-tenants/{tenant_id}/resume",
+    response_model=WorkspaceTenantLifecycleOperationRead,
+    tags=["workspace-tenants"],
+)
+def resume_workspace_tenant(
+    tenant_id: UUID,
+    payload: WorkspaceTenantTransitionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceTenantLifecycleOperationRead:
+    try:
+        return WorkspaceTenantLifecycleService(db).resume(current_user, tenant_id, payload)
+    except LifecycleError as error:
+        raise _lifecycle_error(error) from None
+
+
+@api_router.post(
+    "/workspace-tenants/{tenant_id}/disconnect",
+    response_model=WorkspaceTenantLifecycleOperationRead,
+    tags=["workspace-tenants"],
+)
+def disconnect_workspace_tenant(
+    tenant_id: UUID,
+    payload: WorkspaceTenantDisconnectRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceTenantLifecycleOperationRead:
+    try:
+        return WorkspaceTenantLifecycleService(db).disconnect(current_user, tenant_id, payload)
+    except LifecycleError as error:
+        raise _lifecycle_error(error) from None
+
+
+@api_router.post(
+    "/workspace-tenants/{tenant_id}/retry-lifecycle-cleanup",
+    response_model=WorkspaceTenantLifecycleOperationRead,
+    tags=["workspace-tenants"],
+)
+def retry_workspace_tenant_lifecycle_cleanup(
+    tenant_id: UUID,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> WorkspaceTenantLifecycleOperationRead:
+    try:
+        return WorkspaceTenantLifecycleService(db).retry_cleanup(current_user, tenant_id)
+    except LifecycleError as error:
+        raise _lifecycle_error(error) from None
 
 
 @api_router.post(

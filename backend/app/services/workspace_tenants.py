@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.api.deps import (
@@ -12,7 +12,13 @@ from app.api.deps import (
     user_can_admin_customer,
     user_can_operate_customer_connector,
 )
-from app.models import ConnectorConfig, Organization, User
+from app.models import (
+    ConnectorConfig,
+    Organization,
+    User,
+    WorkspaceConnectionCandidate,
+    WorkspaceCredentialCleanupJob,
+)
 from app.schemas.workspace_tenant import (
     WorkspaceTenantCapabilityEvidenceRead,
     WorkspaceTenantRead,
@@ -41,15 +47,12 @@ class WorkspaceTenantInventory:
         return [self._project(actor, connector) for connector in connectors]
 
     def get_for_actor(self, actor: User, connector_id: UUID) -> WorkspaceTenantRead | None:
-        connector = self.db.scalar(
-            self._base_statement().where(ConnectorConfig.id == connector_id)
-        )
+        connector = self.db.scalar(self._base_statement().where(ConnectorConfig.id == connector_id))
         if connector is None:
             return None
         customer_id = connector.organization.customer_id
-        if (
-            not is_platform_user(actor)
-            and customer_id not in get_active_customer_ids_for_user(actor)
+        if not is_platform_user(actor) and customer_id not in get_active_customer_ids_for_user(
+            actor
         ):
             return None
         return self._project(actor, connector)
@@ -65,8 +68,7 @@ class WorkspaceTenantInventory:
             )
         )
 
-    @staticmethod
-    def _project(actor: User, connector: ConnectorConfig) -> WorkspaceTenantRead:
+    def _project(self, actor: User, connector: ConnectorConfig) -> WorkspaceTenantRead:
         organization = connector.organization
         customer = organization.customer
         if customer is None or organization.customer_id is None:
@@ -96,17 +98,22 @@ class WorkspaceTenantInventory:
             and user_can_admin_customer(actor, customer.id)
         ):
             actions.append("replace_connection")
+        can_manage_lifecycle = customer.status == "active" and user_can_admin_customer(
+            actor, customer.id
+        )
+        if can_manage_lifecycle and connector.lifecycle_state == "active":
+            actions.extend(("disable", "disconnect"))
+        elif can_manage_lifecycle and connector.lifecycle_state == "disabled":
+            actions.extend(("resume", "disconnect"))
+        elif can_manage_lifecycle and connector.lifecycle_state == "disconnected":
+            actions.append("reconnect")
         now = datetime.now(UTC)
         capabilities = []
-        for evidence in sorted(
-            connector.capability_evidence, key=lambda item: item.capability_key
-        ):
+        for evidence in sorted(connector.capability_evidence, key=lambda item: item.capability_key):
             expires_at = evidence.expires_at
             if expires_at is not None and expires_at.tzinfo is None:
                 expires_at = expires_at.replace(tzinfo=UTC)
-            current_revision = (
-                evidence.config_revision == connector.connection_config_revision
-            )
+            current_revision = evidence.config_revision == connector.connection_config_revision
             evidence_status = (
                 "stale"
                 if not current_revision or (expires_at is not None and expires_at <= now)
@@ -135,6 +142,46 @@ class WorkspaceTenantInventory:
         ownership = "unconfigured"
         if connector.credentials_configured:
             ownership = "managed" if connector.credential_provider == "managed_file" else "external"
+        open_candidate_count = (
+            self.db.scalar(
+                select(func.count(WorkspaceConnectionCandidate.id)).where(
+                    WorkspaceConnectionCandidate.connector_config_id == connector.id,
+                    WorkspaceConnectionCandidate.status.in_(("draft", "verified")),
+                )
+            )
+            or 0
+        )
+        cleanup_states = list(
+            self.db.scalars(
+                select(WorkspaceCredentialCleanupJob.status).where(
+                    WorkspaceCredentialCleanupJob.connector_config_id == connector.id,
+                    WorkspaceCredentialCleanupJob.lifecycle_operation_id.is_not(None),
+                )
+            ).all()
+        )
+        cleanup_status = "not_required"
+        if any(state == "failed" for state in cleanup_states):
+            cleanup_status = "failed"
+            if can_manage_lifecycle:
+                actions.append("retry_cleanup")
+        elif any(state == "pending" for state in cleanup_states):
+            cleanup_status = "pending"
+            if can_manage_lifecycle:
+                actions.append("retry_cleanup")
+        elif cleanup_states:
+            cleanup_status = "completed"
+        pending_activity = []
+        if open_candidate_count:
+            pending_activity.append("connection_candidate")
+        if any(item.active_run_id is not None for item in connector.capability_evidence):
+            pending_activity.append("capability_diagnostic")
+        if self.db.scalar(
+            select(WorkspaceCredentialCleanupJob.id).where(
+                WorkspaceCredentialCleanupJob.connector_config_id == connector.id,
+                WorkspaceCredentialCleanupJob.status.in_(("pending", "failed")),
+            )
+        ):
+            pending_activity.append("credential_cleanup")
         return WorkspaceTenantRead(
             id=connector.id,
             display_name=connector.display_name,
@@ -151,9 +198,7 @@ class WorkspaceTenantInventory:
                 connector.google_customer_id if can_view_operational_identity else None
             ),
             service_account_client_id=(
-                connector.service_account_client_id
-                if can_view_operational_identity
-                else None
+                connector.service_account_client_id if can_view_operational_identity else None
             ),
             delegated_administrator_configured=bool(connector.admin_subject_email),
             credential_ownership=ownership,
@@ -161,6 +206,10 @@ class WorkspaceTenantInventory:
             last_failed_verification_at=connector.last_failed_verification_at,
             last_error_code=connector.last_error_code,
             connection_config_revision=connector.connection_config_revision,
+            lifecycle_revision=connector.lifecycle_revision,
+            cleanup_status=cleanup_status,
+            open_candidate_count=open_candidate_count,
+            pending_activity=pending_activity,
             capabilities=capabilities,
             available_actions=actions,
         )

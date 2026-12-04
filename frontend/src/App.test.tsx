@@ -14,6 +14,7 @@ const api = vi.hoisted(() => ({
   listGoogleWorkspaceUsers: vi.fn(),
   listOrganizationConnectorConfigs: vi.fn(),
   listOrganizations: vi.fn(),
+  listWorkspaceTenants: vi.fn(),
   testConnectorConfig: vi.fn()
 }));
 
@@ -112,6 +113,7 @@ describe("App Google Workspace connection refresh", () => {
         updated_at: "2026-10-28T09:00:00Z"
       }
     ]);
+    api.listWorkspaceTenants.mockResolvedValue([]);
     api.listGoogleWorkspaceUsers.mockResolvedValue({ users: [], next_page_token: null });
     api.testConnectorConfig.mockResolvedValue({
       status: "connected",
@@ -263,5 +265,33 @@ describe("App Google Workspace connection refresh", () => {
 
     expect(await screen.findByRole("heading", { name: "Workspace ready" })).toBeVisible();
     expect(screen.queryByText("Status unavailable")).not.toBeInTheDocument();
+  });
+
+  it("excludes a disabled tenant from the ordinary workspace switcher", async () => {
+    const user = userEvent.setup();
+    api.listOrganizations.mockResolvedValue([
+      {
+        id: "organization-1",
+        customer_id: "customer-1",
+        name: "Disabled Workspace",
+        description: null,
+        created_at: "2026-10-28T09:00:00Z",
+        updated_at: "2026-10-28T09:00:00Z"
+      },
+      secondOrganization
+    ]);
+    api.listWorkspaceTenants.mockResolvedValue([
+      { organization_id: "organization-1", lifecycle_state: "disabled" }
+    ]);
+    api.listOrganizationConnectorConfigs.mockResolvedValue([secondConnector]);
+
+    renderOverview();
+
+    await waitFor(() =>
+      expect(api.listOrganizationConnectorConfigs).toHaveBeenCalledWith("organization-2")
+    );
+    await user.click(screen.getByRole("button", { name: /Active workspace/i }));
+    expect(screen.getByLabelText("Organization")).toHaveValue("organization-2");
+    expect(screen.queryByRole("option", { name: "Disabled Workspace" })).not.toBeInTheDocument();
   });
 });

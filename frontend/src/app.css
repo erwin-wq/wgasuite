@@ -6707,6 +6707,59 @@ h4 {
   min-width: 0;
 }
 
+.tenant-lifecycle-actions {
+  display: grid;
+  gap: var(--space-3);
+  padding-block: var(--space-4);
+  border-block: 1px solid var(--color-border-subtle);
+}
+
+.tenant-lifecycle-actions > h3,
+.tenant-lifecycle-actions > p {
+  margin: 0;
+}
+
+.tenant-lifecycle-dialog {
+  width: min(42rem, calc(100vw - 2rem));
+}
+
+.tenant-lifecycle-impact {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
+}
+
+.tenant-lifecycle-impact > div {
+  min-width: 0;
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+}
+
+.tenant-lifecycle-impact dt {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+}
+
+.tenant-lifecycle-impact dd {
+  margin: var(--space-1) 0 0;
+  overflow-wrap: anywhere;
+  font-weight: var(--font-weight-semibold);
+}
+
+.tenant-revocation-checklist {
+  margin: var(--space-3) 0;
+  padding-inline-start: var(--space-5);
+}
+
+@media (max-width: 40rem) {
+  .tenant-lifecycle-impact {
+    grid-template-columns: 1fr;
+  }
+}
+
 .tenant-summary {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

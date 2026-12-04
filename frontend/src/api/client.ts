@@ -61,7 +61,8 @@ import type {
   WorkspaceOnboardingDraft,
   WorkspaceOnboardingManifest,
   WorkspaceTenant,
-  WorkspaceTenantCapabilityEvidence
+  WorkspaceTenantCapabilityEvidence,
+  WorkspaceTenantLifecycleOperation
   ,WorkspaceConnectionCandidate
 } from "../types";
 
@@ -210,6 +211,53 @@ export function verifyWorkspaceTenantCapability(
   );
 }
 
+function lifecyclePayload(tenant: WorkspaceTenant, reason?: string) {
+  return {
+    expected_config_revision: tenant.connection_config_revision,
+    expected_lifecycle_revision: tenant.lifecycle_revision,
+    idempotency_key: crypto.randomUUID(),
+    reason: reason?.trim() || null
+  };
+}
+
+export function disableWorkspaceTenant(
+  tenant: WorkspaceTenant,
+  reason?: string
+): Promise<WorkspaceTenantLifecycleOperation> {
+  return request(`/api/v1/workspace-tenants/${tenant.id}/disable`, {
+    method: "POST",
+    body: JSON.stringify(lifecyclePayload(tenant, reason))
+  });
+}
+
+export function resumeWorkspaceTenant(
+  tenant: WorkspaceTenant,
+  reason?: string
+): Promise<WorkspaceTenantLifecycleOperation> {
+  return request(`/api/v1/workspace-tenants/${tenant.id}/resume`, {
+    method: "POST",
+    body: JSON.stringify(lifecyclePayload(tenant, reason))
+  });
+}
+
+export function disconnectWorkspaceTenant(
+  tenant: WorkspaceTenant,
+  reason?: string
+): Promise<WorkspaceTenantLifecycleOperation> {
+  return request(`/api/v1/workspace-tenants/${tenant.id}/disconnect`, {
+    method: "POST",
+    body: JSON.stringify({ ...lifecyclePayload(tenant, reason), confirmation: "DISCONNECT" })
+  });
+}
+
+export function retryWorkspaceTenantLifecycleCleanup(
+  tenant: WorkspaceTenant
+): Promise<WorkspaceTenantLifecycleOperation> {
+  return request(`/api/v1/workspace-tenants/${tenant.id}/retry-lifecycle-cleanup`, {
+    method: "POST"
+  });
+}
+
 export function listWorkspaceConnectionCandidates(
   tenantId: string,
   signal?: AbortSignal
@@ -227,7 +275,10 @@ export function createWorkspaceConnectionCandidate(
       workflow,
       expected_active_revision: tenant.connection_config_revision,
       selected_capability_ids: tenant.capabilities
-        .filter((item) => item.status === "verified" && item.current_revision)
+        .filter(
+          (item) =>
+            item.status === "verified" && (workflow === "reconnect" || item.current_revision)
+        )
         .map((item) => item.capability_key)
     })
   });

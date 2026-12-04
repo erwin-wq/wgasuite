@@ -26,11 +26,13 @@ import type {
   WorkspaceTenantLifecycleState
 } from "../../types";
 import { WorkspaceConnectionReplacement } from "./WorkspaceConnectionReplacement";
+import { WorkspaceTenantLifecycleActions } from "./WorkspaceTenantLifecycleActions";
 
 interface WorkspaceTenantsDashboardProps {
   onStartOnboarding: () => void;
   onOpenConnection: (tenant: WorkspaceTenant) => void;
   onTestConnection: (tenant: WorkspaceTenant) => Promise<void>;
+  onTenantAvailabilityChanged: () => Promise<void>;
 }
 
 const lifecycleLabels: Record<WorkspaceTenantLifecycleState, string> = {
@@ -73,7 +75,8 @@ function formatTimestamp(value: string | null) {
 export function WorkspaceTenantsDashboard({
   onStartOnboarding,
   onOpenConnection,
-  onTestConnection
+  onTestConnection,
+  onTenantAvailabilityChanged
 }: WorkspaceTenantsDashboardProps) {
   const [tenants, setTenants] = useState<WorkspaceTenant[]>([]);
   const [manifest, setManifest] = useState<WorkspaceOnboardingManifest | null>(null);
@@ -229,6 +232,12 @@ export function WorkspaceTenantsDashboard({
     } catch {
       setActionError("The value could not be copied. Select it manually instead.");
     }
+  }
+
+  async function handleLifecycleChanged() {
+    setReplacementOpen(false);
+    await loadTenants();
+    await onTenantAvailabilityChanged();
   }
 
   const columns: DataTableColumn<WorkspaceTenant>[] = [
@@ -388,7 +397,7 @@ export function WorkspaceTenantsDashboard({
                 tenant={selectedTenant}
                 manifest={manifest}
                 onClose={() => setReplacementOpen(false)}
-                onChanged={() => loadTenants()}
+                onChanged={handleLifecycleChanged}
               />
             ) : null}
             <dl className="tenant-detail-list">
@@ -403,7 +412,14 @@ export function WorkspaceTenantsDashboard({
               <div><dt>Verified primary domain</dt><dd>{selectedTenant.verified_primary_domain ?? "Not independently verified"}</dd></div>
               <div><dt>Credential ownership</dt><dd><KeyRound aria-hidden="true" /> {selectedTenant.credential_ownership}</dd></div>
               <div><dt>Delegated administrator</dt><dd>{selectedTenant.delegated_administrator_configured ? "Configured" : "Not configured"}</dd></div>
+              <div><dt>Local credential cleanup</dt><dd>{selectedTenant.cleanup_status}</dd></div>
+              <div><dt>Open connection candidates</dt><dd>{selectedTenant.open_candidate_count}</dd></div>
             </dl>
+            <WorkspaceTenantLifecycleActions
+              tenant={selectedTenant}
+              onChanged={handleLifecycleChanged}
+              onReconnect={() => setReplacementOpen(true)}
+            />
             <section className="tenant-capabilities" aria-labelledby="tenant-capabilities-title">
               <h3 id="tenant-capabilities-title"><ShieldCheck aria-hidden="true" /> Capability diagnostics</h3>
               <p>Checks run only when requested. Each supported check makes at most one read-only Google API request and never proves write access.</p>

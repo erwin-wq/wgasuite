@@ -35,6 +35,7 @@ from app.models import (
     WorkspaceConnectionCandidate,
     WorkspaceConnectionCandidateEvidence,
     WorkspaceCredentialCleanupJob,
+    WorkspaceTenantLifecycleOperation,
 )
 from app.schemas.workspace_connection_replacement import (
     WorkspaceConnectionCandidateEvidenceRead,
@@ -73,7 +74,14 @@ class WorkspaceConnectionReplacementService:
         self.external = FileCredentialProvider(self.settings.google_workspace_credentials_directory)
         self.client_builder = client_builder
 
-    def _connector(self, actor: User, connector_id: UUID, *, lock: bool = False) -> ConnectorConfig:
+    def _connector(
+        self,
+        actor: User,
+        connector_id: UUID,
+        *,
+        lock: bool = False,
+        allow_disconnected: bool = False,
+    ) -> ConnectorConfig:
         statement = select(ConnectorConfig).where(
             ConnectorConfig.id == connector_id,
             ConnectorConfig.connector_type == "google_workspace",
@@ -92,7 +100,8 @@ class WorkspaceConnectionReplacementService:
                 "Connection replacement is unavailable for an inactive customer.",
                 409,
             )
-        if connector.lifecycle_state != "active":
+        allowed_states = {"active", "disconnected"} if allow_disconnected else {"active"}
+        if connector.lifecycle_state not in allowed_states:
             raise ReplacementError(
                 "tenant_lifecycle_blocked",
                 "Only an active tenant can prepare a replacement. Reconnect is handled separately.",
@@ -109,7 +118,7 @@ class WorkspaceConnectionReplacementService:
     def _candidate(
         self, actor: User, connector_id: UUID, candidate_id: UUID, *, lock: bool = False
     ) -> tuple[ConnectorConfig, WorkspaceConnectionCandidate]:
-        connector = self._connector(actor, connector_id, lock=lock)
+        connector = self._connector(actor, connector_id, lock=lock, allow_disconnected=True)
         statement = select(WorkspaceConnectionCandidate).where(
             WorkspaceConnectionCandidate.id == candidate_id,
             WorkspaceConnectionCandidate.connector_config_id == connector.id,
@@ -124,6 +133,17 @@ class WorkspaceConnectionReplacementService:
             raise ReplacementError(
                 "replacement_candidate_not_found", "Replacement candidate not found.", 404
             )
+        expected_state = (
+            "disconnected"
+            if candidate.workflow == "reconnect" and candidate.status != "promoted"
+            else "active"
+        )
+        if connector.lifecycle_state != expected_state:
+            raise ReplacementError(
+                "tenant_lifecycle_blocked",
+                "The candidate no longer matches the tenant lifecycle state.",
+                409,
+            )
         return connector, candidate
 
     @staticmethod
@@ -137,8 +157,31 @@ class WorkspaceConnectionReplacementService:
             and CAPABILITY_BY_ID[item.capability_key].verification_supported
         }
 
+    @staticmethod
+    def _historically_verified_capabilities(connector: ConnectorConfig) -> set[str]:
+        return {
+            item.capability_key
+            for item in connector.capability_evidence
+            if item.status == "verified"
+            and item.capability_key in CAPABILITY_BY_ID
+            and CAPABILITY_BY_ID[item.capability_key].verification_supported
+        }
+
     def create(self, actor: User, connector_id: UUID, payload: Any) -> WorkspaceConnectionCandidate:
-        connector = self._connector(actor, connector_id, lock=True)
+        connector = self._connector(
+            actor,
+            connector_id,
+            lock=True,
+            allow_disconnected=payload.workflow == "reconnect",
+        )
+        if payload.workflow == "reconnect" and connector.lifecycle_state != "disconnected":
+            raise ReplacementError(
+                "tenant_lifecycle_blocked", "Reconnect requires a disconnected tenant.", 409
+            )
+        if payload.workflow != "reconnect" and connector.lifecycle_state != "active":
+            raise ReplacementError(
+                "tenant_lifecycle_blocked", "Replacement requires an active tenant.", 409
+            )
         if connector.connection_config_revision != payload.expected_active_revision:
             raise ReplacementError(
                 "stale_connector_revision",
@@ -155,7 +198,7 @@ class WorkspaceConnectionReplacementService:
                 "Connection repair is available only for degraded, failed, or stale health.",
                 409,
             )
-        if (
+        if payload.workflow != "reconnect" and (
             not connector.credentials_configured
             or not connector.service_account_email
             or not connector.service_account_client_id
@@ -181,7 +224,11 @@ class WorkspaceConnectionReplacementService:
             raise ReplacementError(
                 "invalid_admin_subject", "Enter a valid delegated administrator email."
             )
-        required = self._active_verified_capabilities(connector)
+        required = (
+            self._historically_verified_capabilities(connector)
+            if payload.workflow == "reconnect"
+            else self._active_verified_capabilities(connector)
+        )
         selected = set(payload.selected_capability_ids or required)
         if not selected.issubset(CAPABILITY_BY_ID) or any(
             not CAPABILITY_BY_ID[item].verification_supported for item in selected
@@ -202,16 +249,24 @@ class WorkspaceConnectionReplacementService:
             created_by_user_id=actor.id,
             workflow=payload.workflow,
             expected_active_revision=connector.connection_config_revision,
-            credential_provider=connector.credential_provider,
+            credential_provider=(
+                connector.credential_provider if payload.workflow != "reconnect" else "unconfigured"
+            ),
             credential_ownership=(
-                "managed" if connector.credential_provider == "managed_file" else "external"
+                "managed"
+                if payload.workflow != "reconnect"
+                and connector.credential_provider == "managed_file"
+                else "external"
             ),
             credential_storage_owner=(
-                "active" if connector.credential_provider == "managed_file" else "external"
+                "active"
+                if payload.workflow != "reconnect"
+                and connector.credential_provider == "managed_file"
+                else "external"
             ),
-            candidate_credential_ref=connector.credential_ref,
-            service_account_email=connector.service_account_email,
-            service_account_client_id=connector.service_account_client_id,
+            candidate_credential_ref=connector.credential_ref or "",
+            service_account_email=connector.service_account_email or "",
+            service_account_client_id=connector.service_account_client_id or "",
             admin_subject_email=admin,
             selected_capability_ids=json.dumps(sorted(selected)),
         )
@@ -237,7 +292,11 @@ class WorkspaceConnectionReplacementService:
         selected = set(json.loads(candidate.selected_capability_ids))
         if payload.selected_capability_ids is not None:
             selected = set(payload.selected_capability_ids)
-            required = self._active_verified_capabilities(connector)
+            required = (
+                self._historically_verified_capabilities(connector)
+                if candidate.workflow == "reconnect"
+                else self._active_verified_capabilities(connector)
+            )
             if not selected.issubset(CAPABILITY_BY_ID) or any(
                 not CAPABILITY_BY_ID[item].verification_supported for item in selected
             ):
@@ -325,6 +384,17 @@ class WorkspaceConnectionReplacementService:
         connector, candidate = self._candidate(actor, connector_id, candidate_id)
         self._editable(candidate, revision)
         self._require_active_revision(connector, candidate)
+        if (
+            candidate.credential_provider not in {"managed_file", "file"}
+            or not candidate.candidate_credential_ref
+            or not candidate.service_account_email
+            or not candidate.service_account_client_id
+        ):
+            raise ReplacementError(
+                "candidate_credential_required",
+                "Select and validate a candidate credential before verification.",
+                409,
+            )
         client = None
         try:
             client = self._build_client(connector, candidate, DIRECTORY_USER_READONLY_SCOPE)
@@ -488,7 +558,11 @@ class WorkspaceConnectionReplacementService:
                 "Fresh matching identity verification is required.",
                 409,
             )
-        required = self._active_verified_capabilities(connector)
+        required = (
+            self._historically_verified_capabilities(connector)
+            if candidate.workflow == "reconnect"
+            else self._active_verified_capabilities(connector)
+        )
         verified = {
             item.capability_key
             for item in candidate.evidence
@@ -532,10 +606,30 @@ class WorkspaceConnectionReplacementService:
             connector.last_error_code = None
             connector.last_tested_at = now
             connector.last_successful_verification_at = now
+            if candidate.workflow == "reconnect":
+                connector.lifecycle_state = "active"
+                connector.lifecycle_revision += 1
             candidate.status = "promoted"
             candidate.promoted_at = now
             candidate.promoted_active_revision = connector.connection_config_revision
             candidate.promotion_idempotency_key = payload.idempotency_key
+            if candidate.workflow == "reconnect":
+                self.db.add(
+                    WorkspaceTenantLifecycleOperation(
+                        connector_config_id=connector.id,
+                        customer_id=connector.organization.customer_id,
+                        organization_id=connector.organization_id,
+                        actor_user_id=actor.id,
+                        operation="reconnect",
+                        from_state="disconnected",
+                        to_state="active",
+                        expected_config_revision=payload.expected_active_revision,
+                        resulting_config_revision=connector.connection_config_revision,
+                        idempotency_key=payload.idempotency_key,
+                        status="completed",
+                        completed_at=now,
+                    )
+                )
             for item in candidate.evidence:
                 if item.candidate_revision != candidate.revision:
                     continue
@@ -617,6 +711,23 @@ class WorkspaceConnectionReplacementService:
                 "cleanup_status": self._cleanup_status(cleanup_jobs),
             },
         )
+        if candidate.workflow == "reconnect":
+            record_audit_event(
+                db=self.db,
+                actor=actor,
+                action="workspace_tenant.reconnect",
+                object_type="connector_config",
+                object_id=connector.id,
+                customer_id=connector.organization.customer_id,
+                outcome="success",
+                metadata={
+                    "from_state": "disconnected",
+                    "to_state": "active",
+                    "resulting_config_revision": connector.connection_config_revision,
+                    "lifecycle_revision": connector.lifecycle_revision,
+                    "google_requests": 1 + len(verified),
+                },
+            )
         return candidate
 
     def cancel(
@@ -646,7 +757,7 @@ class WorkspaceConnectionReplacementService:
         )
         if job is None:
             raise ReplacementError("cleanup_job_not_found", "Cleanup job not found.", 404)
-        connector = self._connector(actor, job.connector_config_id)
+        connector = self._connector(actor, job.connector_config_id, allow_disconnected=True)
         if (
             job.customer_id != connector.organization.customer_id
             or job.organization_id != connector.organization_id
@@ -712,7 +823,7 @@ class WorkspaceConnectionReplacementService:
         return [self.process_cleanup(actor, item.id) for item in jobs]
 
     def list(self, actor: User, connector_id: UUID) -> list[WorkspaceConnectionCandidate]:
-        connector = self._connector(actor, connector_id)
+        connector = self._connector(actor, connector_id, allow_disconnected=True)
         return list(
             self.db.scalars(
                 select(WorkspaceConnectionCandidate)
@@ -762,7 +873,12 @@ class WorkspaceConnectionReplacementService:
             revision=candidate.revision,
             credential_provider=candidate.credential_provider,
             credential_ownership=candidate.credential_ownership,
-            credentials_configured=True,
+            credentials_configured=bool(
+                candidate.candidate_credential_ref
+                and candidate.service_account_email
+                and candidate.service_account_client_id
+                and candidate.credential_provider in {"managed_file", "file"}
+            ),
             service_account_email=candidate.service_account_email,
             service_account_client_id=candidate.service_account_client_id,
             admin_subject_email=candidate.admin_subject_email,

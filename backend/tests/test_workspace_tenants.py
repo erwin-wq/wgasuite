@@ -95,8 +95,12 @@ def test_workspace_tenant_inventory_is_local_sanitized_and_revision_aware(
         "view_connection",
         "test_connection",
         "run_diagnostics",
-            "replace_connection",
+        "replace_connection",
+        "disable",
+        "disconnect",
     ]
+    assert tenant["lifecycle_revision"] == 1
+    assert tenant["cleanup_status"] == "not_required"
     assert tenant["capabilities"][0]["status"] == "stale"
     serialized = str(tenant)
     assert "configured-admin@example.invalid" not in serialized
