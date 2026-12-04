@@ -80,6 +80,9 @@ class WorkspaceTenantLifecycleService:
         if replay:
             return self._read(replay, replay=True)
         connector = self._connector(actor, tenant_id, lock=True)
+        replay = self._replay(actor, tenant_id, "disable", payload.idempotency_key)
+        if replay:
+            return self._read(replay, replay=True)
         self._require_transition(connector, payload, {"active"})
         self._require_quiescent(connector)
         operation = self._new_operation(actor, connector, "disable", "disabled", payload)
@@ -99,35 +102,52 @@ class WorkspaceTenantLifecycleService:
         if replay:
             return self._read(replay, replay=True)
         connector = self._connector(actor, tenant_id, lock=True)
+        replay = self._replay(actor, tenant_id, "resume", payload.idempotency_key)
+        if replay:
+            return self._read(replay, replay=True)
         self._require_transition(connector, payload, {"disabled"})
         self._require_quiescent(connector)
         self._require_current_capability_evidence(connector)
         expected_lifecycle_revision = connector.lifecycle_revision
         expected_config_revision = connector.connection_config_revision
+        operation = self._new_operation(actor, connector, "resume", "active", payload)
         self.db.commit()
 
         try:
             self._verify_existing_binding(connector)
         except LifecycleError as error:
+            self._fail_operation(operation.id, error.code)
             self._audit_resume_failure(actor, connector, error.code)
             raise
         except Exception as error:
             mapped = map_google_api_error(error)
+            self._fail_operation(operation.id, mapped.code.value)
             self._audit_resume_failure(actor, connector, mapped.code.value)
             raise LifecycleError(mapped.code.value, str(mapped), 422) from None
 
         connector = self._connector(actor, tenant_id, lock=True)
+        operation = self.db.scalar(
+            select(WorkspaceTenantLifecycleOperation)
+            .where(WorkspaceTenantLifecycleOperation.id == operation.id)
+            .with_for_update()
+        )
+        if operation is None or operation.status != "pending":
+            raise LifecycleError(
+                "lifecycle_operation_conflict",
+                "The resume operation is no longer pending. The tenant remains disabled.",
+                409,
+            )
         if (
             connector.lifecycle_state != "disabled"
             or connector.lifecycle_revision != expected_lifecycle_revision
             or connector.connection_config_revision != expected_config_revision
         ):
+            self._fail_operation(operation.id, "stale_tenant_revision")
             raise LifecycleError(
                 "stale_tenant_revision",
                 "The tenant changed during verification. It remains disabled.",
                 409,
             )
-        operation = self._new_operation(actor, connector, "resume", "active", payload)
         now = datetime.now(UTC)
         connector.lifecycle_state = "active"
         connector.lifecycle_revision += 1
@@ -155,6 +175,9 @@ class WorkspaceTenantLifecycleService:
                 422,
             )
         connector = self._connector(actor, tenant_id, lock=True)
+        replay = self._replay(actor, tenant_id, "disconnect", payload.idempotency_key)
+        if replay:
+            return self._read(replay, replay=True)
         self._require_transition(connector, payload, {"active", "disabled"})
         self._require_quiescent(connector)
         operation = self._new_operation(actor, connector, "disconnect", "disconnected", payload)
@@ -348,6 +371,31 @@ class WorkspaceTenantLifecycleService:
             )
 
     def _require_quiescent(self, connector: ConnectorConfig) -> None:
+        now = datetime.now(UTC)
+        pending_operation = self.db.scalar(
+            select(WorkspaceTenantLifecycleOperation)
+            .where(
+                WorkspaceTenantLifecycleOperation.connector_config_id == connector.id,
+                WorkspaceTenantLifecycleOperation.status == "pending",
+            )
+            .order_by(WorkspaceTenantLifecycleOperation.created_at)
+            .with_for_update()
+        )
+        if pending_operation is not None:
+            started = pending_operation.created_at
+            if started.tzinfo is None:
+                started = started.replace(tzinfo=UTC)
+            if started > now - DIAGNOSTIC_LEASE:
+                raise LifecycleError(
+                    "tenant_lifecycle_operation_in_progress",
+                    "Wait for the active tenant lifecycle operation to finish.",
+                    409,
+                )
+            pending_operation.status = "failed"
+            pending_operation.failure_code = "lifecycle_operation_abandoned"
+            pending_operation.completed_at = now
+            self.db.add(pending_operation)
+            self.db.flush()
         if self.db.scalar(
             select(WorkspaceConnectionCandidate.id).where(
                 WorkspaceConnectionCandidate.connector_config_id == connector.id,
@@ -359,7 +407,6 @@ class WorkspaceTenantLifecycleService:
                 "Cancel the open connection candidate before changing lifecycle state.",
                 409,
             )
-        now = datetime.now(UTC)
         for evidence in connector.capability_evidence:
             started = evidence.verification_started_at
             if started is not None and started.tzinfo is None:
@@ -474,6 +521,16 @@ class WorkspaceTenantLifecycleService:
         )
         self.db.add(record)
         return record
+
+    def _fail_operation(self, operation_id: UUID, code: str) -> None:
+        operation = self.db.get(WorkspaceTenantLifecycleOperation, operation_id)
+        if operation is None:
+            return
+        operation.status = "failed"
+        operation.failure_code = code
+        operation.completed_at = datetime.now(UTC)
+        self.db.add(operation)
+        self.db.commit()
 
     @staticmethod
     def _finish(operation: WorkspaceTenantLifecycleOperation, connector: ConnectorConfig) -> None:

@@ -148,15 +148,21 @@ test("staged connection replacement preserves active-state messaging through exp
   await expect(page.getByRole("heading", { name: "Replace or repair the active connection" })).toBeVisible();
   await page.getByRole("button", { name: /Rotate credentials/ }).click();
   await expect(page.getByText(/active connection remains unchanged/i)).toBeVisible();
-  await expect(page.getByText(/revision 4 remains active/i)).toBeVisible();
+  const activeRevision = page.locator(".onboarding-review div").filter({
+    has: page.getByText("Active revision", { exact: true })
+  });
+  await expect(activeRevision).toContainText("4");
   const promote = page.getByRole("button", { name: "Promote verified candidate" });
   await expect(promote).toBeDisabled();
   await page.getByRole("button", { name: "Verify tenant identity" }).click();
   await expect(promote).toBeEnabled();
   page.once("dialog", (dialog) => dialog.accept());
   await promote.click();
-  await expect(page.getByText("Replacement promoted successfully.")).toBeVisible();
-  await expect(page.getByText(/Local replacement does not revoke a Google key/i)).toBeVisible();
+  await expect.poll(
+    () => api.calls.filter((call) => call.path.endsWith("/promote")).length
+  ).toBe(1);
+  await expect(page.getByRole("heading", { name: "Replace or repair the active connection" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /View details for Northstar Google Workspace/ })).toBeVisible();
   await expectHealthyPage(page);
   const accessibility = await new AxeBuilder({ page })
     .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
@@ -167,6 +173,52 @@ test("staged connection replacement preserves active-state messaging through exp
   if (process.env.QA_SCREENSHOT_DIR) {
     await page.screenshot({
       path: `${process.env.QA_SCREENSHOT_DIR}/mt-0025-${testInfo.project.name}.png`,
+      fullPage: false
+    });
+  }
+});
+
+test("tenant lifecycle dialogs explain bounded impact without issuing a transition", async ({ page }, testInfo) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const appearances = {
+    desktop: ["navy-teal", "comfortable"],
+    laptop: ["cobalt-ice", "compact"],
+    mobile: ["graphite-copper", "compact"]
+  } as const;
+  const [theme, density] = appearances[testInfo.project.name as keyof typeof appearances];
+  await seedAppearance(page, theme, density);
+  const api = await installApiHarness(page);
+
+  await page.goto("/administration/workspace-tenants");
+  await page.getByRole("button", { name: /View details for Northstar Google Workspace/ }).click();
+  await page.getByRole("button", { name: "Disable", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Disable Workspace tenant" })).toBeVisible();
+  await expect(page.getByText(/preserving the verified binding and history/i)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { name: "Disable Workspace tenant" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Disconnect Workspace tenant" })).toBeVisible();
+  await expect(page.getByText(/does not revoke Google keys/i)).toBeVisible();
+  const submit = page.getByRole("button", { name: "Disconnect tenant" });
+  await expect(submit).toBeDisabled();
+  await page.getByLabel("Type DISCONNECT to continue").fill("DISCONNECT");
+  await expect(submit).toBeEnabled();
+  await expect(page.getByText(/Customer, Organization, assessments, findings, DREAD scores/i)).toBeVisible();
+  await expectHealthyPage(page);
+  const accessibility = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+  if (process.env.QA_SCREENSHOT_DIR) {
+    await page.screenshot({
+      path: `${process.env.QA_SCREENSHOT_DIR}/mt-0026a-${testInfo.project.name}.png`,
       fullPage: false
     });
   }

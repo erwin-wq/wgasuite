@@ -81,9 +81,12 @@ the existing no-active-workspace state.
 ## Recovery boundaries
 
 Lifecycle database changes use connector row locks and revision compare-and-swap. Capability runs
-have a bounded lease. Credential cleanup occurs only after the disconnect transaction commits and
-is durable, idempotent, and retryable. Process failure after commit can leave cleanup pending, but
-cannot reactivate the tenant or falsely report that Google-side revocation occurred.
+and pending resume verifications have bounded leases. A concurrent resume is refused before it can
+create a second Google client. After a process restart, an expired pending resume is durably marked
+failed before a newly authorized operation may continue. Credential cleanup occurs only after the
+disconnect transaction commits and is durable, idempotent, and retryable. Process failure after
+commit can leave cleanup pending, but cannot reactivate the tenant or falsely report that
+Google-side revocation occurred.
 
 Automated acceptance uses disposable databases, temporary credential roots, and mocked Google
 responses. It does not disable, disconnect, reconnect, or replace the persistent connected tenant.

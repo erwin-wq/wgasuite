@@ -54,6 +54,10 @@ export const workspaceTenant = {
   last_failed_verification_at: null,
   last_error_code: null,
   connection_config_revision: 4,
+  lifecycle_revision: 1,
+  cleanup_status: "not_required",
+  open_candidate_count: 0,
+  pending_activity: [],
   capabilities: [{
     capability_key: "directory.users.read",
     status: "verified",
@@ -72,7 +76,14 @@ export const workspaceTenant = {
     in_progress: false,
     remediation_steps: []
   }],
-  available_actions: ["view_connection", "test_connection", "run_diagnostics", "replace_connection"]
+  available_actions: [
+    "view_connection",
+    "test_connection",
+    "run_diagnostics",
+    "replace_connection",
+    "disable",
+    "disconnect"
+  ]
 };
 
 export const workspaceManifest = {

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -161,6 +162,45 @@ def test_resume_requires_one_matching_read_and_preserves_disabled_on_failure(
     assert result.google_requests == 1
     assert connector.lifecycle_state == "active"
     assert connector.connection_health == "healthy"
+
+
+def test_pending_resume_blocks_duplicate_verification_and_stale_record_recovers(
+    db_session: Session, tmp_path: Path
+) -> None:
+    actor, customer, organization, connector, _ = active_tenant(db_session, tmp_path)
+    lifecycle_service(db_session, tmp_path).disable(actor, connector.id, request(connector))
+    db_session.refresh(connector)
+    pending = WorkspaceTenantLifecycleOperation(
+        connector_config_id=connector.id,
+        customer_id=customer.id,
+        organization_id=organization.id,
+        actor_user_id=actor.id,
+        operation="resume",
+        from_state="disabled",
+        to_state="active",
+        expected_config_revision=connector.connection_config_revision,
+        idempotency_key=uuid4(),
+    )
+    db_session.add(pending)
+    db_session.commit()
+
+    with pytest.raises(LifecycleError) as in_progress:
+        lifecycle_service(db_session, tmp_path).resume(actor, connector.id, request(connector))
+    assert in_progress.value.code == "tenant_lifecycle_operation_in_progress"
+
+    pending.created_at = datetime.now(UTC) - timedelta(minutes=3)
+    db_session.add(pending)
+    db_session.commit()
+    result = lifecycle_service(
+        db_session,
+        tmp_path,
+        {"primaryEmail": "admin@example.invalid", "customerId": "C-rotation"},
+    ).resume(actor, connector.id, request(connector))
+
+    db_session.refresh(pending)
+    assert pending.status == "failed"
+    assert pending.failure_code == "lifecycle_operation_abandoned"
+    assert result.lifecycle_state == "active"
 
 
 def test_disconnect_clears_binding_and_cleans_only_managed_file_after_commit(
