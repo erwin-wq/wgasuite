@@ -318,7 +318,6 @@ def upgrade() -> None:
             ondelete="RESTRICT",
         )
         op.execute(f"UPDATE {table} SET historical_organization_id=organization_id")
-        op.alter_column(table, "historical_organization_id", nullable=False)
         op.drop_constraint(f"{table}_organization_id_fkey", table, type_="foreignkey")
         op.create_foreign_key(
             f"fk_{table}_live_organization",
