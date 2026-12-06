@@ -10,9 +10,11 @@ from app.models import (
     ConnectorConfig,
     Customer,
     CustomerMembership,
+    HistoricalOrganizationAnchor,
     Organization,
     User,
     WorkspaceOnboardingDraft,
+    WorkspaceTenantIdentityReservation,
 )
 from app.services.passwords import hash_password
 from app.services.workspace_onboarding import WorkspaceOnboardingService
@@ -270,3 +272,78 @@ def test_activation_is_idempotent_after_a_fresh_verified_draft(
         .count()
         == 1
     )
+
+
+def test_reserved_identity_requires_current_revision_and_exact_reregistration_confirmation(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    db_session: Session,
+) -> None:
+    customer, organization = tenant(db_session)
+    created = create_draft(client, auth_headers, customer, organization)
+    draft = db_session.get(WorkspaceOnboardingDraft, UUID(str(created["id"])))
+    assert draft is not None
+    google_customer_id = f"C{uuid4().hex}"
+    draft.admin_subject_email = "admin@example.invalid"
+    draft.credential_provider = "file"
+    draft.candidate_credential_ref = "fresh-provisioned-reference"
+    draft.service_account_email = "fresh-service-account@example.invalid"
+    draft.service_account_client_id = "123456789012345678902"
+    draft.dwd_acknowledged = True
+    draft.verified_google_customer_id = google_customer_id
+    draft.verified_at = datetime.now(UTC)
+    draft.verified_revision = draft.revision
+    anchor = HistoricalOrganizationAnchor(
+        id=organization.id,
+        customer_id=customer.id,
+        original_organization_id=organization.id,
+        original_name=organization.name,
+        removed_at=datetime.now(UTC),
+    )
+    reservation = WorkspaceTenantIdentityReservation(
+        google_customer_id=google_customer_id,
+        customer_id=customer.id,
+        historical_organization_id=anchor.id,
+        active_connector_id=None,
+        state="reserved",
+        reservation_revision=3,
+        removed_at=datetime.now(UTC),
+    )
+    db_session.add_all([anchor, reservation])
+    db_session.commit()
+
+    service = WorkspaceOnboardingService(db_session)
+    read = service.read(draft)
+    assert read["reregistration_required"] is True
+    assert read["identity_reservation_revision"] == 3
+
+    for revision, confirmation in (
+        (2, f"REREGISTER {google_customer_id}"),
+        (3, "REREGISTER another-tenant"),
+    ):
+        response = client.post(
+            f"/api/v1/workspace-onboarding/drafts/{draft.id}/activate",
+            headers=auth_headers,
+            json={
+                "revision": draft.revision,
+                "identity_reservation_revision": revision,
+                "reregistration_confirmation": confirmation,
+            },
+        )
+        assert response.status_code == 409
+        assert response.json()["detail"]["code"] == "reregistration_authorization_required"
+
+    activated = client.post(
+        f"/api/v1/workspace-onboarding/drafts/{draft.id}/activate",
+        headers=auth_headers,
+        json={
+            "revision": draft.revision,
+            "identity_reservation_revision": 3,
+            "reregistration_confirmation": f"REREGISTER {google_customer_id}",
+        },
+    )
+    assert activated.status_code == 200, activated.text
+    db_session.refresh(reservation)
+    assert reservation.state == "claimed"
+    assert reservation.reservation_revision == 4
+    assert reservation.active_connector_id == UUID(activated.json()["connector_id"])
