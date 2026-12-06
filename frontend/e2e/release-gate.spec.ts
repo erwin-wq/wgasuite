@@ -224,6 +224,34 @@ test("tenant lifecycle dialogs explain bounded impact without issuing a transiti
   }
 });
 
+test("permanent removal danger zone defaults to connector-only and remains non-destructive", async ({ page }, testInfo) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page, { workspaceTenantState: "disconnected" });
+  await page.goto("/administration/workspace-tenants");
+  await page.getByRole("button", { name: /View details for Northstar Google Workspace/ }).click();
+  await page.getByRole("button", { name: /permanently remove local tenant/i }).click();
+
+  await expect(page.getByRole("heading", { name: "Permanent tenant removal" })).toBeVisible();
+  await expect(page.getByLabel("Removal scope")).toHaveValue("connector_only");
+  await expect(page.getByText(/does not revoke service-account keys/i)).toBeVisible();
+  await page.getByLabel("Removal scope").selectOption("connector_and_organization");
+  await expect(page.getByLabel("Removal scope")).toHaveValue("connector_and_organization");
+  await expect(page.getByRole("button", { name: "Generate impact plan" })).toBeDisabled();
+  await expectHealthyPage(page);
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+  if (process.env.QA_SCREENSHOT_DIR) {
+    await page.screenshot({
+      path: `${process.env.QA_SCREENSHOT_DIR}/mt-0026b-${testInfo.project.name}.png`,
+      fullPage: false
+    });
+  }
+});
+
 test("tenant switching rejects stale directory state and keeps identifiers out of the URL", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "One desktop flow is sufficient for tenant invalidation coverage.");
   await authenticate(page);
