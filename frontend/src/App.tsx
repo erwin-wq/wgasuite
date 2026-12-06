@@ -1523,6 +1523,7 @@ function App() {
           <article className={sectionClass("google-workspace", "workspace-admin-panel")}>
             {currentRoute.id === "workspaceTenants" ? (
               <WorkspaceTenantsDashboard
+                currentUser={currentUser}
                 key={`workspace-tenants:${tenantEpoch}`}
                 onStartOnboarding={() => navigate(appRoutes.tenantOnboarding.path)}
                 onOpenConnection={(tenant) => {

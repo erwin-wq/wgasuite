@@ -230,6 +230,7 @@ export async function installApiHarness(
     expiredSession?: boolean;
     role?: "platform_admin" | "customer_user";
     usersState?: "content" | "delayed" | "empty" | "error";
+    workspaceTenantState?: "active" | "disconnected";
   } = {}
 ): Promise<ApiHarness> {
   const calls: ApiHarness["calls"] = [];
@@ -268,7 +269,18 @@ export async function installApiHarness(
     }
     if (path === "/api/v1/customers") return respond(customers);
     if (path === "/api/v1/organizations") return respond(organizations);
-    if (path === "/api/v1/workspace-tenants") return respond([workspaceTenant]);
+    if (path === "/api/v1/workspace-tenants") {
+      return respond([
+        options.workspaceTenantState === "disconnected"
+          ? {
+              ...workspaceTenant,
+              lifecycle_state: "disconnected",
+              connection_health: "stale",
+              available_actions: ["view_connection", "reconnect", "permanent_remove"]
+            }
+          : workspaceTenant
+      ]);
+    }
     if (path === "/api/v1/workspace-onboarding/manifest") return respond(workspaceManifest);
     if (path.endsWith("/replacement-candidates") && method === "GET") {
       return respond(replacementCandidate ? [replacementCandidate] : []);

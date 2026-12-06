@@ -28,6 +28,9 @@ class Settings(BaseSettings):
     google_workspace_request_timeout_seconds: float = Field(default=20.0, gt=0, le=60)
     auth_secret_key: SecretStr = Field(min_length=32)
     auth_token_expires_minutes: int = 480
+    workspace_tenant_removal_two_person_approval: bool = False
+    workspace_tenant_removal_plan_minutes: int = Field(default=10, ge=1, le=10)
+    workspace_tenant_removal_reauthentication_minutes: int = Field(default=5, ge=1, le=15)
 
     @model_validator(mode="after")
     def validate_database_configuration(self) -> "Settings":

@@ -31,11 +31,11 @@ class Organization(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     customer: Mapped["Customer | None"] = relationship(back_populates="organizations")
     assessments: Mapped[list["Assessment"]] = relationship(
         back_populates="organization",
-        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
     assets: Mapped[list["Asset"]] = relationship(
         back_populates="organization",
-        cascade="all, delete-orphan",
+        passive_deletes=True,
     )
     connector_accounts: Mapped[list["ConnectorAccount"]] = relationship(
         back_populates="organization",

@@ -84,6 +84,8 @@ const draft: WorkspaceOnboardingDraft = {
   optional_scope_ids: [],
   verification_status: "not_verified",
   verified_google_customer_id: null,
+  reregistration_required: false,
+  identity_reservation_revision: null,
   verified_at: null,
   expires_at: null,
   activated_connector_id: null,
@@ -173,5 +175,58 @@ describe("WorkspaceTenantOnboarding", () => {
     await waitFor(() => expect(api.cancelWorkspaceOnboardingDraft).toHaveBeenCalledWith(draft));
     expect(screen.getByText("Workspace information")).toBeVisible();
     expect(screen.getByText("Onboarding draft cancelled.")).toBeVisible();
+  });
+
+  it("requires exact typed authorization for a reserved identity", async () => {
+    const browser = userEvent.setup();
+    const reserved = {
+      ...draft,
+      dwd_acknowledged: true,
+      verification_status: "verified" as const,
+      verified_google_customer_id: "C-reserved-tenant",
+      verified_at: "2026-11-30T09:15:00Z",
+      reregistration_required: true,
+      identity_reservation_revision: 4
+    };
+    vi.mocked(api.listWorkspaceOnboardingDrafts).mockResolvedValue([reserved]);
+    vi.mocked(api.verifyWorkspaceOnboardingDraft).mockResolvedValue({
+      draft: reserved,
+      message: "Verified",
+      verified_capability_ids: ["directory.users.read"]
+    });
+    vi.mocked(api.activateWorkspaceOnboardingDraft).mockResolvedValue({
+      draft: { ...reserved, status: "activated" },
+      connector_id: "connector-2",
+      organization_id: "organization-1",
+      customer_id: "customer-1",
+      lifecycle_state: "active",
+      connection_health: "healthy"
+    });
+    render(
+      <WorkspaceTenantOnboarding
+        currentUser={user}
+        customers={customers}
+        organizations={organizations}
+        onComplete={vi.fn()}
+        onExit={vi.fn()}
+      />
+    );
+
+    await browser.click(await screen.findByRole("button", { name: /Example organization/ }));
+    await browser.click(screen.getByRole("button", { name: /Verify read-only access/ }));
+    const activate = await screen.findByRole("button", { name: /Activate tenant/ });
+    expect(activate).toBeDisabled();
+    await browser.type(
+      screen.getByLabelText("Re-registration confirmation"),
+      "REREGISTER C-reserved-tenant"
+    );
+    await browser.click(activate);
+
+    await waitFor(() =>
+      expect(api.activateWorkspaceOnboardingDraft).toHaveBeenCalledWith(
+        reserved,
+        "REREGISTER C-reserved-tenant"
+      )
+    );
   });
 });
