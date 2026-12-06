@@ -1,9 +1,9 @@
 # Workspace tenant lifecycle operations
 
-MT-002.6 Phase A supports four local lifecycle transitions for an existing verified Google
-Workspace tenant: disable, resume, disconnect, and reconnect. Permanent removal is deliberately
-not implemented. Customer, Organization, business history, audit history, and Google's immutable
-customer identity are retained throughout Phase A.
+MT-002.6 supports four local lifecycle transitions for an existing verified Google Workspace
+tenant: disable, resume, disconnect, and reconnect. Phase B adds separately confirmed local
+connector-only and connector-plus-Organization permanent-removal variants. Customer, business
+history, audit history, and Google's immutable customer identity reservation are retained.
 
 ## Authorization and state contract
 
@@ -91,25 +91,18 @@ Google-side revocation occurred.
 Automated acceptance uses disposable databases, temporary credential roots, and mocked Google
 responses. It does not disable, disconnect, reconnect, or replace the persistent connected tenant.
 
-## Phase B permanent-removal recommendation
+## Permanent local removal
 
-Permanent removal remains blocked pending owner decisions. The recommended default is connector-only
-offboarding from an already disconnected tenant; Customer, Organization, assessments, assets,
-findings, DREAD scores, scan runs, audit events, and immutable Google identity reservation remain.
-Deleting those records would be a separate data-governance operation.
+Phase B implements the owner-approved connector-only default and a separately confirmed
+connector-plus-live-Organization variant. It does not implement Customer purge. Both require a
+disconnected quiescent tenant, recovery-verified backup evidence, a server-generated plan expiring
+within ten minutes, current database/installation identity and revisions, exact dependency
+inventory, recent platform-admin reauthentication, scope-specific typed confirmation and the
+configured one- or two-person approval policy.
 
-Before Phase B is designed, owners must decide:
-
-1. connector-only removal versus separately authorized Organization or Customer purge variants;
-2. retention and detachment rules for confirmations, capability evidence, cleanup jobs, and audit;
-3. audit/legal retention periods and what can truthfully be said about backup erasure;
-4. whether the immutable Google customer ID remains permanently reserved after removal;
-5. whether execution requires platform-owner approval plus a second human approval;
-6. the exact dependency blockers, including running work, candidates, shared/external references,
-   and failed cleanup; and
-7. the expiry and contents of a fresh private impact manifest and exact allowlist.
-
-Phase B must use a short-lived, digest-bound plan, fresh dependency counts, database identity and
-revision attestation, recoverable backups, a row/advisory lock, explicit approval, transactional
-database changes, post-commit exact secret cleanup, and unrelated-tenant verification. No endpoint
-or frontend control for permanent removal exists in Phase A.
+Execution recomputes and locks the manifest, retains historical data and audit provenance, creates
+a durable receipt, reserves the immutable Google Customer ID, and performs only exact
+ownership-aware managed-secret cleanup after commit. Unknown dependencies, active work, candidates,
+pending confirmations, shared references or unresolved cleanup fail closed. External credentials
+are never deleted, no Google request occurs, and backup erasure is not claimed. See
+`MT-002_TENANT_REMOVAL_RETENTION.md` and `MT-002_TENANT_LIFECYCLE_RUNBOOK.md`.

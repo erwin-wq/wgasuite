@@ -20,6 +20,7 @@ from app.connectors.google_workspace_credentials import (
     ManagedFileCredentialProvider,
 )
 from app.connectors.google_workspace_errors import map_google_api_error
+from app.connectors.google_workspace_recovery import require_google_workspace_recovery_unlocked
 from app.core.config import get_settings
 from app.models import (
     ConnectorConfig,
@@ -441,6 +442,7 @@ class WorkspaceTenantLifecycleService:
             raise LifecycleError(
                 "active_credential_unavailable", "The preserved connection is incomplete.", 409
             )
+        require_google_workspace_recovery_unlocked(self.settings)
         credentials, _ = self.credential_factory.create(connector, [DIRECTORY_USER_READONLY_SCOPE])
         client = self.client_builder(
             "admin",

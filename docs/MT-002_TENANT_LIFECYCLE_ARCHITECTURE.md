@@ -25,6 +25,15 @@ Delegation (DWD), database data, or application behavior.
 > promotion. Permanent removal remains unavailable pending the owner decisions in this document.
 > See `docs/MT-002_TENANT_LIFECYCLE_OPERATIONS.md` for the implemented operational contract.
 
+> **MT-002.6 Phase-B and MT-002.7 implementation note (2026-12-06):** the approved
+> connector-only and connector-plus-Organization removal variants, historical ownership anchors,
+> immutable identity reservations, durable receipts and controlled re-registration are now
+> implemented. Integrated acceptance also adds a default-off disaster-recovery lockdown that
+> blocks every Google client path while an old snapshot is reconciled. The earlier removal blockers
+> and owner-decision sections below remain as historical design evidence; current contracts are in
+> `docs/MT-002_TENANT_REMOVAL_RETENTION.md`, `docs/MT-002_TENANT_LIFECYCLE_RUNBOOK.md` and
+> `docs/MT-002_RELEASE_ACCEPTANCE.md`.
+
 ## Executive summary
 
 WGASuite has a strong connector foundation: tenant-scoped authorization, managed credential file

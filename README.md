@@ -57,6 +57,10 @@ Implemented today:
 - customer-admin-only staged credential rotation, delegated-administrator change, and active
   connection repair with immutable-tenant verification, capability comparison, atomic promotion,
   and recoverable ownership-aware managed-secret cleanup;
+- customer-admin-only disable, verified resume, local disconnect and staged reconnect, plus
+  platform-admin permanent local connector or connector-and-Organization removal with short-lived
+  impact plans, reauthentication, approvals, historical ownership anchors, durable receipts and
+  controlled immutable-identity re-registration;
 - a tenant-scoped file credential provider plus reusable service-account Domain-Wide Delegation
   and explicitly scoped Google API client factories;
 - a real, organization-scoped Admin SDK Directory API connection test with persisted status and
@@ -114,10 +118,12 @@ Not implemented today:
 ## Google Workspace status
 
 The Workspace tenant dashboard supports customer-admin-only local disable, read-only verified
-resume, local disconnect, and staged verified reconnect. These lifecycle actions preserve tenant
-and business history. Local disconnect never deletes Google Workspace resources or automatically
-revokes Google Cloud keys or Domain-Wide Delegation. Permanent tenant removal remains planned and
-is not exposed.
+resume, local disconnect, and staged verified reconnect. Platform administrators can permanently
+remove a disconnected local connector or, with a separate confirmation, its live Organization
+while preserving Customer-scoped business history, audit provenance and immutable identity
+reservation. These operations never delete Google Workspace resources or automatically revoke
+Google Cloud keys or Domain-Wide Delegation. Backup reconciliation and Google-side revocation
+remain explicit operator responsibilities.
 
 WGASuite provides a five-step connection wizard and can perform a real connection test through
 `admin.directory_v1.users.get` for the

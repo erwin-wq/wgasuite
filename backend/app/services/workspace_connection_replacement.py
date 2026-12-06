@@ -21,6 +21,7 @@ from app.connectors.google_workspace_credentials import (
     is_valid_admin_subject,
 )
 from app.connectors.google_workspace_errors import map_google_api_error
+from app.connectors.google_workspace_recovery import require_google_workspace_recovery_unlocked
 from app.core.config import get_settings
 from app.models import (
     ConnectorConfig,
@@ -952,6 +953,7 @@ class WorkspaceConnectionReplacementService:
     def _build_client(
         self, connector: ConnectorConfig, candidate: WorkspaceConnectionCandidate, scope: str
     ) -> Any:
+        require_google_workspace_recovery_unlocked(self.settings)
         credentials = service_account.Credentials.from_service_account_info(
             self._candidate_info(connector, candidate), scopes=[scope]
         ).with_subject(candidate.admin_subject_email)

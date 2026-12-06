@@ -27,6 +27,7 @@ from app.connectors.google_workspace_errors import (
     GoogleWorkspaceErrorCode,
     map_google_api_error,
 )
+from app.connectors.google_workspace_recovery import require_google_workspace_recovery_unlocked
 from app.core.config import get_settings
 from app.models import ConnectorConfig, Customer, Organization, User
 
@@ -459,6 +460,8 @@ class GoogleWorkspaceClientFactory:
         )
         if not authorized:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED)
+
+        require_google_workspace_recovery_unlocked(get_settings())
 
         customer = (
             self.db.get(Customer, organization.customer_id)
