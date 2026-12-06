@@ -25,9 +25,11 @@ from app.models import (
     ConnectorConfig,
     Customer,
     GoogleWorkspaceCapabilityEvidence,
+    HistoricalOrganizationAnchor,
     Organization,
     User,
     WorkspaceOnboardingDraft,
+    WorkspaceTenantIdentityReservation,
 )
 from app.services.audit import record_audit_event
 from app.services.google_workspace_capabilities import (
@@ -97,13 +99,23 @@ class WorkspaceOnboardingService:
             )
         return draft
 
-    @staticmethod
-    def read(draft: WorkspaceOnboardingDraft) -> dict[str, Any]:
+    def read(self, draft: WorkspaceOnboardingDraft) -> dict[str, Any]:
         scopes = json.loads(draft.optional_scope_ids or "[]")
         verification_status = "not_verified"
         if draft.verified_at:
             verification_status = (
                 "verified" if draft.verified_revision == draft.revision else "stale"
+            )
+        reservation = None
+        if draft.verified_google_customer_id and draft.customer_id:
+            reservation = self.db.scalar(
+                select(WorkspaceTenantIdentityReservation).where(
+                    WorkspaceTenantIdentityReservation.google_customer_id
+                    == draft.verified_google_customer_id,
+                    WorkspaceTenantIdentityReservation.customer_id == draft.customer_id,
+                    WorkspaceTenantIdentityReservation.state == "reserved",
+                    WorkspaceTenantIdentityReservation.active_connector_id.is_(None),
+                )
             )
         return {
             "id": draft.id,
@@ -127,6 +139,10 @@ class WorkspaceOnboardingService:
             "optional_scope_ids": scopes,
             "verification_status": verification_status,
             "verified_google_customer_id": draft.verified_google_customer_id,
+            "reregistration_required": reservation is not None,
+            "identity_reservation_revision": (
+                reservation.reservation_revision if reservation is not None else None
+            ),
             "verified_at": draft.verified_at,
             "expires_at": draft.expires_at,
             "activated_connector_id": draft.activated_connector_id,
@@ -377,7 +393,13 @@ class WorkspaceOnboardingService:
         return draft
 
     def activate(
-        self, actor: User, draft_id: UUID, revision: int
+        self,
+        actor: User,
+        draft_id: UUID,
+        revision: int,
+        *,
+        identity_reservation_revision: int | None = None,
+        reregistration_confirmation: str | None = None,
     ) -> tuple[WorkspaceOnboardingDraft, ConnectorConfig]:
         draft = self.db.scalar(
             select(WorkspaceOnboardingDraft)
@@ -454,6 +476,42 @@ class WorkspaceOnboardingService:
             raise OnboardingError(
                 "connector_duplicate", "This organization already has a Workspace connector.", 409
             )
+        reservation = self.db.scalar(
+            select(WorkspaceTenantIdentityReservation)
+            .where(
+                WorkspaceTenantIdentityReservation.google_customer_id
+                == draft.verified_google_customer_id
+            )
+            .with_for_update()
+        )
+        if reservation is not None:
+            if reservation.customer_id != customer.id:
+                raise OnboardingError(
+                    "tenant_identity_duplicate",
+                    "This Google Workspace tenant is unavailable.",
+                    409,
+                )
+            if reservation.state != "reserved" or reservation.active_connector_id is not None:
+                raise OnboardingError(
+                    "tenant_identity_duplicate",
+                    "This Google Workspace tenant is already connected.",
+                    409,
+                )
+            if not is_platform_admin(actor):
+                raise OnboardingError(
+                    "platform_admin_required",
+                    "Platform administrator authorization is required for re-registration.",
+                    403,
+                )
+            if (
+                identity_reservation_revision != reservation.reservation_revision
+                or reregistration_confirmation != f"REREGISTER {draft.verified_google_customer_id}"
+            ):
+                raise OnboardingError(
+                    "reregistration_authorization_required",
+                    "Confirm the current reserved identity revision before re-registration.",
+                    409,
+                )
         promoted_managed_candidate = draft.credential_provider == "managed_file"
         if promoted_managed_candidate:
             self.store.store(organization.id, self.store.load(draft.id))
@@ -479,6 +537,36 @@ class WorkspaceOnboardingService:
         self.db.add(connector)
         try:
             self.db.flush()
+            if reservation is None:
+                anchor = self.db.scalar(
+                    select(HistoricalOrganizationAnchor).where(
+                        HistoricalOrganizationAnchor.original_organization_id == organization.id
+                    )
+                )
+                if anchor is None:
+                    anchor = HistoricalOrganizationAnchor(
+                        id=organization.id,
+                        customer_id=customer.id,
+                        original_organization_id=organization.id,
+                        original_name=organization.name,
+                    )
+                    self.db.add(anchor)
+                    self.db.flush()
+                reservation = WorkspaceTenantIdentityReservation(
+                    google_customer_id=draft.verified_google_customer_id,
+                    customer_id=customer.id,
+                    historical_organization_id=anchor.id,
+                    active_connector_id=connector.id,
+                    state="claimed",
+                    last_claimed_at=now,
+                )
+                self.db.add(reservation)
+            else:
+                reservation.active_connector_id = connector.id
+                reservation.state = "claimed"
+                reservation.reservation_revision += 1
+                reservation.removed_at = None
+                reservation.last_claimed_at = now
             self.db.add(
                 GoogleWorkspaceCapabilityEvidence(
                     connector_config_id=connector.id,

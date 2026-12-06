@@ -76,6 +76,8 @@ class WorkspaceOnboardingExternalCredentialRequest(BaseModel):
 
 class WorkspaceOnboardingRevisionRequest(BaseModel):
     revision: int = Field(..., ge=1)
+    identity_reservation_revision: int | None = Field(default=None, ge=1)
+    reregistration_confirmation: str | None = Field(default=None, max_length=320)
 
 
 class WorkspaceOnboardingDraftRead(BaseModel):
@@ -98,6 +100,8 @@ class WorkspaceOnboardingDraftRead(BaseModel):
     optional_scope_ids: list[str]
     verification_status: Literal["not_verified", "verified", "stale"]
     verified_google_customer_id: str | None
+    reregistration_required: bool = False
+    identity_reservation_revision: int | None = None
     verified_at: datetime | None
     expires_at: datetime | None
     activated_connector_id: uuid.UUID | None

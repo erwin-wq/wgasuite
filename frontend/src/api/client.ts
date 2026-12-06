@@ -62,8 +62,12 @@ import type {
   WorkspaceOnboardingManifest,
   WorkspaceTenant,
   WorkspaceTenantCapabilityEvidence,
-  WorkspaceTenantLifecycleOperation
-  ,WorkspaceConnectionCandidate
+  WorkspaceTenantLifecycleOperation,
+  WorkspaceConnectionCandidate,
+  WorkspaceTenantRemovalApproval,
+  WorkspaceTenantRemovalPlan,
+  WorkspaceTenantRemovalReceipt,
+  WorkspaceTenantRemovalVariant
 } from "../types";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
@@ -258,6 +262,69 @@ export function retryWorkspaceTenantLifecycleCleanup(
   });
 }
 
+export function getActiveWorkspaceTenantRemovalPlan(
+  tenantId: string
+): Promise<WorkspaceTenantRemovalPlan> {
+  return request(`/api/v1/workspace-tenants/${tenantId}/removal-plans/active`);
+}
+
+export function createWorkspaceTenantRemovalPlan(
+  tenantId: string,
+  variant: WorkspaceTenantRemovalVariant,
+  backup: {
+    backup_set_id: string;
+    attestation_digest: string;
+    verified_at: string;
+    database_recovery_verified: boolean;
+    credential_recovery_verified: boolean;
+  }
+): Promise<WorkspaceTenantRemovalPlan> {
+  return request(`/api/v1/workspace-tenants/${tenantId}/removal-plans`, {
+    method: "POST",
+    body: JSON.stringify({ variant, backup_readiness: backup })
+  });
+}
+
+export function reauthenticateWorkspaceTenantRemoval(
+  password: string
+): Promise<{ reauthentication_token: string; expires_at: string }> {
+  return request("/api/v1/workspace-tenants/removal/reauthenticate", {
+    method: "POST",
+    body: JSON.stringify({ password })
+  });
+}
+
+export function approveWorkspaceTenantRemoval(
+  plan: WorkspaceTenantRemovalPlan,
+  token: string,
+  typedConfirmation: string
+): Promise<WorkspaceTenantRemovalApproval> {
+  return request(`/api/v1/workspace-tenants/removal-plans/${plan.plan_id}/approvals`, {
+    method: "POST",
+    body: JSON.stringify({
+      manifest_digest: plan.manifest_digest,
+      reauthentication_token: token,
+      typed_confirmation: typedConfirmation
+    })
+  });
+}
+
+export function executeWorkspaceTenantRemoval(
+  plan: WorkspaceTenantRemovalPlan,
+  password: string,
+  typedConfirmation: string
+): Promise<WorkspaceTenantRemovalReceipt> {
+  return request(`/api/v1/workspace-tenants/removal-plans/${plan.plan_id}/execute`, {
+    method: "POST",
+    body: JSON.stringify({
+      manifest_digest: plan.manifest_digest,
+      idempotency_key: crypto.randomUUID(),
+      password,
+      typed_confirmation: typedConfirmation
+    })
+  });
+}
+
 export function listWorkspaceConnectionCandidates(
   tenantId: string,
   signal?: AbortSignal
@@ -407,9 +474,21 @@ export function verifyWorkspaceOnboardingDraft(draft: WorkspaceOnboardingDraft):
   });
 }
 
-export function activateWorkspaceOnboardingDraft(draft: WorkspaceOnboardingDraft): Promise<WorkspaceOnboardingActivation> {
+export function activateWorkspaceOnboardingDraft(
+  draft: WorkspaceOnboardingDraft,
+  reregistrationConfirmation?: string
+): Promise<WorkspaceOnboardingActivation> {
   return request<WorkspaceOnboardingActivation>(`/api/v1/workspace-onboarding/drafts/${draft.id}/activate`, {
-    method: "POST", body: JSON.stringify({ revision: draft.revision })
+    method: "POST",
+    body: JSON.stringify({
+      revision: draft.revision,
+      ...(draft.reregistration_required
+        ? {
+            identity_reservation_revision: draft.identity_reservation_revision,
+            reregistration_confirmation: reregistrationConfirmation
+          }
+        : {})
+    })
   });
 }
 

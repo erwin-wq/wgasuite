@@ -42,7 +42,8 @@ export interface User {
 
 export interface Assessment {
   id: string;
-  organization_id: string;
+  organization_id: string | null;
+  historical_organization_id?: string | null;
   title: string;
   status: string;
   scope_summary: string | null;
@@ -52,7 +53,8 @@ export interface Assessment {
 
 export interface Asset {
   id: string;
-  organization_id: string;
+  organization_id: string | null;
+  historical_organization_id?: string | null;
   name: string;
   asset_type: string;
   identifier: string | null;
@@ -821,7 +823,53 @@ export interface WorkspaceTenant {
     | "disconnect"
     | "reconnect"
     | "retry_cleanup"
+    | "permanent_remove"
   >;
+}
+
+export type WorkspaceTenantRemovalVariant = "connector_only" | "connector_and_organization";
+
+export interface WorkspaceTenantRemovalPlan {
+  plan_id: string;
+  manifest_digest: string;
+  variant: WorkspaceTenantRemovalVariant;
+  status: string;
+  target: Record<string, string | number>;
+  remove: Record<string, number>;
+  retain: Record<string, number>;
+  historical_ownership_changes: Record<string, number>;
+  credential_cleanup: Record<string, string | number | boolean>;
+  identity_reservation: Record<string, string | number | boolean>;
+  blockers: Array<{ code: string; message: string }>;
+  required_approvals: number;
+  approval_count: number;
+  created_at: string;
+  expires_at: string;
+}
+
+export interface WorkspaceTenantRemovalApproval {
+  plan_id: string;
+  manifest_digest: string;
+  approval_count: number;
+  required_approvals: number;
+  ready_to_execute: boolean;
+  expires_at: string;
+}
+
+export interface WorkspaceTenantRemovalReceipt {
+  receipt_id: string;
+  manifest_digest: string;
+  variant: WorkspaceTenantRemovalVariant;
+  customer_id: string;
+  original_organization_id: string;
+  original_connector_config_id: string;
+  outcome: string;
+  cleanup_status: string;
+  removed_counts: Record<string, number>;
+  retained_counts: Record<string, number>;
+  external_revocation_performed: boolean;
+  completed_at: string | null;
+  idempotent_replay: boolean;
 }
 
 export interface WorkspaceTenantLifecycleOperation {
@@ -922,6 +970,8 @@ export interface WorkspaceOnboardingDraft {
   optional_scope_ids: string[];
   verification_status: "not_verified" | "verified" | "stale";
   verified_google_customer_id: string | null;
+  reregistration_required?: boolean;
+  identity_reservation_revision?: number | null;
   verified_at: string | null;
   expires_at: string | null;
   activated_connector_id: string | null;

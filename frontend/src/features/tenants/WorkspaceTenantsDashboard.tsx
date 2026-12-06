@@ -24,11 +24,14 @@ import type {
   WorkspaceOnboardingManifest,
   WorkspaceTenantConnectionHealth,
   WorkspaceTenantLifecycleState
+  ,User
 } from "../../types";
 import { WorkspaceConnectionReplacement } from "./WorkspaceConnectionReplacement";
 import { WorkspaceTenantLifecycleActions } from "./WorkspaceTenantLifecycleActions";
+import { WorkspaceTenantRemoval } from "./WorkspaceTenantRemoval";
 
 interface WorkspaceTenantsDashboardProps {
+  currentUser?: User;
   onStartOnboarding: () => void;
   onOpenConnection: (tenant: WorkspaceTenant) => void;
   onTestConnection: (tenant: WorkspaceTenant) => Promise<void>;
@@ -73,6 +76,7 @@ function formatTimestamp(value: string | null) {
 }
 
 export function WorkspaceTenantsDashboard({
+  currentUser,
   onStartOnboarding,
   onOpenConnection,
   onTestConnection,
@@ -420,6 +424,9 @@ export function WorkspaceTenantsDashboard({
               onChanged={handleLifecycleChanged}
               onReconnect={() => setReplacementOpen(true)}
             />
+            {currentUser?.role === "platform_admin" && selectedTenant.available_actions.includes("permanent_remove") ? (
+              <WorkspaceTenantRemoval tenant={selectedTenant} onRemoved={handleLifecycleChanged} />
+            ) : null}
             <section className="tenant-capabilities" aria-labelledby="tenant-capabilities-title">
               <h3 id="tenant-capabilities-title"><ShieldCheck aria-hidden="true" /> Capability diagnostics</h3>
               <p>Checks run only when requested. Each supported check makes at most one read-only Google API request and never proves write access.</p>

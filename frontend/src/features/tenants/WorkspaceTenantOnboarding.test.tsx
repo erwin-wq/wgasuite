@@ -84,6 +84,8 @@ const draft: WorkspaceOnboardingDraft = {
   optional_scope_ids: [],
   verification_status: "not_verified",
   verified_google_customer_id: null,
+  reregistration_required: false,
+  identity_reservation_revision: null,
   verified_at: null,
   expires_at: null,
   activated_connector_id: null,

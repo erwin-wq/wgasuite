@@ -33,6 +33,7 @@ from app.models import (
     CustomerMembership,
     DreadScore,
     Finding,
+    HistoricalOrganizationAnchor,
     Organization,
     ScanRun,
     User,
@@ -187,6 +188,16 @@ from app.schemas.workspace_tenant import (
     WorkspaceTenantRead,
     WorkspaceTenantTransitionRequest,
 )
+from app.schemas.workspace_tenant_removal import (
+    WorkspaceTenantReauthenticateRead,
+    WorkspaceTenantReauthenticateRequest,
+    WorkspaceTenantRemovalApprovalRead,
+    WorkspaceTenantRemovalApprovalRequest,
+    WorkspaceTenantRemovalExecuteRequest,
+    WorkspaceTenantRemovalPlanRead,
+    WorkspaceTenantRemovalPlanRequest,
+    WorkspaceTenantRemovalReceiptRead,
+)
 from app.services.audit import record_audit_event
 from app.services.dread import calculate_dread_score
 from app.services.google_workspace_admin_roles import GoogleWorkspaceAdminRoles
@@ -269,6 +280,10 @@ from app.services.workspace_tenant_diagnostics import (
 from app.services.workspace_tenant_lifecycle import (
     LifecycleError,
     WorkspaceTenantLifecycleService,
+)
+from app.services.workspace_tenant_removal import (
+    TenantRemovalError,
+    WorkspaceTenantRemovalService,
 )
 from app.services.workspace_tenants import WorkspaceTenantInventory
 
@@ -445,18 +460,38 @@ def require_organization_write_access(current_user: User, organization: Organiza
 
 
 def require_assessment_read_access(current_user: User, assessment: Assessment) -> None:
-    require_organization_read_access(current_user, assessment.organization)
+    if assessment.organization is not None:
+        require_organization_read_access(current_user, assessment.organization)
+        return
+    if assessment.historical_organization is None:
+        raise HTTPException(status_code=409, detail="Assessment ownership is unavailable.")
+    require_customer_read_access(current_user, assessment.historical_organization.customer_id)
 
 
 def require_assessment_write_access(current_user: User, assessment: Assessment) -> None:
+    if assessment.organization is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Historical assessments are read-only after Organization removal.",
+        )
     require_organization_write_access(current_user, assessment.organization)
 
 
 def require_asset_read_access(current_user: User, asset: Asset) -> None:
-    require_organization_read_access(current_user, asset.organization)
+    if asset.organization is not None:
+        require_organization_read_access(current_user, asset.organization)
+        return
+    if asset.historical_organization is None:
+        raise HTTPException(status_code=409, detail="Asset ownership is unavailable.")
+    require_customer_read_access(current_user, asset.historical_organization.customer_id)
 
 
 def require_asset_write_access(current_user: User, asset: Asset) -> None:
+    if asset.organization is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Historical assets are read-only after Organization removal.",
+        )
     require_organization_write_access(current_user, asset.organization)
 
 
@@ -1166,6 +1201,128 @@ def retry_workspace_tenant_lifecycle_cleanup(
         raise _lifecycle_error(error) from None
 
 
+def _tenant_removal_error(error: TenantRemovalError) -> HTTPException:
+    return HTTPException(
+        status_code=error.status_code,
+        detail={"code": error.code, "message": error.message},
+    )
+
+
+@api_router.post(
+    "/workspace-tenants/{tenant_id}/removal-plans",
+    response_model=WorkspaceTenantRemovalPlanRead,
+    tags=["workspace-tenants"],
+)
+def create_workspace_tenant_removal_plan(
+    tenant_id: UUID,
+    payload: WorkspaceTenantRemovalPlanRequest,
+    db: DbSession,
+    current_user: CurrentPlatformAdmin,
+) -> WorkspaceTenantRemovalPlanRead:
+    try:
+        return WorkspaceTenantRemovalService(db).create_plan(
+            current_user, tenant_id, payload.variant, payload.backup_readiness
+        )
+    except TenantRemovalError as error:
+        raise _tenant_removal_error(error) from None
+
+
+@api_router.get(
+    "/workspace-tenants/{tenant_id}/removal-plans/active",
+    response_model=WorkspaceTenantRemovalPlanRead,
+    tags=["workspace-tenants"],
+)
+def get_active_workspace_tenant_removal_plan(
+    tenant_id: UUID,
+    db: DbSession,
+    current_user: CurrentPlatformAdmin,
+) -> WorkspaceTenantRemovalPlanRead:
+    try:
+        return WorkspaceTenantRemovalService(db).get_active_plan(current_user, tenant_id)
+    except TenantRemovalError as error:
+        raise _tenant_removal_error(error) from None
+
+
+@api_router.post(
+    "/workspace-tenants/removal/reauthenticate",
+    response_model=WorkspaceTenantReauthenticateRead,
+    tags=["workspace-tenants"],
+)
+def reauthenticate_workspace_tenant_removal(
+    payload: WorkspaceTenantReauthenticateRequest,
+    db: DbSession,
+    current_user: CurrentPlatformAdmin,
+) -> WorkspaceTenantReauthenticateRead:
+    try:
+        return WorkspaceTenantRemovalService(db).reauthenticate(current_user, payload.password)
+    except TenantRemovalError as error:
+        raise _tenant_removal_error(error) from None
+
+
+@api_router.post(
+    "/workspace-tenants/removal-plans/{plan_id}/approvals",
+    response_model=WorkspaceTenantRemovalApprovalRead,
+    tags=["workspace-tenants"],
+)
+def approve_workspace_tenant_removal(
+    plan_id: UUID,
+    payload: WorkspaceTenantRemovalApprovalRequest,
+    db: DbSession,
+    current_user: CurrentPlatformAdmin,
+) -> WorkspaceTenantRemovalApprovalRead:
+    try:
+        return WorkspaceTenantRemovalService(db).approve(
+            current_user,
+            plan_id,
+            payload.manifest_digest,
+            payload.reauthentication_token,
+            payload.typed_confirmation,
+        )
+    except TenantRemovalError as error:
+        raise _tenant_removal_error(error) from None
+
+
+@api_router.post(
+    "/workspace-tenants/removal-plans/{plan_id}/execute",
+    response_model=WorkspaceTenantRemovalReceiptRead,
+    tags=["workspace-tenants"],
+)
+def execute_workspace_tenant_removal(
+    plan_id: UUID,
+    payload: WorkspaceTenantRemovalExecuteRequest,
+    db: DbSession,
+    current_user: CurrentPlatformAdmin,
+) -> WorkspaceTenantRemovalReceiptRead:
+    try:
+        return WorkspaceTenantRemovalService(db).execute(
+            current_user,
+            plan_id,
+            payload.manifest_digest,
+            payload.idempotency_key,
+            payload.password,
+            payload.typed_confirmation,
+        )
+    except TenantRemovalError as error:
+        db.rollback()
+        raise _tenant_removal_error(error) from None
+
+
+@api_router.get(
+    "/workspace-tenant-removal-receipts/{receipt_id}",
+    response_model=WorkspaceTenantRemovalReceiptRead,
+    tags=["workspace-tenants"],
+)
+def get_workspace_tenant_removal_receipt(
+    receipt_id: UUID,
+    db: DbSession,
+    current_user: CurrentPlatformAdmin,
+) -> WorkspaceTenantRemovalReceiptRead:
+    try:
+        return WorkspaceTenantRemovalService(db).get_receipt(current_user, receipt_id)
+    except TenantRemovalError as error:
+        raise _tenant_removal_error(error) from None
+
+
 @api_router.post(
     "/workspace-tenants/{tenant_id}/capabilities/{capability_id}/verify",
     response_model=WorkspaceTenantCapabilityEvidenceRead,
@@ -1612,7 +1769,13 @@ def activate_workspace_onboarding_draft(
 ) -> dict[str, Any]:
     service = WorkspaceOnboardingService(db)
     try:
-        draft, connector = service.activate(current_user, draft_id, payload.revision)
+        draft, connector = service.activate(
+            current_user,
+            draft_id,
+            payload.revision,
+            identity_reservation_revision=payload.identity_reservation_revision,
+            reregistration_confirmation=payload.reregistration_confirmation,
+        )
     except OnboardingError as error:
         raise _onboarding_error(error) from None
     return {
@@ -5241,8 +5404,14 @@ def create_assessment(
 def list_assessments(db: DbSession, current_user: CurrentUser) -> list[Assessment]:
     statement = select(Assessment).order_by(Assessment.created_at.desc())
     if not is_platform_user(current_user):
-        statement = statement.join(Assessment.organization).where(
-            Organization.customer_id.in_(scoped_customer_ids(current_user))
+        customer_ids = scoped_customer_ids(current_user)
+        statement = (
+            statement.outerjoin(Assessment.organization)
+            .outerjoin(Assessment.historical_organization)
+            .where(
+                (Organization.customer_id.in_(customer_ids))
+                | (HistoricalOrganizationAnchor.customer_id.in_(customer_ids))
+            )
         )
     return list(db.scalars(statement).all())
 
@@ -5271,7 +5440,10 @@ def get_assessment_report(
     assessment_statement = (
         select(Assessment)
         .where(Assessment.id == assessment_id)
-        .options(selectinload(Assessment.organization))
+        .options(
+            selectinload(Assessment.organization),
+            selectinload(Assessment.historical_organization),
+        )
     )
     assessment = db.scalar(assessment_statement)
     if assessment is None:
@@ -5309,10 +5481,21 @@ def get_assessment_report(
         default=None,
     )
 
+    report_organization = assessment.organization
+    if report_organization is None:
+        anchor = assessment.historical_organization
+        if anchor is None:
+            raise HTTPException(status_code=409, detail="Assessment provenance is unavailable.")
+        report_organization = Organization(
+            id=anchor.original_organization_id,
+            customer_id=anchor.customer_id,
+            name=anchor.original_name,
+            description="Historical Organization removed from active administration.",
+        )
     report = AssessmentReportRead(
         generated_at=datetime.now(UTC),
         assessment=assessment,
-        organization=assessment.organization,
+        organization=report_organization,
         assets=list(assets_by_id.values()),
         findings=findings,
         total_findings=len(findings),
@@ -5327,7 +5510,7 @@ def get_assessment_report(
         action="report.viewed",
         object_type="assessment_report",
         object_id=assessment.id,
-        customer_id=assessment.organization.customer_id,
+        customer_id=report_organization.customer_id,
         metadata={"total_findings": report.total_findings},
     )
     return report

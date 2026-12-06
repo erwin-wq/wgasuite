@@ -6723,6 +6723,100 @@ h4 {
   width: min(42rem, calc(100vw - 2rem));
 }
 
+.tenant-removal-zone {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--color-error-border);
+  border-radius: var(--radius-md);
+  background: var(--color-error-surface);
+}
+
+.tenant-removal-zone h3,
+.tenant-removal-zone p {
+  margin: 0;
+}
+
+.tenant-removal-zone h3 {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  color: var(--color-error-text);
+}
+
+.tenant-removal-dialog {
+  width: min(54rem, calc(100vw - 2rem));
+}
+
+.tenant-removal-plan-form,
+.tenant-removal-manifest,
+.tenant-removal-receipt {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.tenant-removal-check {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  min-height: var(--control-height);
+}
+
+.tenant-removal-check input {
+  width: 1.125rem;
+  height: 1.125rem;
+}
+
+.tenant-removal-buttons,
+.tenant-removal-manifest > header {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.tenant-removal-manifest h4,
+.tenant-removal-manifest h5,
+.tenant-removal-manifest p {
+  margin: 0;
+}
+
+.tenant-removal-digest code {
+  overflow-wrap: anywhere;
+}
+
+.tenant-removal-impact-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+
+.tenant-removal-impact-grid > section {
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+.tenant-removal-counts {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-2) 0 0;
+}
+
+.tenant-removal-counts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  text-transform: capitalize;
+}
+
+.tenant-removal-counts dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
 .tenant-lifecycle-impact {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -6757,6 +6851,14 @@ h4 {
 @media (max-width: 40rem) {
   .tenant-lifecycle-impact {
     grid-template-columns: 1fr;
+  }
+
+  .tenant-removal-impact-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .tenant-removal-buttons > * {
+    width: 100%;
   }
 }
 

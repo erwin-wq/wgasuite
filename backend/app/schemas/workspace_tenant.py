@@ -93,5 +93,6 @@ class WorkspaceTenantRead(BaseModel):
             "disconnect",
             "reconnect",
             "retry_cleanup",
+            "permanent_remove",
         ]
     ]

@@ -84,26 +84,32 @@ class WorkspaceCredentialCleanupJob(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
     __tablename__ = "workspace_credential_cleanup_jobs"
 
-    connector_config_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("connector_configs.id", ondelete="CASCADE"), index=True
+    connector_config_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("connector_configs.id", ondelete="SET NULL"), index=True
     )
     candidate_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("workspace_connection_candidates.id", ondelete="CASCADE"),
+        ForeignKey("workspace_connection_candidates.id", ondelete="SET NULL"),
         index=True,
         nullable=True,
     )
     lifecycle_operation_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True),
-        ForeignKey("workspace_tenant_lifecycle_operations.id", ondelete="CASCADE"),
+        ForeignKey("workspace_tenant_lifecycle_operations.id", ondelete="SET NULL"),
         index=True,
         nullable=True,
     )
     customer_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("customers.id", ondelete="CASCADE"), index=True
     )
-    organization_id: Mapped[uuid.UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), index=True
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="SET NULL"), index=True
+    )
+    removal_receipt_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("workspace_tenant_removal_receipts.id", ondelete="CASCADE"),
+        index=True,
+        nullable=True,
     )
     storage_owner_id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), nullable=False)
     credential_provider: Mapped[str] = mapped_column(String(80), nullable=False)

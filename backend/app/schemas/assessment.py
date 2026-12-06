@@ -5,7 +5,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 
 class AssessmentCreate(BaseModel):
-    organization_id: uuid.UUID
+    organization_id: uuid.UUID | None
+    historical_organization_id: uuid.UUID | None = None
     title: str = Field(..., min_length=1, max_length=255)
     scope_summary: str | None = None
 

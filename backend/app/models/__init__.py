@@ -36,6 +36,16 @@ from app.models.workspace_connection_candidate import (
 )
 from app.models.workspace_onboarding_draft import WorkspaceOnboardingDraft
 from app.models.workspace_tenant_lifecycle_operation import WorkspaceTenantLifecycleOperation
+from app.models.workspace_tenant_removal import (
+    HistoricalOrganizationAnchor,
+    HistoricalWorkspaceMutationEvidence,
+    WorkspaceInstallationIdentity,
+    WorkspaceTenantIdentityReservation,
+    WorkspaceTenantReauthenticationGrant,
+    WorkspaceTenantRemovalApproval,
+    WorkspaceTenantRemovalPlan,
+    WorkspaceTenantRemovalReceipt,
+)
 
 __all__ = [
     "Assessment",
@@ -62,4 +72,12 @@ __all__ = [
     "WorkspaceConnectionCandidateEvidence",
     "WorkspaceCredentialCleanupJob",
     "WorkspaceTenantLifecycleOperation",
+    "HistoricalOrganizationAnchor",
+    "HistoricalWorkspaceMutationEvidence",
+    "WorkspaceInstallationIdentity",
+    "WorkspaceTenantIdentityReservation",
+    "WorkspaceTenantReauthenticationGrant",
+    "WorkspaceTenantRemovalApproval",
+    "WorkspaceTenantRemovalPlan",
+    "WorkspaceTenantRemovalReceipt",
 ]

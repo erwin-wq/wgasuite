@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.api.deps import (
     get_active_customer_ids_for_user,
+    is_platform_admin,
     is_platform_user,
     user_can_admin_customer,
     user_can_operate_customer_connector,
@@ -107,6 +108,8 @@ class WorkspaceTenantInventory:
             actions.extend(("resume", "disconnect"))
         elif can_manage_lifecycle and connector.lifecycle_state == "disconnected":
             actions.append("reconnect")
+        if is_platform_admin(actor) and connector.lifecycle_state == "disconnected":
+            actions.append("permanent_remove")
         now = datetime.now(UTC)
         capabilities = []
         for evidence in sorted(connector.capability_evidence, key=lambda item: item.capability_key):
