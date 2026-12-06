@@ -20,6 +20,7 @@ from app.connectors.google_workspace_credentials import (
     is_valid_admin_subject,
 )
 from app.connectors.google_workspace_errors import map_google_api_error
+from app.connectors.google_workspace_recovery import require_google_workspace_recovery_unlocked
 from app.core.config import get_settings
 from app.models import (
     ConnectorConfig,
@@ -316,6 +317,7 @@ class WorkspaceOnboardingService:
             )
         client = None
         try:
+            require_google_workspace_recovery_unlocked(self.settings)
             if draft.credential_provider == "managed_file":
                 info = self.store.load(draft.id)
             else:

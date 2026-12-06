@@ -23,6 +23,7 @@ RATE_LIMIT_REASONS = frozenset({"quotaExceeded", "rateLimitExceeded", "userRateL
 
 
 class GoogleWorkspaceErrorCode(StrEnum):
+    RECOVERY_LOCKDOWN = "recovery_lockdown"
     CUSTOMER_INACTIVE = "customer_inactive"
     TENANT_LIFECYCLE_BLOCKED = "tenant_lifecycle_blocked"
     TENANT_IDENTITY_UNVERIFIED = "tenant_identity_unverified"
@@ -142,6 +143,9 @@ class GoogleWorkspaceErrorCode(StrEnum):
 
 
 SAFE_ERROR_MESSAGES = {
+    GoogleWorkspaceErrorCode.RECOVERY_LOCKDOWN: (
+        "Google Workspace operations are disabled during disaster-recovery reconciliation."
+    ),
     GoogleWorkspaceErrorCode.CUSTOMER_INACTIVE: (
         "Google Workspace operations are disabled while this customer is inactive."
     ),
@@ -485,6 +489,9 @@ class GoogleWorkspaceError(Exception):
 
 def map_google_api_error(error: Exception) -> GoogleWorkspaceError:
     """Map supported Google client failures without exposing upstream response content."""
+
+    if isinstance(error, GoogleWorkspaceError):
+        return error
 
     if _contains_timeout(error):
         return GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_TIMEOUT, retryable=True)

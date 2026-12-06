@@ -1,5 +1,6 @@
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
@@ -697,6 +698,32 @@ def test_client_factory_blocks_inactive_customer_before_credential_resolution(
         )
 
     assert_error_code(error, "customer_inactive")
+    assert provider.organization_ids == []
+
+
+def test_recovery_lockdown_blocks_before_credential_resolution(db_session: Session) -> None:
+    organization, _, actor = create_tenant_data(db_session)
+    provider = InMemoryCredentialProvider()
+    factory = GoogleWorkspaceClientFactory(
+        db_session,
+        CredentialProviderRegistry([provider]),
+        client_builder=lambda *args, **kwargs: object(),
+    )
+
+    with patch(
+        "app.connectors.google_workspace_client.get_settings",
+        return_value=SimpleNamespace(google_workspace_recovery_lockdown=True),
+    ):
+        with pytest.raises(GoogleWorkspaceError) as error:
+            factory.for_organization(
+                actor=actor,
+                organization_id=organization.id,
+                service="admin",
+                version="directory_v1",
+                scopes=[DIRECTORY_USER_READONLY_SCOPE],
+            )
+
+    assert_error_code(error, "recovery_lockdown")
     assert provider.organization_ids == []
 
 
