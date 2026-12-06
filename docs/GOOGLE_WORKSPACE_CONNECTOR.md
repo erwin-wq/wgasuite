@@ -662,7 +662,12 @@ disconnect performs no Google request and never claims to revoke a key or DWD gr
 the isolated candidate and verified promotion workflow. See
 `docs/MT-002_TENANT_LIFECYCLE_OPERATIONS.md` for cleanup, recovery, and manual revocation details.
 
-Permanent removal is not implemented.
+Platform administrators can also plan permanent local removal for an already disconnected tenant.
+The connector-only default retains the live Organization; a separately confirmed variant removes
+the live Organization while retaining Customer-scoped historical records through a historical
+anchor. Both retain an immutable Google Customer ID reservation and durable receipt, require fresh
+backup evidence, reauthentication and digest-bound approval, and never call Google. See
+`docs/MT-002_TENANT_REMOVAL_RETENTION.md` and the operator runbook.
 
 The wizard is preferred. A trusted admin may still configure an external opaque reference through
 the organization-scoped connector API; it is a reference, not a filesystem path:

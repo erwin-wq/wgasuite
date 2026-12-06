@@ -48,7 +48,10 @@ Application removal is irreversible through normal WGASuite workflows, but previ
 credential material can remain in backups until the established retention period expires. Operators
 must not restore a backup directly into service: first reconcile removal receipts and reserved Google
 identities, keep restored connectors fail-closed, and verify credentials and authorization before any
-controlled re-registration. WGASuite does not currently automate that disaster-recovery reconciliation.
+controlled re-registration. Start every restored environment with
+`GOOGLE_WORKSPACE_RECOVERY_LOCKDOWN=true`; this technically blocks all Google client construction
+before credential use while reconciliation is in progress. WGASuite does not automate comparison of
+post-snapshot removal receipts or the final operator decision to reopen access.
 
 Controlled re-registration requires new staged credentials, fresh read-only Google identity
 verification, exact immutable Customer ID equality, original Customer ownership, and an atomic claim
