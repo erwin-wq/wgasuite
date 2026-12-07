@@ -136,9 +136,11 @@ API. Credential upload is customer-admin-only.
 
 Authorized administrators can also perform an exact `users.get` lookup using either a primary
 email address or user alias. The result shows the canonical user, aliases, account state,
-organizational unit and mailbox-setup state when Google supplies them. Profiles are not persisted,
-searched addresses are not written to lookup audit metadata, and Group aliases are intentionally
-outside this MVP. The same existing read-only Directory scope is used. After lookup,
+organizational unit, mailbox-setup state and an allowlisted practical work profile when Google
+supplies them. Personal/recovery contacts and custom schemas are not requested; restricted,
+unsupported and unconfigured values are labeled explicitly. Profiles are not persisted, searched
+addresses and profile values are not written to lookup audit metadata, and Group aliases are
+intentionally outside this MVP. The same existing read-only Directory scope is used. After lookup,
 administrators can load the selected user's Gmail delegates. Gmail calls impersonate the
 canonical mailbox owner—not the connector administrator—and use `gmail.settings.basic` for
 listing or `gmail.settings.sharing` for create/delete. Writes require a server-issued,

@@ -21,11 +21,54 @@ from app.models import User
 logger = logging.getLogger(__name__)
 
 USER_LOOKUP_FIELDS = (
-    "id,primaryEmail,customerId,name(fullName),aliases,nonEditableAliases,suspended,archived,"
+    "id,primaryEmail,customerId,name(fullName,givenName,familyName,displayName),"
+    "aliases,nonEditableAliases,suspended,archived,"
     "orgUnitPath,isMailboxSetup,isAdmin,isDelegatedAdmin,isGuestUser,creationTime,lastLoginTime,"
-    "suspensionReason,deletionTime"
+    "suspensionReason,deletionTime,changePasswordAtNextLogin,"
+    "organizations(primary,name,department,title,location),"
+    "relations(type,value),phones(type,value,primary),emails(type,address,primary)"
 )
 MatchType = Literal["primary_email", "alias", "non_editable_alias", "immutable_id"]
+ProfileFieldStatus = Literal[
+    "available", "not_configured", "unavailable", "withheld", "unsupported"
+]
+
+
+@dataclass(frozen=True)
+class GoogleWorkspaceUserProfileValue:
+    status: ProfileFieldStatus
+    value: str | bool | None = None
+
+
+@dataclass(frozen=True)
+class GoogleWorkspaceUserProfileContact:
+    value: str
+    type: str
+    primary: bool
+
+
+@dataclass(frozen=True)
+class GoogleWorkspaceUserProfileContacts:
+    status: ProfileFieldStatus
+    items: list[GoogleWorkspaceUserProfileContact]
+
+
+@dataclass(frozen=True)
+class GoogleWorkspaceUserProfile:
+    first_name: GoogleWorkspaceUserProfileValue
+    last_name: GoogleWorkspaceUserProfileValue
+    display_name: GoogleWorkspaceUserProfileValue
+    employee_id: GoogleWorkspaceUserProfileValue
+    department: GoogleWorkspaceUserProfileValue
+    job_title: GoogleWorkspaceUserProfileValue
+    manager: GoogleWorkspaceUserProfileValue
+    organization_name: GoogleWorkspaceUserProfileValue
+    organization_location: GoogleWorkspaceUserProfileValue
+    work_phones: GoogleWorkspaceUserProfileContacts
+    work_emails: GoogleWorkspaceUserProfileContacts
+    recovery_email: GoogleWorkspaceUserProfileValue
+    recovery_phone: GoogleWorkspaceUserProfileValue
+    password_change_required: GoogleWorkspaceUserProfileValue
 
 
 @dataclass(frozen=True)
@@ -48,6 +91,9 @@ class GoogleWorkspaceUserLookupResult:
     suspension_reason: str | None = None
     deletion_time: datetime | None = None
     is_guest_user: bool | None = None
+    # Internal mutation services construct this shared identity result without profile data.
+    # The exact-lookup service always supplies it and the public response schema requires it.
+    profile: GoogleWorkspaceUserProfile | None = None
 
 
 class GoogleWorkspaceUserLookup:
@@ -81,7 +127,7 @@ class GoogleWorkspaceUserLookup:
                 google_client.users()
                 .get(
                     userKey=email,
-                    projection="basic",
+                    projection="full",
                     viewType="admin_view",
                     fields=USER_LOOKUP_FIELDS,
                 )
@@ -135,7 +181,7 @@ class GoogleWorkspaceUserLookup:
                 google_client.users()
                 .get(
                     userKey=normalized_id,
-                    projection="basic",
+                    projection="full",
                     viewType="admin_view",
                     fields=USER_LOOKUP_FIELDS,
                 )
@@ -215,6 +261,7 @@ class GoogleWorkspaceUserLookup:
         is_admin = response.get("isAdmin")
         is_delegated_admin = response.get("isDelegatedAdmin")
         is_guest_user = response.get("isGuestUser", False)
+        profile = GoogleWorkspaceUserLookup._profile(response)
         return GoogleWorkspaceUserLookupResult(
             id=google_user_id,
             customer_id=customer_id,
@@ -251,6 +298,96 @@ class GoogleWorkspaceUserLookup:
             deletion_time=GoogleWorkspaceUserLookup._optional_datetime(
                 response.get("deletionTime")
             ),
+            profile=profile,
+        )
+
+    @staticmethod
+    def _profile(response: dict[str, Any]) -> GoogleWorkspaceUserProfile:
+        name = response.get("name")
+        name = name if isinstance(name, dict) else {}
+        organization = GoogleWorkspaceUserLookup._primary_record(
+            response.get("organizations")
+        )
+        manager = GoogleWorkspaceUserLookup._typed_value(
+            response.get("relations"), "manager", "value"
+        )
+        password_change = response.get("changePasswordAtNextLogin", False)
+        if not isinstance(password_change, bool):
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_API_ERROR)
+
+        return GoogleWorkspaceUserProfile(
+            first_name=GoogleWorkspaceUserLookup._text_value(name.get("givenName")),
+            last_name=GoogleWorkspaceUserLookup._text_value(name.get("familyName")),
+            display_name=GoogleWorkspaceUserLookup._text_value(name.get("displayName")),
+            # Google externalIds are not an authoritative employee-ID contract. Do not guess.
+            employee_id=GoogleWorkspaceUserProfileValue(status="unsupported"),
+            department=GoogleWorkspaceUserLookup._text_value(organization.get("department")),
+            job_title=GoogleWorkspaceUserLookup._text_value(organization.get("title")),
+            manager=GoogleWorkspaceUserLookup._text_value(manager),
+            organization_name=GoogleWorkspaceUserLookup._text_value(
+                organization.get("name")
+            ),
+            organization_location=GoogleWorkspaceUserLookup._text_value(
+                organization.get("location")
+            ),
+            work_phones=GoogleWorkspaceUserLookup._work_contacts(
+                response.get("phones"), "value"
+            ),
+            work_emails=GoogleWorkspaceUserLookup._work_contacts(
+                response.get("emails"), "address"
+            ),
+            # Recovery values are intentionally neither requested nor returned. Customer-admin
+            # access alone is not a reviewed authorization policy for account-recovery data.
+            recovery_email=GoogleWorkspaceUserProfileValue(status="withheld"),
+            recovery_phone=GoogleWorkspaceUserProfileValue(status="withheld"),
+            password_change_required=GoogleWorkspaceUserProfileValue(
+                status="available", value=password_change
+            ),
+        )
+
+    @staticmethod
+    def _text_value(value: Any) -> GoogleWorkspaceUserProfileValue:
+        if isinstance(value, str) and value.strip():
+            return GoogleWorkspaceUserProfileValue(status="available", value=value.strip())
+        return GoogleWorkspaceUserProfileValue(status="not_configured")
+
+    @staticmethod
+    def _primary_record(value: Any) -> dict[str, Any]:
+        if not isinstance(value, list):
+            return {}
+        records = [item for item in value if isinstance(item, dict)]
+        fallback = records[0] if records else {}
+        return next(
+            (item for item in records if item.get("primary") is True), fallback
+        )
+
+    @staticmethod
+    def _typed_value(value: Any, expected_type: str, field: str) -> Any:
+        if not isinstance(value, list):
+            return None
+        for item in value:
+            if isinstance(item, dict) and item.get("type") == expected_type:
+                return item.get(field)
+        return None
+
+    @staticmethod
+    def _work_contacts(value: Any, field: str) -> GoogleWorkspaceUserProfileContacts:
+        if not isinstance(value, list):
+            return GoogleWorkspaceUserProfileContacts(status="not_configured", items=[])
+        contacts: list[GoogleWorkspaceUserProfileContact] = []
+        for item in value:
+            if not isinstance(item, dict) or item.get("type") != "work":
+                continue
+            contact_value = item.get(field)
+            if not isinstance(contact_value, str) or not contact_value.strip():
+                continue
+            contacts.append(
+                GoogleWorkspaceUserProfileContact(
+                    value=contact_value.strip(), type="work", primary=item.get("primary") is True
+                )
+            )
+        return GoogleWorkspaceUserProfileContacts(
+            status="available" if contacts else "not_configured", items=contacts
         )
 
     @staticmethod

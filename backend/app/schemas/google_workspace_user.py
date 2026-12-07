@@ -21,6 +21,44 @@ class GoogleWorkspaceUserLookupRequest(BaseModel):
         return value
 
 
+ProfileFieldStatus = Literal[
+    "available", "not_configured", "unavailable", "withheld", "unsupported"
+]
+
+
+class GoogleWorkspaceUserProfileValueRead(BaseModel):
+    status: ProfileFieldStatus
+    value: str | bool | None = None
+
+
+class GoogleWorkspaceUserProfileContactRead(BaseModel):
+    value: str
+    type: str
+    primary: bool
+
+
+class GoogleWorkspaceUserProfileContactsRead(BaseModel):
+    status: ProfileFieldStatus
+    items: list[GoogleWorkspaceUserProfileContactRead]
+
+
+class GoogleWorkspaceUserProfileRead(BaseModel):
+    first_name: GoogleWorkspaceUserProfileValueRead
+    last_name: GoogleWorkspaceUserProfileValueRead
+    display_name: GoogleWorkspaceUserProfileValueRead
+    employee_id: GoogleWorkspaceUserProfileValueRead
+    department: GoogleWorkspaceUserProfileValueRead
+    job_title: GoogleWorkspaceUserProfileValueRead
+    manager: GoogleWorkspaceUserProfileValueRead
+    organization_name: GoogleWorkspaceUserProfileValueRead
+    organization_location: GoogleWorkspaceUserProfileValueRead
+    work_phones: GoogleWorkspaceUserProfileContactsRead
+    work_emails: GoogleWorkspaceUserProfileContactsRead
+    recovery_email: GoogleWorkspaceUserProfileValueRead
+    recovery_phone: GoogleWorkspaceUserProfileValueRead
+    password_change_required: GoogleWorkspaceUserProfileValueRead
+
+
 class GoogleWorkspaceUserRead(BaseModel):
     id: str
     full_name: str | None
@@ -39,3 +77,4 @@ class GoogleWorkspaceUserRead(BaseModel):
     last_login_time: datetime | None
     suspension_reason: str | None
     deletion_time: datetime | None
+    profile: GoogleWorkspaceUserProfileRead

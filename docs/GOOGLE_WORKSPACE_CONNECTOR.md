@@ -214,19 +214,23 @@ Directory request; it never enumerates the tenant:
 POST:       /api/v1/organizations/{organization_id}/google-workspace/users/lookup
 Method:     users.get
 userKey:    submitted primary email or user alias
-projection: basic
+projection: full
 viewType:   admin_view
-fields:     id,primaryEmail,customerId,name(fullName),aliases,nonEditableAliases,suspended,
-            archived,orgUnitPath,isMailboxSetup,isAdmin,isDelegatedAdmin,suspensionReason,
-            deletionTime
+fields:     explicit allowlist of identity/state plus name, primary organization, manager,
+            work phone/email and changePasswordAtNextLogin fields
 Scope:      https://www.googleapis.com/auth/admin.directory.user.readonly
 ```
 
 Google resolves both primary addresses and aliases through `userKey`. WGASuite compares the
 submitted address case-insensitively with the canonical primary email, editable aliases, and
 non-editable aliases, including aliases on another verified Workspace domain. The typed response
-contains only the fields above and a `matched_by` classification. It is displayed and discarded;
-no user profile is stored in PostgreSQL.
+contains only the allowlisted fields and a `matched_by` classification. The server normalizes the
+practical profile into explicit availability states. Only contacts whose Google type is exactly
+`work` are returned. Generic external IDs are not treated as employee IDs. Recovery email/phone,
+personal contacts, custom schemas and other profile categories are not requested. Recovery values
+remain withheld because customer-administrator access is not, by itself, an approved recovery-data
+authorization policy. The result is displayed and discarded; no user profile is stored in
+PostgreSQL or browser storage.
 
 The endpoint uses POST so the searched address does not appear in a URL. Access requires a platform
 administrator or an active `customer_admin` membership for the organization's customer. Tenant

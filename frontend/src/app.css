@@ -1678,6 +1678,12 @@ h4 {
   margin: 0;
 }
 
+.user-profile-privacy-note {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  margin: 0;
+}
+
 .breakable-value,
 .user-result-details dd {
   overflow-wrap: anywhere;

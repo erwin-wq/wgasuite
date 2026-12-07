@@ -94,7 +94,7 @@ def test_lookup_by_primary_email_uses_exact_read_only_directory_request(
     ]
     assert client.users_resource.get_kwargs == {
         "userKey": "person@primary.example",
-        "projection": "basic",
+        "projection": "full",
         "viewType": "admin_view",
         "fields": USER_LOOKUP_FIELDS,
     }
@@ -128,7 +128,7 @@ def test_lookup_by_immutable_id_verifies_returned_id_and_disables_retries(
     ]
     assert client.users_resource.get_kwargs == {
         "userKey": user_id,
-        "projection": "basic",
+        "projection": "full",
         "viewType": "admin_view",
         "fields": USER_LOOKUP_FIELDS,
     }
@@ -211,6 +211,98 @@ def test_lookup_handles_no_aliases_and_optional_fields(db_session: Session) -> N
     assert result.is_guest_user is None
     assert result.creation_time is None
     assert result.last_login_time is None
+
+
+def test_lookup_returns_only_allowlisted_work_profile_fields(
+    db_session: Session,
+) -> None:
+    connector, actor = create_connector(db_session)
+    response = lookup_response(
+        name={
+            "fullName": "Example Person",
+            "givenName": "Example",
+            "familyName": "Person",
+            "displayName": "Example P.",
+        },
+        organizations=[
+            {"name": "Old Org", "department": "Old", "primary": False},
+            {
+                "name": "WGASuite",
+                "department": "Engineering",
+                "title": "Platform Engineer",
+                "location": "Amsterdam",
+                "primary": True,
+            },
+        ],
+        relations=[{"type": "manager", "value": "manager@primary.example"}],
+        phones=[
+            {"type": "work", "value": "+31 20 000 0000", "primary": True},
+            {"type": "home", "value": "+31 20 999 9999"},
+        ],
+        emails=[
+            {"type": "work", "address": "person.work@primary.example"},
+            {"type": "home", "address": "private@example.net"},
+        ],
+        changePasswordAtNextLogin=True,
+        recoveryEmail="must-not-be-read@example.net",
+        recoveryPhone="+31 6 00000000",
+        externalIds=[{"type": "organization", "value": "untrusted-employee-id"}],
+        customSchemas={"HR": {"secret": "must-not-be-read"}},
+    )
+
+    result = GoogleWorkspaceUserLookup(
+        FakeClientFactory(FakeGoogleClient(response))
+    ).lookup(
+        actor=actor,
+        organization_id=connector.organization_id,
+        email="person@primary.example",
+    )
+
+    assert result.profile is not None
+    assert result.profile.first_name.value == "Example"
+    assert result.profile.last_name.value == "Person"
+    assert result.profile.display_name.value == "Example P."
+    assert result.profile.department.value == "Engineering"
+    assert result.profile.job_title.value == "Platform Engineer"
+    assert result.profile.manager.value == "manager@primary.example"
+    assert result.profile.organization_name.value == "WGASuite"
+    assert result.profile.organization_location.value == "Amsterdam"
+    assert [item.value for item in result.profile.work_phones.items] == [
+        "+31 20 000 0000"
+    ]
+    assert [item.value for item in result.profile.work_emails.items] == [
+        "person.work@primary.example"
+    ]
+    assert result.profile.employee_id.status == "unsupported"
+    assert result.profile.recovery_email.status == "withheld"
+    assert result.profile.recovery_phone.status == "withheld"
+    assert result.profile.password_change_required.value is True
+    assert "recoveryEmail" not in USER_LOOKUP_FIELDS
+    assert "recoveryPhone" not in USER_LOOKUP_FIELDS
+    assert "externalIds" not in USER_LOOKUP_FIELDS
+    assert "customSchemas" not in USER_LOOKUP_FIELDS
+
+
+def test_lookup_distinguishes_unconfigured_withheld_and_false_profile_values(
+    db_session: Session,
+) -> None:
+    connector, actor = create_connector(db_session)
+
+    result = GoogleWorkspaceUserLookup(
+        FakeClientFactory(FakeGoogleClient(lookup_response()))
+    ).lookup(
+        actor=actor,
+        organization_id=connector.organization_id,
+        email="person@primary.example",
+    )
+
+    assert result.profile is not None
+    assert result.profile.first_name.status == "not_configured"
+    assert result.profile.work_phones.status == "not_configured"
+    assert result.profile.recovery_email.status == "withheld"
+    assert result.profile.employee_id.status == "unsupported"
+    assert result.profile.password_change_required.status == "available"
+    assert result.profile.password_change_required.value is False
 
 
 def test_lookup_rejects_a_response_that_does_not_match_the_requested_address(
@@ -332,11 +424,27 @@ def test_lookup_endpoint_returns_only_typed_safe_fields_and_safe_audit_metadata(
         "matched_by": "alias",
         "is_super_admin": True,
         "is_delegated_admin": False,
-            "is_guest_user": False,
+        "is_guest_user": False,
         "creation_time": "2024-01-02T03:04:05Z",
         "last_login_time": "2026-09-10T11:12:13Z",
         "suspension_reason": None,
         "deletion_time": None,
+        "profile": {
+            "first_name": {"status": "not_configured", "value": None},
+            "last_name": {"status": "not_configured", "value": None},
+            "display_name": {"status": "not_configured", "value": None},
+            "employee_id": {"status": "unsupported", "value": None},
+            "department": {"status": "not_configured", "value": None},
+            "job_title": {"status": "not_configured", "value": None},
+            "manager": {"status": "not_configured", "value": None},
+            "organization_name": {"status": "not_configured", "value": None},
+            "organization_location": {"status": "not_configured", "value": None},
+            "work_phones": {"status": "not_configured", "items": []},
+            "work_emails": {"status": "not_configured", "items": []},
+            "recovery_email": {"status": "withheld", "value": None},
+            "recovery_phone": {"status": "withheld", "value": None},
+            "password_change_required": {"status": "available", "value": False},
+        },
     }
     serialized = str(body)
     assert "private" not in serialized.lower()
