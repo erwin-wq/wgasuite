@@ -3781,7 +3781,7 @@ def lookup_google_workspace_user(
         customer_id=organization.customer_id,
         metadata={"matched_by": result.matched_by},
     )
-    return GoogleWorkspaceUserRead(**result.__dict__)
+    return GoogleWorkspaceUserRead.model_validate(result, from_attributes=True)
 
 
 USER_STATUS_HTTP_STATUS = {
