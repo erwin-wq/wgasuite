@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "catalog_version": "2026.11.13.1",
+  "catalog_version": "2026.12.07.1",
   "retrieved_on": "2026-10-30",
   "baselines": {
     "psgsuite": {
@@ -219,6 +219,10 @@
     "wgasuite.verify.user_status": {
       "title": "GW-VERIFY-005 live user status acceptance",
       "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1219604240831550"
+    },
+    "wgasuite.verify.user_profile": {
+      "title": "DIR-001.1 bounded live practical user profile acceptance",
+      "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1221256801911254"
     }
   },
   "inventory_counts": {
@@ -37926,12 +37930,14 @@
           "backend/app/services/google_workspace_admin_roles.py",
           "backend/app/services/google_workspace_user_lookup.py",
           "backend/tests/test_google_workspace_user_lookup.py",
-          "frontend/src/features/google-workspace/AdminRolesInventory.tsx"
+          "frontend/src/features/google-workspace/AdminRolesInventory.tsx",
+          "frontend/src/features/google-workspace/UserLookup.tsx"
         ],
         "evidence_refs": [
-          "wgasuite.verify.connector"
+          "wgasuite.verify.connector",
+          "wgasuite.verify.user_profile"
         ],
-        "limitations": "Single-target, tenant-scoped web workflows include immutable-ID administrator-principal resolution with exact customer matching; they do not calculate effective permissions. Upstream selector, CSV, external/nested/role-changing, or broad-object behavior is not equivalent."
+        "limitations": "Single-target, tenant-scoped web workflows include immutable-ID administrator-principal resolution and an allowlisted practical work profile with exact customer matching. Recovery contacts and personal contact entries are withheld, generic external IDs are not inferred as employee IDs, and effective permissions are not calculated. Upstream selector, CSV, broad-profile, external/nested/role-changing, or broad-object behavior is not equivalent."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -37942,7 +37948,8 @@
         "automated_tests": true,
         "live_google": true,
         "evidence_refs": [
-          "wgasuite.verify.connector"
+          "wgasuite.verify.connector",
+          "wgasuite.verify.user_profile"
         ]
       },
       "evidence_refs": [
@@ -37951,7 +37958,8 @@
         "google.directory.reference",
         "wgasuite.source",
         "wgasuite.tests",
-        "wgasuite.verify.connector"
+        "wgasuite.verify.connector",
+        "wgasuite.verify.user_profile"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },

@@ -7,6 +7,13 @@ Repository baseline: `14e52bda5ba5d147a0f9d174b9df04e61f5990e9`
 Scope: repository audit, parity reconciliation and release planning; no implementation or live
 Google Workspace operation
 
+> DIR-001.1 delivery update (2026-12-07): the exact-user detail now includes a typed, allowlisted
+> practical work profile. It returns names, primary organization/title/department/location,
+> manager, work-only phone/email entries and the next-login password-change flag with explicit
+> availability states. Generic external IDs are not inferred to be employee IDs, and recovery
+> values are withheld and not requested. No profile value is persisted or audited. This update
+> does not add any profile mutation and does not close DIR-001 or GW-006.
+
 ## Executive summary
 
 WGASuite already delivers a useful, independently live-verified user-administration core:
@@ -107,7 +114,7 @@ acceptance was independently established; an operator report alone is called out
 | Exact alias lookup | **Implemented and independently live verified** | Same `users.get(userKey=<alias>)` workflow | Editable and non-editable alias match is checked against canonical response | User aliases only; not groups, contacts or forwarding addresses |
 | Account-state filter | **Implemented and independently live verified** | `users.list` query for suspended/admin/archive state | Read only; tenant verified | No deleted-user inventory |
 | OU filter | **Implemented and independently live verified** | `users.list` query by path | Read only; selected tenant | Path-based Google query; no policy evaluation |
-| User detail | **Partially implemented; core fields live verified** | Exact lookup DTO and `UserLookup` | Minimal field mask, typed response, no profile persistence | Missing most practical profile fields listed below |
+| User detail | **Implemented for the approved DIR-001.1 read contract; prior core fields live verified** | Exact lookup DTO and `UserLookup` | Explicit field mask, typed availability states, no profile persistence | New practical fields require bounded live acceptance; broad upstream profile parity remains partial |
 | Immutable Google user identity | **Implemented and independently live verified** | `id` returned and used for protected writes/relationship reads | ID and `customerId` are revalidated | Not exposed as a caller-controlled mutation target without preflight |
 
 Relevant tests include 11 directory, 15 exact-lookup, 13 reverse-membership and 35 administrator-
@@ -119,13 +126,13 @@ the authoritative total.
 | Field/result | Status | Current evidence and gap |
 | --- | --- | --- |
 | Primary email | **Implemented and live verified (read)** | Directory and exact detail return it; rename is absent. |
-| Given/family/full name | **Partial** | List returns given/family/full name; exact detail returns full name only. No update workflow. |
-| Display name | **Not implemented** | Not requested or shown. |
-| Contact emails | **Not implemented** | The structured `emails` profile field is absent. User aliases are a different resource/result. |
-| Recovery email / phone | **Not implemented** | Neither read nor write; requires explicit privacy/redaction design. |
-| Employee ID / external IDs | **Not implemented** | No selected `externalIds` projection or editor. |
-| Department, manager, job title, organization | **Not implemented** | `organizations` and `relations` are not requested or edited. |
-| Addresses and phone numbers | **Not implemented** | No projection, normalization or editor. |
+| Given/family/full name | **Implemented for read** | Exact detail requests and types the name fields; no update workflow. |
+| Display name | **Implemented for read** | Exact detail returns an explicit available/not-configured state. |
+| Contact emails | **Partial** | Only structured entries typed exactly `work` are returned. Personal entries are filtered; aliases remain a separate result. |
+| Recovery email / phone | **Withheld by policy** | Values are not requested or returned because no narrower recovery-data authorization policy exists. |
+| Employee ID / external IDs | **Unsupported in this contract** | Generic `externalIds` are not requested or inferred to be employee IDs. |
+| Department, manager, job title, organization | **Implemented for read** | Primary organization and manager relation are allowlisted and normalized; no editor. |
+| Addresses and phone numbers | **Partial** | Work phone entries are read; postal addresses and personal phone entries are intentionally excluded. |
 | Custom schemas | **Not implemented; defer by default** | Requires schema discovery, field-level typing and privacy policy; not needed for minimum release. |
 | Profile visibility | **Not implemented; defer** | `includeInGlobalAddressList` is not surfaced. |
 

@@ -130,6 +130,26 @@ export const directoryUser = {
   customer_id: "C00000000"
 };
 
+export const practicalUserProfile = {
+  first_name: { status: "available", value: "Alex" },
+  last_name: { status: "available", value: "Example" },
+  display_name: { status: "available", value: "Alex Example" },
+  employee_id: { status: "unsupported", value: null },
+  department: { status: "available", value: "Engineering" },
+  job_title: { status: "available", value: "Platform Engineer" },
+  manager: { status: "available", value: "manager@northstar.example.invalid" },
+  organization_name: { status: "available", value: "Northstar Labs" },
+  organization_location: { status: "not_configured", value: null },
+  work_phones: {
+    status: "available",
+    items: [{ value: "+1 555 0100", type: "work", primary: true }]
+  },
+  work_emails: { status: "not_configured", items: [] },
+  recovery_email: { status: "withheld", value: null },
+  recovery_phone: { status: "withheld", value: null },
+  password_change_required: { status: "available", value: false }
+};
+
 export const group = {
   id: "group-fictional",
   primary_email: "team@northstar.example.invalid",
@@ -356,7 +376,9 @@ export async function installApiHarness(
       const user = path.includes(organizations[1].id) ? { ...directoryUser, id: "user-summit", full_name: "Sam Summit", primary_email: "sam@summit.example.invalid", aliases: [] } : directoryUser;
       return respond({ users: [user], next_page_token: null });
     }
-    if (path.endsWith("/google-workspace/users/lookup")) return respond(directoryUser);
+    if (path.endsWith("/google-workspace/users/lookup")) {
+      return respond({ ...directoryUser, matched_by: "alias", profile: practicalUserProfile });
+    }
     if (path.endsWith("/google-workspace/users/admin-role-assignments/list")) {
       return respond({
         user: {

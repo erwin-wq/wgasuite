@@ -279,6 +279,9 @@ test("user alias, Groups, Gmail and connector workflows render authoritative rea
   await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
   await page.getByRole("button", { name: "Look up user" }).click();
   await expect(page.getByRole("article", { name: "Google Workspace user result" })).toContainText("Alex Example");
+  await expect(page.getByRole("heading", { name: "Work profile" })).toBeVisible();
+  await expect(page.getByText("Platform Engineer")).toBeVisible();
+  await expect(page.getByText("Withheld by privacy policy")).toHaveCount(2);
   expect(page.url()).not.toContain("@");
 
   await page.getByRole("link", { name: "Groups", exact: true }).click();

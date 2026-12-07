@@ -84,7 +84,6 @@ class GoogleWorkspaceUserLookupResult:
     org_unit_path: str | None
     is_mailbox_setup: bool | None
     matched_by: MatchType
-    profile: GoogleWorkspaceUserProfile
     is_super_admin: bool | None = None
     is_delegated_admin: bool | None = None
     creation_time: datetime | None = None
@@ -92,6 +91,9 @@ class GoogleWorkspaceUserLookupResult:
     suspension_reason: str | None = None
     deletion_time: datetime | None = None
     is_guest_user: bool | None = None
+    # Internal mutation services construct this shared identity result without profile data.
+    # The exact-lookup service always supplies it and the public response schema requires it.
+    profile: GoogleWorkspaceUserProfile | None = None
 
 
 class GoogleWorkspaceUserLookup:
