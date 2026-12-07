@@ -1,11 +1,13 @@
 import {
   AlertCircle,
   AtSign,
+  BriefcaseBusiness,
   Building2,
   CheckCircle2,
   FolderTree,
   Mail,
   MailCheck,
+  Phone,
   Search,
   ShieldCheck,
   UserRound,
@@ -17,7 +19,12 @@ import { lookupGoogleWorkspaceUser } from "../../api/client";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Feedback";
 import { Input } from "../../components/ui/FormControls";
-import type { ConnectorConfig, GoogleWorkspaceUser } from "../../types";
+import type {
+  ConnectorConfig,
+  GoogleWorkspaceUser,
+  GoogleWorkspaceUserProfileContacts,
+  GoogleWorkspaceUserProfileValue
+} from "../../types";
 import { MailboxDelegates } from "./MailboxDelegates";
 import { UserAdminRoleAssignments } from "./UserAdminRoleAssignments";
 import { UserGroupMemberships } from "./UserGroupMemberships";
@@ -53,6 +60,24 @@ function formatDirectoryTime(value: string | null): string {
     dateStyle: "medium",
     timeStyle: "short"
   }).format(new Date(value));
+}
+
+const profileStatusLabels = {
+  not_configured: "Not configured",
+  unavailable: "Unavailable",
+  withheld: "Withheld by privacy policy",
+  unsupported: "Not supported by the Directory contract"
+};
+
+function profileValueLabel(field: GoogleWorkspaceUserProfileValue): string {
+  if (field.status !== "available") return profileStatusLabels[field.status];
+  if (typeof field.value === "boolean") return field.value ? "Yes" : "No";
+  return field.value ?? "Unavailable";
+}
+
+function profileContactsLabel(field: GoogleWorkspaceUserProfileContacts): string {
+  if (field.status !== "available") return profileStatusLabels[field.status];
+  return field.items.map((item) => item.value).join(", ");
 }
 
 export function UserLookup({
@@ -272,6 +297,40 @@ export function UserLookup({
                     </div>
                   </section>
 
+                  {result.profile ? <section className="user-detail-section" aria-labelledby="lookup-profile-heading">
+                    <div className="user-detail-section-heading">
+                      <BriefcaseBusiness aria-hidden="true" />
+                      <h4 id="lookup-profile-heading">Work profile</h4>
+                    </div>
+                    <dl className="user-result-details user-result-details--columns">
+                      <div><dt>First name</dt><dd>{profileValueLabel(result.profile.first_name)}</dd></div>
+                      <div><dt>Last name</dt><dd>{profileValueLabel(result.profile.last_name)}</dd></div>
+                      <div><dt>Display name</dt><dd>{profileValueLabel(result.profile.display_name)}</dd></div>
+                      <div><dt>Employee ID</dt><dd>{profileValueLabel(result.profile.employee_id)}</dd></div>
+                      <div><dt>Job title</dt><dd>{profileValueLabel(result.profile.job_title)}</dd></div>
+                      <div><dt>Department</dt><dd>{profileValueLabel(result.profile.department)}</dd></div>
+                      <div><dt>Manager</dt><dd>{profileValueLabel(result.profile.manager)}</dd></div>
+                      <div><dt>Organization</dt><dd>{profileValueLabel(result.profile.organization_name)}</dd></div>
+                      <div><dt>Location</dt><dd>{profileValueLabel(result.profile.organization_location)}</dd></div>
+                    </dl>
+                  </section> : null}
+
+                  {result.profile ? <section className="user-detail-section" aria-labelledby="lookup-contact-heading">
+                    <div className="user-detail-section-heading">
+                      <Phone aria-hidden="true" />
+                      <h4 id="lookup-contact-heading">Contact &amp; recovery</h4>
+                    </div>
+                    <dl className="user-result-details user-result-details--columns">
+                      <div><dt>Work phone</dt><dd>{profileContactsLabel(result.profile.work_phones)}</dd></div>
+                      <div><dt>Additional work email</dt><dd>{profileContactsLabel(result.profile.work_emails)}</dd></div>
+                      <div><dt>Recovery email</dt><dd>{profileValueLabel(result.profile.recovery_email)}</dd></div>
+                      <div><dt>Recovery phone</dt><dd>{profileValueLabel(result.profile.recovery_phone)}</dd></div>
+                    </dl>
+                    <p className="user-profile-privacy-note">
+                      Personal and recovery contact values are not requested from Google.
+                    </p>
+                  </section> : null}
+
                   <section className="user-detail-section" aria-labelledby="lookup-workspace-heading">
                     <div className="user-detail-section-heading">
                       <FolderTree aria-hidden="true" />
@@ -279,6 +338,8 @@ export function UserLookup({
                     </div>
                     <dl className="user-result-details">
                       <div><dt>Current path</dt><dd>{result.org_unit_path ?? "Not available"}</dd></div>
+                      <div><dt>Immutable user ID</dt><dd>{result.id}</dd></div>
+                      <div><dt>Password change required</dt><dd>{result.profile ? profileValueLabel(result.profile.password_change_required) : "Unavailable"}</dd></div>
                     </dl>
                   </section>
 

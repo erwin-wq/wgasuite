@@ -59,7 +59,29 @@ const aliasResult: GoogleWorkspaceUser = {
   is_guest_user: false,
   creation_time: "2020-01-02T03:04:05Z",
   last_login_time: "2026-10-12T08:30:00Z",
-  matched_by: "alias"
+  matched_by: "alias",
+  profile: {
+    first_name: { status: "available", value: "Example" },
+    last_name: { status: "available", value: "Person" },
+    display_name: { status: "available", value: "Example P." },
+    employee_id: { status: "unsupported", value: null },
+    department: { status: "available", value: "Engineering" },
+    job_title: { status: "available", value: "Platform Engineer" },
+    manager: { status: "available", value: "manager@primary.example" },
+    organization_name: { status: "available", value: "WGASuite" },
+    organization_location: { status: "available", value: "Amsterdam" },
+    work_phones: {
+      status: "available",
+      items: [{ value: "+31 20 000 0000", type: "work", primary: true }]
+    },
+    work_emails: {
+      status: "available",
+      items: [{ value: "person.work@primary.example", type: "work", primary: false }]
+    },
+    recovery_email: { status: "withheld", value: null },
+    recovery_phone: { status: "withheld", value: null },
+    password_change_required: { status: "available", value: false }
+  }
 };
 
 function renderLookup(overrides = {}) {
@@ -242,6 +264,29 @@ describe("UserLookup", () => {
     expect(screen.getByText("No editable aliases")).toBeVisible();
     expect(screen.getByText("No non-editable aliases")).toBeVisible();
     expect(screen.getByText("Mailbox setup unknown")).toBeVisible();
+  });
+
+  it("renders the practical profile while keeping recovery data withheld", async () => {
+    vi.mocked(lookupGoogleWorkspaceUser).mockResolvedValue(aliasResult);
+    const user = userEvent.setup();
+    renderLookup();
+
+    await user.type(
+      screen.getByLabelText("Primary email or user alias"),
+      aliasResult.primary_email
+    );
+    await user.click(screen.getByRole("button", { name: "Look up user" }));
+
+    expect(await screen.findByRole("heading", { name: "Work profile" })).toBeVisible();
+    expect(screen.getByText("Platform Engineer")).toBeVisible();
+    expect(screen.getByText("manager@primary.example")).toBeVisible();
+    expect(screen.getByText("+31 20 000 0000")).toBeVisible();
+    expect(screen.getByText("person.work@primary.example")).toBeVisible();
+    expect(screen.getAllByText("Withheld by privacy policy")).toHaveLength(2);
+    expect(
+      screen.getByText("Personal and recovery contact values are not requested from Google.")
+    ).toBeVisible();
+    expect(screen.queryByText(/private recovery/i)).not.toBeInTheDocument();
   });
 
   it.each([

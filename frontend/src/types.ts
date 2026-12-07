@@ -206,6 +206,46 @@ export type GoogleWorkspaceUserMatchType =
   | "alias"
   | "non_editable_alias";
 
+export type GoogleWorkspaceUserProfileFieldStatus =
+  | "available"
+  | "not_configured"
+  | "unavailable"
+  | "withheld"
+  | "unsupported";
+
+export interface GoogleWorkspaceUserProfileValue {
+  status: GoogleWorkspaceUserProfileFieldStatus;
+  value: string | boolean | null;
+}
+
+export interface GoogleWorkspaceUserProfileContact {
+  value: string;
+  type: string;
+  primary: boolean;
+}
+
+export interface GoogleWorkspaceUserProfileContacts {
+  status: GoogleWorkspaceUserProfileFieldStatus;
+  items: GoogleWorkspaceUserProfileContact[];
+}
+
+export interface GoogleWorkspaceUserProfile {
+  first_name: GoogleWorkspaceUserProfileValue;
+  last_name: GoogleWorkspaceUserProfileValue;
+  display_name: GoogleWorkspaceUserProfileValue;
+  employee_id: GoogleWorkspaceUserProfileValue;
+  department: GoogleWorkspaceUserProfileValue;
+  job_title: GoogleWorkspaceUserProfileValue;
+  manager: GoogleWorkspaceUserProfileValue;
+  organization_name: GoogleWorkspaceUserProfileValue;
+  organization_location: GoogleWorkspaceUserProfileValue;
+  work_phones: GoogleWorkspaceUserProfileContacts;
+  work_emails: GoogleWorkspaceUserProfileContacts;
+  recovery_email: GoogleWorkspaceUserProfileValue;
+  recovery_phone: GoogleWorkspaceUserProfileValue;
+  password_change_required: GoogleWorkspaceUserProfileValue;
+}
+
 export interface GoogleWorkspaceUser {
   id: string;
   full_name: string | null;
@@ -224,6 +264,7 @@ export interface GoogleWorkspaceUser {
   suspension_reason?: string | null;
   deletion_time?: string | null;
   matched_by: GoogleWorkspaceUserMatchType;
+  profile?: GoogleWorkspaceUserProfile;
 }
 
 export type GoogleWorkspaceUserStatusOperation = "suspend" | "reactivate";
