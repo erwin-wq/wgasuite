@@ -158,6 +158,17 @@ tokens may expire. Selecting a result opens the existing exact lookup rather tha
 list response or granting any write capability. The unified detail also lists bounded pages of
 verified direct group memberships and can open a selected group in the existing Groups tool.
 
+Customer administrators can also prepare one guarded standard-user creation from the User
+Directory. WGASuite accepts only a verified primary or secondary tenant domain and an existing,
+eligible Organizational Unit, checks current users, aliases and recently deleted accounts, and
+requires the configured delegated subject to be a super administrator. The initial password is
+generated and held only in browser memory, is sent once at confirmation, and is never persisted or
+logged. Confirmation sends one `users.insert` with automatic retries disabled and requires a
+password change at first sign-in. Tenant policy may still assign licenses, services or billing.
+Guest accounts, bulk/CSV creation, aliases, licenses and recovery data remain unsupported. This
+workflow is implemented and mock-tested but is not yet independently verified against a live
+Google tenant.
+
 The **Organizational Units** tool verifies the immutable Google customer ID through the configured
 delegated administrator, then calls `orgunits.list` with `type=allIncludingParent` and the
 least-privilege `admin.directory.orgunit.readonly` scope. It normalizes unordered results into a

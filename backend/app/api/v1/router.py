@@ -126,6 +126,13 @@ from app.schemas.google_workspace_user import (
     GoogleWorkspaceUserLookupRequest,
     GoogleWorkspaceUserRead,
 )
+from app.schemas.google_workspace_user_creation import (
+    GoogleWorkspaceUserCreationPreviewRead,
+    GoogleWorkspaceUserCreationPreviewRequest,
+    GoogleWorkspaceUserCreationRead,
+    GoogleWorkspaceUserCreationReconciliationRead,
+    GoogleWorkspaceUserCreationRequest,
+)
 from app.schemas.google_workspace_user_directory import (
     GoogleWorkspaceDirectoryUserRead,
     GoogleWorkspaceUserDirectoryRead,
@@ -243,6 +250,12 @@ from app.services.google_workspace_orgunits import (
     GoogleWorkspaceOrganizationalUnits,
     OrganizationalUnit,
     OrganizationalUnitTreeNode,
+)
+from app.services.google_workspace_user_creation import (
+    GoogleWorkspaceUserCreationReconciliationService,
+    GoogleWorkspaceUserCreationService,
+    UserCreationAmbiguousError,
+    UserCreationReconciliationError,
 )
 from app.services.google_workspace_user_directory import GoogleWorkspaceUserDirectory
 from app.services.google_workspace_user_group_memberships import (
@@ -3812,6 +3825,251 @@ USER_STATUS_HTTP_STATUS = {
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_RECONCILIATION_NOT_AVAILABLE: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_RECONCILIATION_EXPIRED: status.HTTP_409_CONFLICT,
 }
+
+USER_CREATION_HTTP_STATUS = {
+    **GOOGLE_USER_LOOKUP_HTTP_STATUS,
+    GoogleWorkspaceErrorCode.GOOGLE_CONFLICT: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_INPUT_INVALID: (
+        status.HTTP_422_UNPROCESSABLE_CONTENT
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_PASSWORD_INVALID: (
+        status.HTTP_422_UNPROCESSABLE_CONTENT
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ADMIN_REQUIRED: status.HTTP_403_FORBIDDEN,
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_DOMAIN_INVALID: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ORGUNIT_INVALID: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ADDRESS_CONFLICT: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_DELETED_CONFLICT: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_STATE_CHANGED: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_CONFIRMATION_INVALID: status.HTTP_400_BAD_REQUEST,
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_CONFIRMATION_EXPIRED: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_CONFIRMATION_USED: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_RECONCILIATION_NOT_AVAILABLE: (
+        status.HTTP_409_CONFLICT
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_RECONCILIATION_EXPIRED: status.HTTP_409_CONFLICT,
+}
+USER_CREATION_REJECTION_CODES = frozenset(
+    {
+        GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_INPUT_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_PASSWORD_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ADMIN_REQUIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_DOMAIN_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ORGUNIT_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ADDRESS_CONFLICT,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_DELETED_CONFLICT,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_STATE_CHANGED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_CONFIRMATION_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_CONFIRMATION_EXPIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_CONFIRMATION_USED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_RECONCILIATION_NOT_AVAILABLE,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_RECONCILIATION_EXPIRED,
+    }
+)
+
+
+def user_creation_http_error(
+    error: GoogleWorkspaceError,
+    *,
+    extra_detail: dict[str, object] | None = None,
+) -> HTTPException:
+    detail: dict[str, object] = {"code": error.code.value, "message": str(error)}
+    if extra_detail:
+        detail.update(extra_detail)
+    return HTTPException(
+        status_code=USER_CREATION_HTTP_STATUS.get(error.code, status.HTTP_502_BAD_GATEWAY),
+        detail=detail,
+    )
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/create/preview",
+    response_model=GoogleWorkspaceUserCreationPreviewRead,
+    tags=["google-workspace"],
+)
+def preview_google_workspace_user_creation(
+    organization_id: UUID,
+    payload: GoogleWorkspaceUserCreationPreviewRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GoogleWorkspaceUserCreationPreviewRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user.create_previewed"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserCreationService.from_settings(db).preview_creation(
+            actor=current_user,
+            organization_id=organization.id,
+            **payload.model_dump(),
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in USER_CREATION_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata(
+                {"domain_name": payload.domain_name, "org_unit_id": payload.org_unit_id}
+            ),
+        )
+        raise user_creation_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=organization.id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {
+                "domain_name": result.domain_name,
+                "org_unit_id": result.org_unit_id,
+                "org_unit_path": result.org_unit_path,
+                "next_login_change_required": result.change_password_at_next_login,
+                "collision_check": result.collision_check,
+            }
+        ),
+    )
+    return GoogleWorkspaceUserCreationPreviewRead(**result.__dict__)
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/create",
+    response_model=GoogleWorkspaceUserCreationRead,
+    tags=["google-workspace"],
+)
+def create_google_workspace_user(
+    organization_id: UUID,
+    payload: GoogleWorkspaceUserCreationRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GoogleWorkspaceUserCreationRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user.created"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserCreationService.from_settings(db).execute_creation(
+            actor=current_user,
+            organization_id=organization.id,
+            confirmation_token=payload.confirmation_token,
+            initial_password=payload.initial_password.get_secret_value(),
+        )
+    except GoogleWorkspaceError as error:
+        metadata: dict[str, object] | None = None
+        detail: dict[str, object] | None = None
+        if isinstance(error, UserCreationAmbiguousError):
+            metadata = {
+                "correlation_id": error.correlation_id,
+                "reconciliation_available": True,
+            }
+            detail = {
+                "correlation_id": error.correlation_id,
+                "reconciliation_available": True,
+            }
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in USER_CREATION_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata(metadata),
+        )
+        raise user_creation_http_error(error, extra_detail=detail) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.google_user_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {
+                "outcome": result.outcome,
+                "org_unit_path": result.org_unit_path,
+                "next_login_change_required": result.change_password_at_next_login,
+            }
+        ),
+    )
+    return GoogleWorkspaceUserCreationRead(**result.__dict__)
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/create/reconcile",
+    response_model=GoogleWorkspaceUserCreationReconciliationRead,
+    tags=["google-workspace"],
+)
+def reconcile_google_workspace_user_creation(
+    organization_id: UUID,
+    payload: UserStatusMutationRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GoogleWorkspaceUserCreationReconciliationRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user.create_reconciled"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserCreationReconciliationService.from_settings(
+            db
+        ).reconcile_creation(
+            actor=current_user,
+            organization_id=organization.id,
+            confirmation_token=payload.confirmation_token,
+        )
+    except GoogleWorkspaceError as error:
+        metadata: dict[str, object] = {"final_state": "unknown"}
+        if isinstance(error, UserCreationReconciliationError):
+            metadata.update(
+                {
+                    "correlation_id": error.correlation_id,
+                    "reconciliation_attempts": error.attempts,
+                }
+            )
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in USER_CREATION_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata(metadata),
+        )
+        raise user_creation_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.observed_google_user_id or organization.id,
+        customer_id=organization.customer_id,
+        outcome="unknown",
+        reason=result.status,
+        metadata=mutation_audit_metadata(
+            {
+                "correlation_id": result.correlation_id,
+                "reconciliation_attempts": result.attempts,
+                "final_state": result.status,
+            }
+        ),
+    )
+    return GoogleWorkspaceUserCreationReconciliationRead(**result.__dict__)
+
+
 USER_STATUS_REJECTION_CODES = frozenset(
     {
         GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND,

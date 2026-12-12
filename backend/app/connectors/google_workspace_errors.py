@@ -73,6 +73,21 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GOOGLE_USER_CONFIRMATION_USED = "google_user_confirmation_used"
     GOOGLE_USER_RECONCILIATION_NOT_AVAILABLE = "google_user_reconciliation_not_available"
     GOOGLE_USER_RECONCILIATION_EXPIRED = "google_user_reconciliation_expired"
+    GOOGLE_USER_CREATE_INPUT_INVALID = "google_user_create_input_invalid"
+    GOOGLE_USER_CREATE_PASSWORD_INVALID = "google_user_create_password_invalid"
+    GOOGLE_USER_CREATE_ADMIN_REQUIRED = "google_user_create_admin_required"
+    GOOGLE_USER_CREATE_DOMAIN_INVALID = "google_user_create_domain_invalid"
+    GOOGLE_USER_CREATE_ORGUNIT_INVALID = "google_user_create_orgunit_invalid"
+    GOOGLE_USER_CREATE_ADDRESS_CONFLICT = "google_user_create_address_conflict"
+    GOOGLE_USER_CREATE_DELETED_CONFLICT = "google_user_create_deleted_conflict"
+    GOOGLE_USER_CREATE_STATE_CHANGED = "google_user_create_state_changed"
+    GOOGLE_USER_CREATE_CONFIRMATION_INVALID = "google_user_create_confirmation_invalid"
+    GOOGLE_USER_CREATE_CONFIRMATION_EXPIRED = "google_user_create_confirmation_expired"
+    GOOGLE_USER_CREATE_CONFIRMATION_USED = "google_user_create_confirmation_used"
+    GOOGLE_USER_CREATE_RECONCILIATION_NOT_AVAILABLE = (
+        "google_user_create_reconciliation_not_available"
+    )
+    GOOGLE_USER_CREATE_RECONCILIATION_EXPIRED = "google_user_create_reconciliation_expired"
     GMAIL_API_UNAVAILABLE = "gmail_api_unavailable"
     GMAIL_SCOPE_MISSING = "gmail_scope_missing"
     GMAIL_MAILBOX_NOT_CONFIGURED = "gmail_mailbox_not_configured"
@@ -294,6 +309,46 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_EXPIRED: (
         "The read-only reconciliation window expired. Refresh the user."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_INPUT_INVALID: (
+        "Enter valid supported user-creation fields and require a password change at next sign-in."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_PASSWORD_INVALID: (
+        "The initial password must contain 8 to 100 printable ASCII characters."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ADMIN_REQUIRED: (
+        "Google user creation requires the configured delegated subject to be a super "
+        "administrator."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_DOMAIN_INVALID: (
+        "Select a verified primary or secondary domain from this Workspace tenant."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ORGUNIT_INVALID: (
+        "Select an eligible organizational unit from this Workspace tenant."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ADDRESS_CONFLICT: (
+        "A Google Workspace user or user alias already uses that address."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_DELETED_CONFLICT: (
+        "A recently deleted Google Workspace account conflicts with that address."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_STATE_CHANGED: (
+        "The tenant, domain, organizational unit, or connector changed after preview. Review again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_CONFIRMATION_INVALID: (
+        "The user-creation confirmation is invalid. Preview the operation again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_CONFIRMATION_EXPIRED: (
+        "The user-creation confirmation expired. Preview the operation again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_CONFIRMATION_USED: (
+        "This user-creation request was already submitted or is still being resolved."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_RECONCILIATION_NOT_AVAILABLE: (
+        "This user-creation request is not eligible for read-only reconciliation."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_RECONCILIATION_EXPIRED: (
+        "The read-only user-creation reconciliation window expired."
     ),
     GoogleWorkspaceErrorCode.GMAIL_API_UNAVAILABLE: (
         "The Gmail API is not enabled or accessible for this Google Cloud project."

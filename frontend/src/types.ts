@@ -403,6 +403,44 @@ export interface GoogleWorkspaceUserDirectoryRequest {
   page_token: string | null;
 }
 
+export interface GoogleWorkspaceUserCreationPreviewRequest {
+  given_name: string;
+  family_name: string;
+  primary_email: string;
+  domain_name: string;
+  org_unit_id: string;
+  change_password_at_next_login: true;
+}
+
+export interface GoogleWorkspaceUserCreationPreview
+  extends GoogleWorkspaceUserCreationPreviewRequest {
+  org_unit_path: string;
+  domain_verified: boolean;
+  collision_check: "no_directory_user_found";
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+}
+
+export interface GoogleWorkspaceUserCreationResult {
+  google_user_id: string;
+  primary_email: string;
+  full_name: string | null;
+  org_unit_path: string;
+  change_password_at_next_login: boolean;
+  outcome: "created";
+  message: string;
+}
+
+export interface GoogleWorkspaceUserCreationReconciliationResult {
+  status: "observed_unattributed" | "not_observed" | "unknown";
+  primary_email: string;
+  observed_google_user_id: string | null;
+  attempts: number;
+  correlation_id: string;
+  message: string;
+}
+
 export interface GoogleWorkspaceOrganizationalUnit {
   id: string;
   name: string;

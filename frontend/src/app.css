@@ -3747,6 +3747,62 @@ h4 {
   min-width: 0;
 }
 
+.user-directory-actions {
+  display: flex;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.user-directory-actions > .ui-alert {
+  flex: 1 1 auto;
+}
+
+.user-create-modal {
+  max-inline-size: 46rem;
+}
+
+.user-create-form,
+.user-create-preview {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.user-create-name-grid,
+.user-create-email-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.user-create-password {
+  align-items: end;
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.user-create-form-actions {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: flex-end;
+}
+
+.user-create-preview dl {
+  border-block-start: 1px solid var(--color-border);
+  margin: 0;
+}
+
+.user-create-preview dl > div {
+  border-block-end: 1px solid var(--color-border);
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(8rem, .45fr) minmax(0, 1fr);
+  padding: var(--space-3) 0;
+}
+
+.user-create-preview dt { color: var(--color-text-muted); }
+.user-create-preview dd { margin: 0; overflow-wrap: anywhere; }
+
 .user-directory-navigation {
   background: transparent;
   border: 0;
@@ -5491,6 +5547,24 @@ h4 {
   .pagination-controls {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .user-directory-actions,
+  .user-directory-actions > button,
+  .user-create-form-actions,
+  .user-create-form-actions > button {
+    inline-size: 100%;
+  }
+
+  .user-create-name-grid,
+  .user-create-email-grid,
+  .user-create-password {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .user-create-form-actions {
+    align-items: stretch;
+    flex-direction: column-reverse;
   }
 
   .group-add-form button,

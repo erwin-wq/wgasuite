@@ -223,6 +223,10 @@
     "wgasuite.verify.user_profile": {
       "title": "DIR-001.1 bounded live practical user profile acceptance",
       "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1221256801911254"
+    },
+    "wgasuite.gw0061.task": {
+      "title": "GW-006.1 guarded standard-user creation",
+      "url": "https://app.asana.com/1/1198172217694356/task/1221272755361630"
     }
   },
   "inventory_counts": {
@@ -37794,21 +37798,30 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_user_creation.py",
+          "backend/app/api/v1/router.py",
+          "frontend/src/features/google-workspace/UserCreation.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.gw0061.task",
+          "wgasuite.tests"
+        ],
+        "limitations": "Guarded single standard-user creation is implemented with verified-domain and existing-OU selection, collision checks, a memory-only initial password, one no-retry users.insert and bounded read-only reconciliation. Bulk/CSV, guest accounts, aliases, licenses, recovery data and independently verified live Google acceptance are not provided."
       },
       "roadmap": {
         "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
+        "task_url": "https://app.asana.com/1/1198172217694356/task/1221272755361630"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.gw0061.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
