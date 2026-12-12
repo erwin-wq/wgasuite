@@ -1,9 +1,10 @@
 # Google Workspace mutation safety
 
-WGASuite exposes three deliberately narrow Google Workspace mutation families: Gmail mailbox
-delegate create/remove, direct Google Group member add/remove, and eligible Directory user
-suspend/reactivate. They retain separate API scopes and operation-specific eligibility rules, but
-share a small safety kernel in `google_workspace_mutation_safety.py`.
+WGASuite exposes deliberately narrow Google Workspace mutation families: Gmail mailbox delegate
+create/remove, direct Google Group member add/remove, eligible Directory user
+suspend/reactivate, standard-user creation, user Organizational Unit movement, and selected
+Organizational Unit changes. They retain separate API scopes and operation-specific eligibility
+rules, but share a small safety kernel in `google_workspace_mutation_safety.py`.
 
 ## Safety contract
 
@@ -63,6 +64,12 @@ Alembic migration is required.
 - User status protects super/delegated admins, the DWD subject, identifiable acting admin, service
   identities and archived/deleted users. Reactivation is limited to verified administrator-driven
   suspensions and writes only the `suspended` property.
+- Standard-user creation accepts one verified primary or secondary domain and one existing,
+  non-guest Organizational Unit. It rejects active user/alias and recently deleted-user conflicts,
+  requires a super-administrator delegated subject, keeps the initial password out of persistence
+  and audit data, and sends exactly one allowlisted `users.insert` request with conflict takeover
+  disabled. Submitted or uncertain addresses remain durable claims; reconciliation is read-only
+  and never attributes an observed account to an ambiguous request.
 
 Automated regression tests use mocked Google clients. Running the test suite does not authorize or
 perform live Google Workspace writes.

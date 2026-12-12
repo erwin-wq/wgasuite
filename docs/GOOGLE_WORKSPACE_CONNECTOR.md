@@ -278,6 +278,35 @@ filter categories, request shape and result count—not queries, emails, profile
 Selecting a row passes its canonical primary email to the existing exact lookup, which remains the
 only user-details path. This feature performs no Google Workspace mutations.
 
+## Guarded standard-user creation
+
+Customer administrators can create one ordinary user from the User Directory after a protected
+preview. The preview verifies the configured delegated subject is a super administrator, resolves
+the immutable Google customer, accepts only a verified primary or secondary domain, resolves an
+existing Organizational Unit by immutable ID, rejects the Workspace Guests subtree, and checks
+active users, aliases and recently deleted users for address conflicts.
+
+The browser generates an initial password with Web Crypto and keeps it only in component memory.
+It is omitted from preview requests, local/session storage, persisted confirmations and audit
+metadata. Execution revalidates tenant, connector revision, domain, OU and address availability,
+atomically consumes an actor-bound five-minute confirmation, and makes exactly one request:
+
+```text
+users.insert(
+  body={primaryEmail, name, password, changePasswordAtNextLogin: true, orgUnitPath},
+  resolveConflictAccount=false,
+  num_retries=0
+)
+```
+
+Only `https://www.googleapis.com/auth/admin.directory.user` is requested for the write. WGASuite
+does not create aliases, assign licenses, set recovery data, create guest accounts, accept CSV or
+take over unmanaged accounts. Google tenant policy may assign licenses, services or billing. A
+timeout, network failure or upstream 5xx is never replayed; bounded read-only lookup can report
+whether a matching account is observed without claiming this request created it. This capability
+is implemented and covered by mocked and disposable-PostgreSQL tests; no live Google user creation
+is authorized or claimed by GW-006.1 implementation validation.
+
 ## Read-only domains and domain aliases
 
 The **Domains** page resolves the immutable Google customer ID through the configured delegated

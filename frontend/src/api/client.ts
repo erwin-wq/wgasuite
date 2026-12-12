@@ -47,6 +47,10 @@ import type {
   GoogleWorkspaceUserGroupMembershipResult,
   GoogleWorkspaceUserDirectoryRequest,
   GoogleWorkspaceUserDirectoryResult,
+  GoogleWorkspaceUserCreationPreview,
+  GoogleWorkspaceUserCreationPreviewRequest,
+  GoogleWorkspaceUserCreationReconciliationResult,
+  GoogleWorkspaceUserCreationResult,
   GroupMembershipMutationResult,
   GroupMembershipPreview,
   GroupMembershipReconciliationResult,
@@ -726,6 +730,51 @@ export function listGoogleWorkspaceUsers(
     {
       method: "POST",
       body: JSON.stringify(payload),
+      signal
+    }
+  );
+}
+
+export function previewGoogleWorkspaceUserCreation(
+  organizationId: string,
+  payload: GoogleWorkspaceUserCreationPreviewRequest,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserCreationPreview> {
+  return request<GoogleWorkspaceUserCreationPreview>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/create/preview`,
+    { method: "POST", body: JSON.stringify(payload), signal }
+  );
+}
+
+export function executeGoogleWorkspaceUserCreation(
+  organizationId: string,
+  confirmationToken: string,
+  initialPassword: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserCreationResult> {
+  return request<GoogleWorkspaceUserCreationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/create`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        confirmation_token: confirmationToken,
+        initial_password: initialPassword
+      }),
+      signal
+    }
+  );
+}
+
+export function reconcileGoogleWorkspaceUserCreation(
+  organizationId: string,
+  confirmationToken: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserCreationReconciliationResult> {
+  return request<GoogleWorkspaceUserCreationReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/create/reconcile`,
+    {
+      method: "POST",
+      body: JSON.stringify({ confirmation_token: confirmationToken }),
       signal
     }
   );

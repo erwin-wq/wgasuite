@@ -1601,6 +1601,7 @@ function App() {
                   connectorConfig={googleWorkspaceConnectorConfig}
                   canSearch={canOperateConnector}
                   canManageDelegates={canManageConnectorCredentials}
+                  canCreate={canManageConnectorCredentials}
                   view={currentRoute.id === "users" ? "directory" : "lookup"}
                   hideNavigation
                   onViewChange={(view) =>

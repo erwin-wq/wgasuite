@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Tabs } from "../../components/ui/Tabs";
 import type { ConnectorConfig } from "../../types";
 import { UserDirectory } from "./UserDirectory";
+import { UserCreation } from "./UserCreation";
 import { UserLookup } from "./UserLookup";
 
 interface UserDirectoryAdministrationProps {
@@ -12,6 +13,7 @@ interface UserDirectoryAdministrationProps {
   connectorConfig: ConnectorConfig | null;
   canSearch: boolean;
   canManageDelegates: boolean;
+  canCreate?: boolean;
   onOpenGroup: (groupEmail: string) => void;
   view?: "directory" | "lookup";
   onViewChange?: (view: "directory" | "lookup") => void;
@@ -29,6 +31,7 @@ export function UserDirectoryAdministration({
   connectorConfig,
   canSearch,
   canManageDelegates,
+  canCreate = false,
   onOpenGroup,
   view,
   onViewChange,
@@ -70,16 +73,29 @@ export function UserDirectoryAdministration({
       )}
 
       {activeView === "directory" ? (
-        <UserDirectory
-          organizationId={organizationId}
-          organizationName={organizationName}
-          connectorConfig={connectorConfig}
-          canSearch={canSearch}
-          onSelectUser={(primaryEmail) => {
-            setSelectedUser({ organizationId, primaryEmail });
-            setActiveView("lookup");
-          }}
-        />
+        <>
+          <div className="user-directory-actions">
+            <UserCreation
+              organizationId={organizationId}
+              connectorConfig={connectorConfig}
+              canCreate={canCreate}
+              onCreated={(primaryEmail) => {
+                setSelectedUser({ organizationId, primaryEmail });
+                setActiveView("lookup");
+              }}
+            />
+          </div>
+          <UserDirectory
+            organizationId={organizationId}
+            organizationName={organizationName}
+            connectorConfig={connectorConfig}
+            canSearch={canSearch}
+            onSelectUser={(primaryEmail) => {
+              setSelectedUser({ organizationId, primaryEmail });
+              setActiveView("lookup");
+            }}
+          />
+        </>
       ) : (
         <UserLookup
           key={`${organizationId}:${selectedEmail ?? "manual"}`}
