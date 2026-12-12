@@ -20,6 +20,9 @@ from app.models.google_workspace_orgunit_creation_confirmation import (
 from app.models.google_workspace_orgunit_description_confirmation import (
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
 )
+from app.models.google_workspace_user_creation_confirmation import (
+    GoogleWorkspaceUserCreationConfirmation,
+)
 from app.models.google_workspace_user_orgunit_confirmation import (
     GoogleWorkspaceUserOrgUnitConfirmation,
 )
@@ -64,6 +67,7 @@ __all__ = [
     "GoogleWorkspaceOrgUnitDescriptionConfirmation",
     "GoogleWorkspaceUserStatusConfirmation",
     "GoogleWorkspaceUserOrgUnitConfirmation",
+    "GoogleWorkspaceUserCreationConfirmation",
     "Organization",
     "ScanRun",
     "User",
