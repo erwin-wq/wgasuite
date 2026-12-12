@@ -92,6 +92,28 @@ test("login, logout, direct routes, history, reload and session expiry remain co
   await expect.poll(() => expired.evaluate(() => localStorage.getItem("wgasuite.authToken"))).toBeNull();
 });
 
+test("guarded user creation preflight is responsive and remains read-only", async ({ page }, testInfo) => {
+  test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover the creation dialog.");
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await page.goto("/directory/users");
+  await page.getByRole("button", { name: "Create user" }).click();
+
+  const dialog = page.getByRole("dialog", { name: "Create Google Workspace user" });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByLabel("Verified domain")).toHaveValue("northstar.example.invalid");
+  await expect(dialog.getByLabel("Organizational Unit")).toHaveValue("id:root");
+  await expect(dialog.getByLabel("Organizational Unit")).not.toContainText("Workspace Guests");
+  await expect(dialog.getByLabel("One-time initial password")).not.toHaveValue("");
+  await expectHealthyPage(page);
+  const accessibility = await new AxeBuilder({ page })
+    .include(".user-create-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
 test("theme and density persist without exposing account or tenant identifiers", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "One browser profile is sufficient for persistence coverage.");
   await authenticate(page);
