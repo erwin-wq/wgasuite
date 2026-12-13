@@ -21,6 +21,10 @@ class GoogleWorkspaceUserLookupRequest(BaseModel):
         return value
 
 
+class GoogleWorkspaceUserIdentityRequest(BaseModel):
+    user_id: str = Field(min_length=1, max_length=255)
+
+
 ProfileFieldStatus = Literal[
     "available", "not_configured", "unavailable", "withheld", "unsupported"
 ]
@@ -69,7 +73,7 @@ class GoogleWorkspaceUserRead(BaseModel):
     archived: bool | None
     org_unit_path: str | None
     is_mailbox_setup: bool | None
-    matched_by: Literal["primary_email", "alias", "non_editable_alias"]
+    matched_by: Literal["primary_email", "alias", "non_editable_alias", "immutable_id"]
     is_super_admin: bool | None
     is_delegated_admin: bool | None
     is_guest_user: bool | None

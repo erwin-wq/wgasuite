@@ -27,6 +27,7 @@ from app.models import (
     GoogleWorkspaceUserCreationConfirmation,
     GoogleWorkspaceUserOrgUnitConfirmation,
     GoogleWorkspaceUserStatusConfirmation,
+    GoogleWorkspaceUserUpdateConfirmation,
     HistoricalOrganizationAnchor,
     HistoricalWorkspaceMutationEvidence,
     Organization,
@@ -70,6 +71,7 @@ CONFIRMATION_MODELS = (
     GoogleWorkspaceOrgUnitCreationConfirmation,
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
     GoogleWorkspaceUserCreationConfirmation,
+    GoogleWorkspaceUserUpdateConfirmation,
 )
 KNOWN_REMOVAL_FK_TABLES = {
     "connector_configs": {
@@ -77,6 +79,7 @@ KNOWN_REMOVAL_FK_TABLES = {
         "google_workspace_orgunit_creation_confirmations",
         "google_workspace_orgunit_description_confirmations",
         "google_workspace_user_creation_confirmations",
+        "google_workspace_user_update_confirmations",
         "google_workspace_user_orgunit_confirmations",
         "google_workspace_user_status_confirmations",
         "workspace_connection_candidates",
@@ -96,6 +99,7 @@ KNOWN_REMOVAL_FK_TABLES = {
         "google_workspace_orgunit_creation_confirmations",
         "google_workspace_orgunit_description_confirmations",
         "google_workspace_user_creation_confirmations",
+        "google_workspace_user_update_confirmations",
         "google_workspace_user_orgunit_confirmations",
         "google_workspace_user_status_confirmations",
         "workspace_connection_candidates",
