@@ -34,9 +34,11 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    acquire_mutation_claim_lock,
     confirmation_blocks_new_preview,
     confirmation_is_expired,
     confirmation_token_digest,
+    conflicting_user_mutation_exists,
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
@@ -168,6 +170,15 @@ class GoogleWorkspaceUserOrgUnitService:
         organization, connector, target, destination = self._resolve(
             actor, organization_id, user_id, destination_org_unit_id
         )
+        acquire_mutation_claim_lock(self.db, organization_id, f"user:{target.id}")
+        if conflicting_user_mutation_exists(
+            self.db,
+            organization_id=organization_id,
+            target_google_id=target.id,
+        ):
+            raise UserOrgUnitTargetError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CONFIRMATION_USED, target.id
+            )
         source_path = self._required_path(target)
         if source_path == destination.path:
             raise UserOrgUnitTargetError(

@@ -39,9 +39,12 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    acquire_mutation_claim_lock,
     confirmation_blocks_new_preview,
+    confirmation_claim_is_active,
     confirmation_is_expired,
     confirmation_token_digest,
+    conflicting_user_mutation_exists,
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
@@ -170,6 +173,15 @@ class GoogleWorkspaceUserUpdateService:
         organization, connector, target = self._resolve_target(
             actor, organization_id, target_google_id
         )
+        acquire_mutation_claim_lock(self.db, organization_id, f"user:{target.id}")
+        if conflicting_user_mutation_exists(
+            self.db,
+            organization_id=organization_id,
+            target_google_id=target.id,
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_USED
+            )
         raw = self._read_raw(actor, organization_id, target.id)
         payload, visible = self._build_profile_payload(raw, normalized, actor, organization_id)
         if not payload:
@@ -244,6 +256,16 @@ class GoogleWorkspaceUserUpdateService:
         organization, connector, target = self._resolve_target(
             actor, organization_id, target_google_id
         )
+        acquire_mutation_claim_lock(self.db, organization_id, f"user:{target.id}")
+        acquire_mutation_claim_lock(self.db, organization_id, f"address:{email}")
+        if conflicting_user_mutation_exists(
+            self.db,
+            organization_id=organization_id,
+            target_google_id=target.id,
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_USED
+            )
         if email == target.primary_email.casefold():
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_UNCHANGED)
         domain = self._validated_domain(actor, organization_id, email)
@@ -696,8 +718,11 @@ class GoogleWorkspaceUserUpdateService:
                     GoogleWorkspaceUserCreationConfirmation.target_email_key == destination_email,
                 )
             )
-            if create_claim and GoogleWorkspaceUserCreationService._confirmation_blocks_new_preview(
-                create_claim
+            if create_claim and (
+                confirmation_claim_is_active(create_claim.status, create_claim.expires_at)
+                or GoogleWorkspaceUserCreationService._confirmation_blocks_new_preview(
+                    create_claim
+                )
             ):
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_ADDRESS_CONFLICT
@@ -1051,7 +1076,7 @@ class GoogleWorkspaceUserUpdateService:
 
     @staticmethod
     def _blocks(confirmation: GoogleWorkspaceUserUpdateConfirmation) -> bool:
-        if confirmation.status in {"executing", "succeeded", "unknown", "reconciled"}:
+        if confirmation.status in {"executing", "unknown"}:
             return True
         return confirmation_blocks_new_preview(confirmation.status, confirmation.expires_at)
 

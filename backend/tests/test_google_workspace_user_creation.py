@@ -18,7 +18,11 @@ from app.connectors.google_workspace_credentials import (
     DIRECTORY_USER_WRITE_SCOPE,
 )
 from app.connectors.google_workspace_errors import GoogleWorkspaceError, GoogleWorkspaceErrorCode
-from app.models import AuditEvent, GoogleWorkspaceUserCreationConfirmation
+from app.models import (
+    AuditEvent,
+    GoogleWorkspaceUserCreationConfirmation,
+    GoogleWorkspaceUserUpdateConfirmation,
+)
 from app.services.google_workspace_domains import WorkspaceDomain, WorkspaceDomainInventory
 from app.services.google_workspace_orgunits import OrganizationalUnit
 from app.services.google_workspace_user_creation import (
@@ -497,6 +501,39 @@ def test_unresolved_claim_blocks_new_preview_after_token_expiry(db_session: Sess
     with pytest.raises(GoogleWorkspaceError) as blocked:
         preview(service, connector, actor)
     assert blocked.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_CONFIRMATION_USED
+
+
+def test_pending_rename_claim_blocks_creation_for_same_normalized_address(
+    db_session: Session,
+) -> None:
+    service, factory, _, _, _, connector, actor = creation_service(db_session)
+    db_session.add(
+        GoogleWorkspaceUserUpdateConfirmation(
+            organization_id=connector.organization_id,
+            customer_id=connector.organization.customer_id,
+            connector_config_id=connector.id,
+            connector_config_revision=connector.connection_config_revision,
+            actor_user_id=actor.id,
+            google_customer_id="C-google-1",
+            target_google_id="existing-1",
+            expected_primary_email="existing@example.test",
+            destination_email_key="casey@example.test",
+            operation="primary_email_rename",
+            changed_fields='["primary_email"]',
+            requested_changes_digest="a" * 64,
+            state_fingerprint="b" * 64,
+            token_digest="c" * 64,
+            status="pending",
+            expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        )
+    )
+    db_session.commit()
+
+    with pytest.raises(GoogleWorkspaceError) as error:
+        preview(service, connector, actor)
+
+    assert error.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ADDRESS_CONFLICT
+    assert factory.calls == []
 
 
 def test_cross_tenant_actor_fails_before_google_client_construction(db_session: Session) -> None:

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -11,7 +12,12 @@ from app.connectors.google_workspace_credentials import (
     DIRECTORY_USER_WRITE_SCOPE,
 )
 from app.connectors.google_workspace_errors import GoogleWorkspaceError, GoogleWorkspaceErrorCode
-from app.models import GoogleWorkspaceUserUpdateConfirmation
+from app.models import (
+    GoogleWorkspaceUserCreationConfirmation,
+    GoogleWorkspaceUserOrgUnitConfirmation,
+    GoogleWorkspaceUserStatusConfirmation,
+    GoogleWorkspaceUserUpdateConfirmation,
+)
 from app.services.google_workspace_admin_roles import WorkspaceUserRoleAssignmentInventory
 from app.services.google_workspace_domains import WorkspaceDomain, WorkspaceDomainInventory
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
@@ -390,3 +396,162 @@ def test_unknown_profile_fields_are_rejected_by_schema(
         json={"target_google_id": "user-1", "changes": {"isAdmin": True}},
     )
     assert response.status_code == 422
+
+
+def _status_confirmation(setup: Setup, *, status: str, expires_at: datetime) -> Any:
+    return GoogleWorkspaceUserStatusConfirmation(
+        organization_id=setup.organization.id,
+        customer_id=setup.organization.customer_id,
+        connector_config_id=setup.organization.connector_configs[0].id,
+        google_customer_id="C-google-1",
+        actor_user_id=setup.actor.id,
+        operation="suspend",
+        target_google_id="user-1",
+        target_primary_email="casey@example.test",
+        expected_suspended=False,
+        requested_suspended=True,
+        expected_suspension_reason=None,
+        token_digest="a" * 64,
+        status=status,
+        expires_at=expires_at,
+    )
+
+
+def test_unknown_status_mutation_blocks_profile_preview(db_session: Session) -> None:
+    setup = setup_service(db_session, [])
+    db_session.add(
+        _status_confirmation(
+            setup,
+            status="unknown",
+            expires_at=datetime.now(UTC) - timedelta(days=1),
+        )
+    )
+    db_session.commit()
+
+    with pytest.raises(GoogleWorkspaceError) as error:
+        setup.service.preview_profile(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            target_google_id="user-1",
+            changes={"department": "Engineering"},
+        )
+
+    assert error.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_USED
+    assert setup.factory.calls == []
+
+
+def test_expired_successful_status_mutation_does_not_permanently_block_profile(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session, [raw_user()])
+    db_session.add(
+        _status_confirmation(
+            setup,
+            status="succeeded",
+            expires_at=datetime.now(UTC) - timedelta(days=1),
+        )
+    )
+    db_session.commit()
+
+    preview = setup.service.preview_profile(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        target_google_id="user-1",
+        changes={"department": "Engineering"},
+    )
+
+    assert preview.target_google_id == "user-1"
+
+
+def test_pending_creation_claim_blocks_rename_to_same_normalized_address(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session, [{"users": []}, raw_user()])
+    connector = setup.organization.connector_configs[0]
+    db_session.add(
+        GoogleWorkspaceUserCreationConfirmation(
+            organization_id=setup.organization.id,
+            customer_id=setup.organization.customer_id,
+            connector_config_id=connector.id,
+            connector_config_revision=connector.connection_config_revision,
+            actor_user_id=setup.actor.id,
+            google_customer_id="C-google-1",
+            target_primary_email="renamed@example.test",
+            target_email_key="renamed@example.test",
+            given_name="Rename",
+            family_name="Conflict",
+            domain_name="example.test",
+            org_unit_id="id:root",
+            org_unit_path="/",
+            change_password_at_next_login=True,
+            token_digest="b" * 64,
+            status="pending",
+            expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        )
+    )
+    db_session.commit()
+
+    with pytest.raises(GoogleWorkspaceError) as error:
+        setup.service.preview_rename(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            target_google_id="user-1",
+            new_primary_email="RENAMED@example.test",
+        )
+
+    assert error.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_ADDRESS_CONFLICT
+
+
+def test_pending_orgunit_move_blocks_profile_preview(db_session: Session) -> None:
+    setup = setup_service(db_session, [])
+    connector = setup.organization.connector_configs[0]
+    db_session.add(
+        GoogleWorkspaceUserOrgUnitConfirmation(
+            organization_id=setup.organization.id,
+            customer_id=setup.organization.customer_id,
+            connector_config_id=connector.id,
+            actor_user_id=setup.actor.id,
+            google_customer_id="C-google-1",
+            target_google_id="user-1",
+            target_primary_email="casey@example.test",
+            expected_source_path="/",
+            destination_org_unit_id="id:engineering",
+            destination_path="/Engineering",
+            token_digest="d" * 64,
+            status="pending",
+            expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        )
+    )
+    db_session.commit()
+
+    with pytest.raises(GoogleWorkspaceError) as error:
+        setup.service.preview_profile(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            target_google_id="user-1",
+            changes={"department": "Engineering"},
+        )
+
+    assert error.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_USED
+    assert setup.factory.calls == []
+
+
+def test_pending_profile_preview_blocks_rename_for_same_user(db_session: Session) -> None:
+    setup = setup_service(db_session, [raw_user()])
+    setup.service.preview_profile(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        target_google_id="user-1",
+        changes={"department": "Engineering"},
+    )
+
+    with pytest.raises(GoogleWorkspaceError) as error:
+        setup.service.preview_rename(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            target_google_id="user-1",
+            new_primary_email="renamed@example.test",
+        )
+
+    assert error.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_USED
+    assert len(setup.factory.calls) == 1
