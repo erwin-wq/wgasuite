@@ -3,7 +3,16 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, Integer, String, UniqueConstraint, Uuid, func
+from sqlalchemy import (
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    Integer,
+    String,
+    UniqueConstraint,
+    Uuid,
+    func,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, UUIDPrimaryKeyMixin
@@ -12,6 +21,20 @@ from app.models.base import Base, UUIDPrimaryKeyMixin
 class GoogleWorkspaceUserUpdateConfirmation(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "google_workspace_user_update_confirmations"
     __table_args__ = (
+        CheckConstraint(
+            "operation IN ('profile_update','primary_email_rename')",
+            name="ck_google_user_update_operation",
+        ),
+        CheckConstraint(
+            "status IN ('pending','executing','succeeded','failed','unknown','reconciled',"
+            "'rejected','expired')",
+            name="ck_google_user_update_status",
+        ),
+        CheckConstraint(
+            "(operation = 'profile_update' AND destination_email_key IS NULL) OR "
+            "(operation = 'primary_email_rename' AND destination_email_key IS NOT NULL)",
+            name="ck_google_user_update_destination",
+        ),
         UniqueConstraint(
             "organization_id", "target_google_id", name="uq_google_user_update_target"
         ),

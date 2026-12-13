@@ -46,6 +46,20 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(["customer_id"], ["customers.id"], ondelete="CASCADE"),
         sa.ForeignKeyConstraint(["organization_id"], ["organizations.id"], ondelete="CASCADE"),
+        sa.CheckConstraint(
+            "operation IN ('profile_update','primary_email_rename')",
+            name="ck_google_user_update_operation",
+        ),
+        sa.CheckConstraint(
+            "status IN ('pending','executing','succeeded','failed','unknown','reconciled',"
+            "'rejected','expired')",
+            name="ck_google_user_update_status",
+        ),
+        sa.CheckConstraint(
+            "(operation = 'profile_update' AND destination_email_key IS NULL) OR "
+            "(operation = 'primary_email_rename' AND destination_email_key IS NOT NULL)",
+            name="ck_google_user_update_destination",
+        ),
         sa.PrimaryKeyConstraint("id"),
         sa.UniqueConstraint(
             "organization_id", "target_google_id", name="uq_google_user_update_target"
