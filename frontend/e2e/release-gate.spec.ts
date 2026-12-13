@@ -322,6 +322,65 @@ test("user alias, Groups, Gmail and connector workflows render authoritative rea
   expect(api.rejectedWrites).toEqual([]);
 });
 
+test("profile and primary-email previews are accessible, responsive and do not execute writes", async ({ page }, testInfo) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const appearances = {
+    desktop: ["navy-teal", "comfortable"],
+    laptop: ["cobalt-ice", "compact"],
+    mobile: ["graphite-copper", "compact"]
+  } as const;
+  const [theme, density] = appearances[testInfo.project.name as keyof typeof appearances];
+  await seedAppearance(page, theme, density);
+  const api = await installApiHarness(page);
+
+  await page.goto("/directory/users/lookup");
+  await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
+  await page.getByRole("button", { name: "Look up user" }).click();
+
+  await page.getByRole("button", { name: "Edit profile" }).click();
+  const profileDialog = page.getByRole("dialog", { name: "Edit work profile" });
+  await expect(profileDialog).toBeVisible();
+  await profileDialog.getByLabel("Department").fill("Platform");
+  await profileDialog.getByRole("button", { name: "Review changes" }).click();
+  await expect(profileDialog.getByText("Only the listed work-profile fields will change", { exact: false })).toBeVisible();
+  await expect(profileDialog.getByRole("button", { name: "Confirm one update" })).toBeEnabled();
+  let accessibility = await new AxeBuilder({ page })
+    .include(".user-profile-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Change primary email" }).click();
+  const renameDialog = page.getByRole("dialog", { name: "Change primary email" });
+  await renameDialog.getByLabel("New primary email").fill("alex.renamed@northstar.example.invalid");
+  await renameDialog.getByRole("button", { name: "Review rename" }).click();
+  const confirmRename = renameDialog.getByRole("button", { name: "Confirm one rename" });
+  await expect(confirmRename).toBeDisabled();
+  await renameDialog.getByLabel(/Type alex\.renamed@northstar\.example\.invalid/).fill("alex.renamed@northstar.example.invalid");
+  await expect(confirmRename).toBeEnabled();
+  accessibility = await new AxeBuilder({ page })
+    .include(".user-profile-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await expectHealthyPage(page);
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+  expect(api.calls.some((call) => call.path.endsWith("/users/profile"))).toBe(false);
+  expect(api.calls.some((call) => call.path.endsWith("/users/rename"))).toBe(false);
+  if (process.env.QA_SCREENSHOT_DIR) {
+    await page.screenshot({
+      path: `${process.env.QA_SCREENSHOT_DIR}/gw-0062-${testInfo.project.name}.png`,
+      fullPage: false
+    });
+  }
+});
+
 test("per-user administrator assignments load on demand without effective-access claims", async ({ page }, testInfo) => {
   test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover the per-user detail.");
   const consoleErrors: string[] = [];

@@ -71,6 +71,13 @@
   reconciliation en nooit tot een herhaalde write.
 - User-status audits gebruiken immutable target-ID en veilige state/outcome/correlation metadata;
   confirmation tokens, userprofielen, credentials en ruwe Google-responses worden niet opgeslagen.
+- Praktische profielupdates en primary-email-renames zijn afzonderlijke immutable-ID workflows.
+  Alleen allowlisted work fields worden geaccepteerd. De server leest volledige Google arrays
+  tijdelijk om verborgen persoonlijke en overige records te behouden; die waarden verlaten de
+  service niet en worden niet opgeslagen of geaudit. Bevestigingen bewaren alleen digests en
+  veldnamen. Administrator-, DWD-subject-, service-, self-, guest-, archived- en deleted-accounts
+  zijn beschermd; onvolledige role-assignment evidence blokkeert de mutatie. Elke uitvoering doet
+  maximaal één `users.update` zonder automatische retry en gebruikt alleen read-only reconciliation.
 
 ## Applicatiebeveiliging
 

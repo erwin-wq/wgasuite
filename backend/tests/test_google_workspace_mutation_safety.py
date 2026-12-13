@@ -14,6 +14,7 @@ from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
     aware_utc,
     confirmation_blocks_new_preview,
+    confirmation_claim_is_active,
     confirmation_is_expired,
     confirmation_token_digest,
     consume_confirmation,
@@ -51,6 +52,24 @@ def test_confirmation_preview_blocking_is_status_and_expiry_bound() -> None:
     assert not confirmation_blocks_new_preview("pending", future, now=now)
     assert not confirmation_blocks_new_preview("succeeded", past, now=now)
     assert aware_utc(future.replace(tzinfo=None)).tzinfo == UTC
+
+
+def test_cross_workflow_claim_lifecycle_is_safe_and_not_permanent() -> None:
+    now = datetime(2026, 10, 29, 12, 0, tzinfo=UTC)
+    future = now + timedelta(minutes=1)
+    past = now - timedelta(seconds=1)
+
+    assert confirmation_claim_is_active("pending", future, now=now)
+    assert confirmation_claim_is_active("executing", past, now=now)
+    assert confirmation_claim_is_active("unknown", past, now=now)
+    assert confirmation_claim_is_active("succeeded", future, now=now)
+    assert confirmation_claim_is_active("reconciled", future, now=now)
+    assert not confirmation_claim_is_active("pending", past, now=now)
+    assert not confirmation_claim_is_active("succeeded", past, now=now)
+    assert not confirmation_claim_is_active("reconciled", past, now=now)
+    assert not confirmation_claim_is_active("failed", future, now=now)
+    assert not confirmation_claim_is_active("rejected", future, now=now)
+    assert not confirmation_claim_is_active("expired", future, now=now)
 
 
 def test_atomic_confirmation_consumption_allows_exactly_one_caller(

@@ -51,6 +51,12 @@ import type {
   GoogleWorkspaceUserCreationPreviewRequest,
   GoogleWorkspaceUserCreationReconciliationResult,
   GoogleWorkspaceUserCreationResult,
+  GoogleWorkspaceUserProfileChanges,
+  GoogleWorkspaceUserProfileUpdatePreview,
+  GoogleWorkspaceUserProfileUpdateResult,
+  GoogleWorkspaceUserRenamePreview,
+  GoogleWorkspaceUserRenameResult,
+  GoogleWorkspaceUserUpdateReconciliationResult,
   GroupMembershipMutationResult,
   GroupMembershipPreview,
   GroupMembershipReconciliationResult,
@@ -775,6 +781,108 @@ export function reconcileGoogleWorkspaceUserCreation(
     {
       method: "POST",
       body: JSON.stringify({ confirmation_token: confirmationToken }),
+      signal
+    }
+  );
+}
+
+export function getGoogleWorkspaceUserById(
+  organizationId: string,
+  userId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUser> {
+  return request<GoogleWorkspaceUser>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/get`,
+    { method: "POST", body: JSON.stringify({ user_id: userId }), signal }
+  );
+}
+
+export function previewGoogleWorkspaceUserProfileUpdate(
+  organizationId: string,
+  userId: string,
+  changes: GoogleWorkspaceUserProfileChanges,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserProfileUpdatePreview> {
+  return request<GoogleWorkspaceUserProfileUpdatePreview>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/profile/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify({ target_google_id: userId, changes }),
+      signal
+    }
+  );
+}
+
+export function executeGoogleWorkspaceUserProfileUpdate(
+  organizationId: string,
+  confirmationToken: string,
+  changes: GoogleWorkspaceUserProfileChanges,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserProfileUpdateResult> {
+  return request<GoogleWorkspaceUserProfileUpdateResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/profile`,
+    {
+      method: "POST",
+      body: JSON.stringify({ confirmation_token: confirmationToken, changes }),
+      signal
+    }
+  );
+}
+
+export function previewGoogleWorkspaceUserRename(
+  organizationId: string,
+  userId: string,
+  newPrimaryEmail: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserRenamePreview> {
+  return request<GoogleWorkspaceUserRenamePreview>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/rename/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        target_google_id: userId,
+        new_primary_email: newPrimaryEmail
+      }),
+      signal
+    }
+  );
+}
+
+export function executeGoogleWorkspaceUserRename(
+  organizationId: string,
+  confirmationToken: string,
+  newPrimaryEmail: string,
+  typedConfirmation: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserRenameResult> {
+  return request<GoogleWorkspaceUserRenameResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/rename`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        confirmation_token: confirmationToken,
+        new_primary_email: newPrimaryEmail,
+        typed_confirmation: typedConfirmation
+      }),
+      signal
+    }
+  );
+}
+
+export function reconcileGoogleWorkspaceUserUpdate(
+  organizationId: string,
+  confirmationToken: string,
+  payload: {
+    changes?: GoogleWorkspaceUserProfileChanges;
+    new_primary_email?: string;
+  },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserUpdateReconciliationResult> {
+  return request<GoogleWorkspaceUserUpdateReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/update/reconcile`,
+    {
+      method: "POST",
+      body: JSON.stringify({ confirmation_token: confirmationToken, ...payload }),
       signal
     }
   );

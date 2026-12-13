@@ -123,6 +123,7 @@ from app.schemas.google_workspace_orgunit import (
     OrganizationalUnitTreeNodeRead,
 )
 from app.schemas.google_workspace_user import (
+    GoogleWorkspaceUserIdentityRequest,
     GoogleWorkspaceUserLookupRequest,
     GoogleWorkspaceUserRead,
 )
@@ -156,6 +157,18 @@ from app.schemas.google_workspace_user_status import (
     UserStatusPreviewRead,
     UserStatusPreviewRequest,
     UserStatusReconciliationRead,
+)
+from app.schemas.google_workspace_user_update import (
+    GoogleWorkspaceUserProfileMutationRead,
+    GoogleWorkspaceUserProfileMutationRequest,
+    GoogleWorkspaceUserProfilePreviewRead,
+    GoogleWorkspaceUserProfilePreviewRequest,
+    GoogleWorkspaceUserRenamePreviewRead,
+    GoogleWorkspaceUserRenamePreviewRequest,
+    GoogleWorkspaceUserRenameRead,
+    GoogleWorkspaceUserRenameRequest,
+    GoogleWorkspaceUserUpdateReconciliationRead,
+    GoogleWorkspaceUserUpdateReconciliationRequest,
 )
 from app.schemas.organization import OrganizationCreate, OrganizationRead
 from app.schemas.platform_admin import (
@@ -274,6 +287,10 @@ from app.services.google_workspace_user_status import (
     UserStatusMutationAmbiguousError,
     UserStatusOperation,
     UserStatusReconciliationError,
+)
+from app.services.google_workspace_user_update import (
+    GoogleWorkspaceUserUpdateService,
+    UserUpdateAmbiguousError,
 )
 from app.services.passwords import verify_password
 from app.services.tokens import encode_access_token
@@ -3797,6 +3814,35 @@ def lookup_google_workspace_user(
     return GoogleWorkspaceUserRead.model_validate(result, from_attributes=True)
 
 
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/get",
+    response_model=GoogleWorkspaceUserRead,
+    tags=["google-workspace"],
+)
+def get_google_workspace_user_by_id(
+    organization_id: UUID,
+    payload: GoogleWorkspaceUserIdentityRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GoogleWorkspaceUserRead:
+    organization = get_organization_or_404(db, organization_id)
+    require_customer_admin_access(current_user, organization.customer_id)
+    try:
+        result = GoogleWorkspaceUserLookup.from_settings(db).lookup_by_id(
+            actor=current_user,
+            organization_id=organization.id,
+            user_id=payload.user_id,
+        )
+    except GoogleWorkspaceError as error:
+        raise HTTPException(
+            status_code=GOOGLE_USER_LOOKUP_HTTP_STATUS.get(
+                error.code, status.HTTP_502_BAD_GATEWAY
+            ),
+            detail={"code": error.code.value, "message": str(error)},
+        ) from None
+    return GoogleWorkspaceUserRead.model_validate(result, from_attributes=True)
+
+
 USER_STATUS_HTTP_STATUS = {
     **GOOGLE_USER_LOOKUP_HTTP_STATUS,
     GoogleWorkspaceErrorCode.GOOGLE_CONFLICT: status.HTTP_409_CONFLICT,
@@ -4068,6 +4114,324 @@ def reconcile_google_workspace_user_creation(
         ),
     )
     return GoogleWorkspaceUserCreationReconciliationRead(**result.__dict__)
+
+
+USER_UPDATE_REJECTION_CODES = frozenset(
+    {
+        GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH,
+        GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ADMIN_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_SELF_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_SERVICE_ACCOUNT_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ARCHIVED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_GUEST_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_INPUT_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_UNCHANGED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_AMBIGUOUS_PROFILE,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_STATE_CHANGED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_EXPIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_USED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_DOMAIN_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_ADDRESS_CONFLICT,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_TYPED_CONFIRMATION_INVALID,
+    }
+)
+
+
+def user_update_http_error(
+    error: GoogleWorkspaceError,
+    *,
+    extra_detail: dict[str, object] | None = None,
+) -> HTTPException:
+    detail: dict[str, object] = {"code": error.code.value, "message": str(error)}
+    if extra_detail:
+        detail.update(extra_detail)
+    return HTTPException(
+        status_code=(
+            status.HTTP_409_CONFLICT
+            if error.code in USER_UPDATE_REJECTION_CODES
+            else status.HTTP_502_BAD_GATEWAY
+        ),
+        detail=detail,
+    )
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/profile/preview",
+    response_model=GoogleWorkspaceUserProfilePreviewRead,
+    tags=["google-workspace"],
+)
+def preview_google_workspace_user_profile_update(
+    organization_id: UUID,
+    payload: GoogleWorkspaceUserProfilePreviewRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GoogleWorkspaceUserProfilePreviewRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user.profile_update_previewed"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    changes = payload.changes.model_dump(exclude_unset=True)
+    try:
+        result = GoogleWorkspaceUserUpdateService.from_settings(db).preview_profile(
+            actor=current_user,
+            organization_id=organization.id,
+            target_google_id=payload.target_google_id,
+            changes=changes,
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=payload.target_google_id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in USER_UPDATE_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"changed_fields": sorted(changes)}),
+        )
+        raise user_update_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {"changed_fields": [change.field for change in result.changes]}
+        ),
+    )
+    return GoogleWorkspaceUserProfilePreviewRead(**result.__dict__)
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/profile",
+    response_model=GoogleWorkspaceUserProfileMutationRead,
+    tags=["google-workspace"],
+)
+def update_google_workspace_user_profile(
+    organization_id: UUID,
+    payload: GoogleWorkspaceUserProfileMutationRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GoogleWorkspaceUserProfileMutationRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user.profile_updated"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    changes = payload.changes.model_dump(exclude_unset=True)
+    try:
+        result = GoogleWorkspaceUserUpdateService.from_settings(db).execute_profile(
+            actor=current_user,
+            organization_id=organization.id,
+            confirmation_token=payload.confirmation_token,
+            changes=changes,
+        )
+    except GoogleWorkspaceError as error:
+        detail = (
+            {"correlation_id": error.correlation_id, "reconciliation_available": True}
+            if isinstance(error, UserUpdateAmbiguousError)
+            else None
+        )
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in USER_UPDATE_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"changed_fields": sorted(changes), **(detail or {})}),
+        )
+        raise user_update_http_error(error, extra_detail=detail) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {"changed_fields": result.changed_fields, "outcome": result.outcome}
+        ),
+    )
+    return GoogleWorkspaceUserProfileMutationRead(**result.__dict__)
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/rename/preview",
+    response_model=GoogleWorkspaceUserRenamePreviewRead,
+    tags=["google-workspace"],
+)
+def preview_google_workspace_user_rename(
+    organization_id: UUID,
+    payload: GoogleWorkspaceUserRenamePreviewRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GoogleWorkspaceUserRenamePreviewRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user.rename_previewed"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserUpdateService.from_settings(db).preview_rename(
+            actor=current_user,
+            organization_id=organization.id,
+            target_google_id=payload.target_google_id,
+            new_primary_email=payload.new_primary_email,
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=payload.target_google_id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in USER_UPDATE_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"changed_fields": ["primary_email"]}),
+        )
+        raise user_update_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {"changed_fields": ["primary_email"], "destination_domain": result.destination_domain}
+        ),
+    )
+    return GoogleWorkspaceUserRenamePreviewRead(**result.__dict__)
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/rename",
+    response_model=GoogleWorkspaceUserRenameRead,
+    tags=["google-workspace"],
+)
+def rename_google_workspace_user(
+    organization_id: UUID,
+    payload: GoogleWorkspaceUserRenameRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GoogleWorkspaceUserRenameRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user.renamed"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserUpdateService.from_settings(db).execute_rename(
+            actor=current_user,
+            organization_id=organization.id,
+            **payload.model_dump(),
+        )
+    except GoogleWorkspaceError as error:
+        detail = (
+            {"correlation_id": error.correlation_id, "reconciliation_available": True}
+            if isinstance(error, UserUpdateAmbiguousError)
+            else None
+        )
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in USER_UPDATE_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata(
+                {"changed_fields": ["primary_email"], **(detail or {})}
+            ),
+        )
+        raise user_update_http_error(error, extra_detail=detail) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {
+                "changed_fields": ["primary_email"],
+                "outcome": result.outcome,
+                "old_address_alias_observed": result.old_address_alias_observed,
+            }
+        ),
+    )
+    return GoogleWorkspaceUserRenameRead(**result.__dict__)
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/update/reconcile",
+    response_model=GoogleWorkspaceUserUpdateReconciliationRead,
+    tags=["google-workspace"],
+)
+def reconcile_google_workspace_user_update(
+    organization_id: UUID,
+    payload: GoogleWorkspaceUserUpdateReconciliationRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GoogleWorkspaceUserUpdateReconciliationRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user.update_reconciled"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserUpdateService.from_settings(db).reconcile(
+            actor=current_user,
+            organization_id=organization.id,
+            confirmation_token=payload.confirmation_token,
+            changes=(payload.changes.model_dump(exclude_unset=True) if payload.changes else None),
+            new_primary_email=payload.new_primary_email,
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome="failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"final_state": "unknown"}),
+        )
+        raise user_update_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        outcome="unknown" if result.status != "verified" else "success",
+        reason=result.status,
+        metadata=mutation_audit_metadata(
+            {
+                "operation": result.operation,
+                "correlation_id": result.correlation_id,
+                "reconciliation_attempts": result.attempts,
+                "final_state": result.status,
+            }
+        ),
+    )
+    return GoogleWorkspaceUserUpdateReconciliationRead(**result.__dict__)
 
 
 USER_STATUS_REJECTION_CODES = frozenset(

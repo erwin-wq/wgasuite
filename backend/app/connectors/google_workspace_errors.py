@@ -88,6 +88,21 @@ class GoogleWorkspaceErrorCode(StrEnum):
         "google_user_create_reconciliation_not_available"
     )
     GOOGLE_USER_CREATE_RECONCILIATION_EXPIRED = "google_user_create_reconciliation_expired"
+    GOOGLE_USER_UPDATE_INPUT_INVALID = "google_user_update_input_invalid"
+    GOOGLE_USER_UPDATE_UNCHANGED = "google_user_update_unchanged"
+    GOOGLE_USER_UPDATE_AMBIGUOUS_PROFILE = "google_user_update_ambiguous_profile"
+    GOOGLE_USER_UPDATE_STATE_CHANGED = "google_user_update_state_changed"
+    GOOGLE_USER_UPDATE_CONFIRMATION_INVALID = "google_user_update_confirmation_invalid"
+    GOOGLE_USER_UPDATE_CONFIRMATION_EXPIRED = "google_user_update_confirmation_expired"
+    GOOGLE_USER_UPDATE_CONFIRMATION_USED = "google_user_update_confirmation_used"
+    GOOGLE_USER_UPDATE_RECONCILIATION_NOT_AVAILABLE = (
+        "google_user_update_reconciliation_not_available"
+    )
+    GOOGLE_USER_RENAME_DOMAIN_INVALID = "google_user_rename_domain_invalid"
+    GOOGLE_USER_RENAME_ADDRESS_CONFLICT = "google_user_rename_address_conflict"
+    GOOGLE_USER_RENAME_TYPED_CONFIRMATION_INVALID = (
+        "google_user_rename_typed_confirmation_invalid"
+    )
     GMAIL_API_UNAVAILABLE = "gmail_api_unavailable"
     GMAIL_SCOPE_MISSING = "gmail_scope_missing"
     GMAIL_MAILBOX_NOT_CONFIGURED = "gmail_mailbox_not_configured"
@@ -349,6 +364,39 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_RECONCILIATION_EXPIRED: (
         "The read-only user-creation reconciliation window expired."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_INPUT_INVALID: (
+        "The requested user profile change contains an unsupported or invalid value."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_UNCHANGED: (
+        "The requested user profile values already match Google Workspace."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_AMBIGUOUS_PROFILE: (
+        "Google returned profile records that cannot be changed without risking unrelated data."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_STATE_CHANGED: (
+        "The Google Workspace user changed after preview. Refresh and preview again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_INVALID: (
+        "The user-update confirmation is invalid. Preview the operation again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_EXPIRED: (
+        "The user-update confirmation expired. Preview the operation again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_USED: (
+        "This user update was already submitted or is still being resolved."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_RECONCILIATION_NOT_AVAILABLE: (
+        "This user update is not eligible for read-only reconciliation."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_DOMAIN_INVALID: (
+        "Choose a verified primary or secondary domain from this Workspace tenant."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_ADDRESS_CONFLICT: (
+        "A user, alias, or recently deleted account already uses that address."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_TYPED_CONFIRMATION_INVALID: (
+        "Type the exact new primary email address to confirm the rename."
     ),
     GoogleWorkspaceErrorCode.GMAIL_API_UNAVAILABLE: (
         "The Gmail API is not enabled or accessible for this Google Cloud project."

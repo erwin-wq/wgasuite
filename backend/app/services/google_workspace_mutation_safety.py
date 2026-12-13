@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import update
+from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
 from app.connectors.google_workspace_errors import (
@@ -100,6 +100,21 @@ def confirmation_blocks_new_preview(
     )
 
 
+def confirmation_claim_is_active(
+    status: str,
+    expires_at: datetime,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Return whether a cross-workflow claim must remain exclusive."""
+
+    if status in {"executing", "unknown"}:
+        return True
+    return status in {"pending", "succeeded", "reconciled"} and not confirmation_is_expired(
+        expires_at, now=now
+    )
+
+
 def consume_confirmation(
     db: Session,
     model: type[Any],
@@ -159,6 +174,50 @@ def mark_confirmation_reconciled(
 
 def is_ambiguous_mutation_error(error: GoogleWorkspaceError) -> bool:
     return error.code in AMBIGUOUS_MUTATION_CODES
+
+
+def acquire_mutation_claim_lock(db: Session, organization_id: UUID, claim: str) -> None:
+    """Serialize one operation claim on PostgreSQL until the current transaction commits."""
+
+    if db.get_bind().dialect.name != "postgresql":
+        return
+    normalized_claim = claim.strip().casefold()
+    digest = hashlib.sha256(f"{organization_id}:{normalized_claim}".encode()).digest()
+    lock_key = int.from_bytes(digest[:8], byteorder="big", signed=True)
+    db.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": lock_key})
+
+
+def conflicting_user_mutation_exists(
+    db: Session,
+    *,
+    organization_id: UUID,
+    target_google_id: str,
+) -> bool:
+    """Check active cross-workflow claims after acquiring the shared target lock."""
+
+    from app.models import (  # Imported lazily to keep the kernel dependency-light.
+        GoogleWorkspaceUserOrgUnitConfirmation,
+        GoogleWorkspaceUserStatusConfirmation,
+        GoogleWorkspaceUserUpdateConfirmation,
+    )
+
+    models = (
+        GoogleWorkspaceUserOrgUnitConfirmation,
+        GoogleWorkspaceUserStatusConfirmation,
+        GoogleWorkspaceUserUpdateConfirmation,
+    )
+    for model in models:
+        confirmation = db.scalar(
+            select(model).where(
+                model.organization_id == organization_id,
+                model.target_google_id == target_google_id,
+            )
+        )
+        if confirmation is not None and confirmation_claim_is_active(
+            confirmation.status, confirmation.expires_at
+        ):
+            return True
+    return False
 
 
 class BoundedReconciliationWindow:

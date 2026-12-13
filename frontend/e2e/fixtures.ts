@@ -379,6 +379,30 @@ export async function installApiHarness(
     if (path.endsWith("/google-workspace/users/lookup")) {
       return respond({ ...directoryUser, matched_by: "alias", profile: practicalUserProfile });
     }
+    if (path.endsWith("/google-workspace/users/profile/preview") && method === "POST") {
+      return respond({
+        target_google_id: directoryUser.id,
+        primary_email: directoryUser.primary_email,
+        changes: [{ field: "department", current: "Engineering", proposed: "Platform", clearing: false }],
+        confirmation_token: "fictional-profile-preview-token",
+        expires_at: "2026-11-21T08:05:00Z",
+        effect: "Only the listed work-profile fields will change; hidden values remain preserved."
+      });
+    }
+    if (path.endsWith("/google-workspace/users/rename/preview") && method === "POST") {
+      return respond({
+        target_google_id: directoryUser.id,
+        current_primary_email: directoryUser.primary_email,
+        new_primary_email: "alex.renamed@northstar.example.invalid",
+        destination_domain: "northstar.example.invalid",
+        domain_verified: true,
+        collision_check: "no_directory_user_found",
+        typed_confirmation: "alex.renamed@northstar.example.invalid",
+        confirmation_token: "fictional-rename-preview-token",
+        expires_at: "2026-11-21T08:05:00Z",
+        effect: "The primary sign-in address will change and the old address is expected to remain an alias."
+      });
+    }
     if (path.endsWith("/google-workspace/users/admin-role-assignments/list")) {
       return respond({
         user: {

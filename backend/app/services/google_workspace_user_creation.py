@@ -26,6 +26,7 @@ from app.connectors.google_workspace_errors import (
 from app.models import (
     ConnectorConfig,
     GoogleWorkspaceUserCreationConfirmation,
+    GoogleWorkspaceUserUpdateConfirmation,
     Organization,
     User,
 )
@@ -34,7 +35,9 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    acquire_mutation_claim_lock,
     confirmation_blocks_new_preview,
+    confirmation_claim_is_active,
     confirmation_is_expired,
     confirmation_token_digest,
     consume_confirmation,
@@ -179,6 +182,19 @@ class GoogleWorkspaceUserCreationService:
         # or remote calls. An unresolved address must not be resubmitted merely because its
         # operator token expired.
         self._authorized_organization_connector(actor, organization_id)
+        acquire_mutation_claim_lock(self.db, organization_id, f"address:{email}")
+        rename_claim = self.db.scalar(
+            select(GoogleWorkspaceUserUpdateConfirmation).where(
+                GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
+                GoogleWorkspaceUserUpdateConfirmation.destination_email_key == email,
+            )
+        )
+        if rename_claim is not None and confirmation_claim_is_active(
+            rename_claim.status, rename_claim.expires_at
+        ):
+            raise UserCreationError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ADDRESS_CONFLICT, email
+            )
         statement = select(GoogleWorkspaceUserCreationConfirmation).where(
             GoogleWorkspaceUserCreationConfirmation.organization_id == organization_id,
             GoogleWorkspaceUserCreationConfirmation.target_email_key == email,

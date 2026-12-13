@@ -38586,12 +38586,14 @@
         "status": "partial",
         "parity": "partial",
         "backend_or_frontend_paths": [
-          "backend/app/services/google_workspace_user_status.py"
+          "backend/app/services/google_workspace_user_status.py",
+          "backend/app/services/google_workspace_user_update.py",
+          "frontend/src/features/google-workspace/UserProfileManagement.tsx"
         ],
         "evidence_refs": [
           "wgasuite.verify.user_status"
         ],
-        "limitations": "Single-target, tenant-scoped web workflow; upstream selector, CSV, external/nested/role-changing, or broad-object behavior is not equivalent."
+        "limitations": "Single-target, tenant-scoped allowlisted profile/status/OU and primary-email rename workflows; upstream selector, CSV, personal/custom profile, external/nested/role-changing, or broad-object behavior is not equivalent. Profile and rename writes have mocked acceptance only."
       },
       "roadmap": {
         "epic": "DIR-001",
