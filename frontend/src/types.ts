@@ -204,7 +204,8 @@ export interface ConnectorCredentialResult {
 export type GoogleWorkspaceUserMatchType =
   | "primary_email"
   | "alias"
-  | "non_editable_alias";
+  | "non_editable_alias"
+  | "immutable_id";
 
 export type GoogleWorkspaceUserProfileFieldStatus =
   | "available"
@@ -436,6 +437,74 @@ export interface GoogleWorkspaceUserCreationReconciliationResult {
   status: "observed_unattributed" | "not_observed" | "unknown";
   primary_email: string;
   observed_google_user_id: string | null;
+  attempts: number;
+  correlation_id: string;
+  message: string;
+}
+
+export interface GoogleWorkspaceUserProfileChanges {
+  given_name?: string;
+  family_name?: string;
+  job_title?: string | null;
+  department?: string | null;
+  organization_name?: string | null;
+  work_location?: string | null;
+  manager_email?: string | null;
+  work_phones?: string[];
+  work_emails?: string[];
+}
+
+export interface GoogleWorkspaceUserFieldChange {
+  field: string;
+  current: string | string[] | null;
+  proposed: string | string[] | null;
+  clearing: boolean;
+}
+
+export interface GoogleWorkspaceUserProfileUpdatePreview {
+  target_google_id: string;
+  primary_email: string;
+  changes: GoogleWorkspaceUserFieldChange[];
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+}
+
+export interface GoogleWorkspaceUserProfileUpdateResult {
+  target_google_id: string;
+  primary_email: string;
+  changed_fields: string[];
+  outcome: "updated";
+  message: string;
+}
+
+export interface GoogleWorkspaceUserRenamePreview {
+  target_google_id: string;
+  current_primary_email: string;
+  new_primary_email: string;
+  destination_domain: string;
+  domain_verified: boolean;
+  collision_check: "no_directory_user_found";
+  typed_confirmation: string;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+}
+
+export interface GoogleWorkspaceUserRenameResult {
+  target_google_id: string;
+  previous_primary_email: string;
+  primary_email: string;
+  old_address_alias_observed: boolean | null;
+  outcome: "renamed";
+  message: string;
+}
+
+export interface GoogleWorkspaceUserUpdateReconciliationResult {
+  operation: "profile_update" | "primary_email_rename";
+  status: "verified" | "observed_unattributed" | "unknown";
+  target_google_id: string;
+  observed_primary_email: string | null;
   attempts: number;
   correlation_id: string;
   message: string;

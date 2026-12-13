@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
-import { lookupGoogleWorkspaceUser } from "../../api/client";
+import { getGoogleWorkspaceUserById, lookupGoogleWorkspaceUser } from "../../api/client";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Feedback";
 import { Input } from "../../components/ui/FormControls";
@@ -29,6 +29,7 @@ import { MailboxDelegates } from "./MailboxDelegates";
 import { UserAdminRoleAssignments } from "./UserAdminRoleAssignments";
 import { UserGroupMemberships } from "./UserGroupMemberships";
 import { UserOrgUnitMove } from "./UserOrgUnitMove";
+import { UserProfileManagement } from "./UserProfileManagement";
 import { UserStatusManagement } from "./UserStatusManagement";
 import {
   administratorLabel,
@@ -51,7 +52,8 @@ const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const matchLabels = {
   primary_email: "Matched primary email",
   alias: "Matched editable alias",
-  non_editable_alias: "Matched non-editable alias"
+  non_editable_alias: "Matched non-editable alias",
+  immutable_id: "Refreshed by immutable user ID"
 };
 
 function formatDirectoryTime(value: string | null): string {
@@ -114,6 +116,32 @@ export function UserLookup({
     try {
       const user = await lookupGoogleWorkspaceUser(organizationId, email, controller.signal);
       if (requestSequence.current === sequence) setResult(user);
+    } catch (lookupError) {
+      if (controller.signal.aborted || requestSequence.current !== sequence) return;
+      setError(googleWorkspaceUserLookupError(lookupError));
+    } finally {
+      if (requestSequence.current === sequence) {
+        requestController.current = null;
+        setIsLoading(false);
+      }
+    }
+  }, [canSearch, connectorReady, organizationId]);
+
+  const runLookupById = useCallback(async (userId: string) => {
+    if (!organizationId || !connectorReady || !canSearch) return;
+    requestController.current?.abort();
+    const controller = new AbortController();
+    requestController.current = controller;
+    const sequence = requestSequence.current + 1;
+    requestSequence.current = sequence;
+    setError(null);
+    setIsLoading(true);
+    try {
+      const user = await getGoogleWorkspaceUserById(organizationId, userId, controller.signal);
+      if (requestSequence.current === sequence) {
+        setResult(user);
+        setQuery(user.primary_email);
+      }
     } catch (lookupError) {
       if (controller.signal.aborted || requestSequence.current !== sequence) return;
       setError(googleWorkspaceUserLookupError(lookupError));
@@ -355,6 +383,12 @@ export function UserLookup({
                       <p>Protected workflows revalidate this account before making a change.</p>
                     </div>
                   </div>
+                  <UserProfileManagement
+                    organizationId={organizationId}
+                    user={result}
+                    canMutate={canManageDelegates}
+                    onRefreshById={runLookupById}
+                  />
                   <UserStatusManagement
                     organizationId={organizationId}
                     connectorConfig={connectorConfig}

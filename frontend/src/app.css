@@ -1761,6 +1761,88 @@ h4 {
   padding: var(--space-5);
 }
 
+.user-profile-management {
+  display: grid;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+  border-bottom: 1px solid var(--color-border-subtle);
+}
+
+.user-profile-management h5 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: var(--font-size-sm);
+}
+
+.user-profile-action-buttons,
+.user-profile-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.user-profile-modal {
+  width: min(46rem, calc(100vw - 2rem));
+}
+
+.user-profile-form,
+.user-profile-preview {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.user-profile-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.user-profile-preview dl {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.user-profile-preview dl > div {
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-subtle);
+}
+
+.user-profile-preview dt {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+}
+
+.user-profile-preview dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.user-profile-preview dd em {
+  color: var(--color-warning-text);
+  font-size: var(--font-size-xs);
+}
+
+@media (max-width: 40rem) {
+  .user-profile-form-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .user-profile-action-buttons > button,
+  .user-profile-form-actions > button {
+    width: 100%;
+  }
+}
+
 .user-status-heading {
   align-items: start;
   display: flex;
