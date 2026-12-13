@@ -145,8 +145,8 @@ unknown structured entries during changes and avoid exposing unrelated personal 
 | Capability | Classification | Google method/scope | Current safety evidence / remaining work |
 | --- | --- | --- | --- |
 | Create user | **Not implemented** | `users.insert`; `admin.directory.user` | Needs verified domain/OU, duplicate/conflict handling, secret-safe initial password, exact result read-back and propagation-aware reconciliation. Delegated admins have Google limitations. |
-| Update practical profile | **Backend only for narrow status/OU subsets; general workflow absent** | `users.update` or `users.patch`; `admin.directory.user` | Existing status and OU code must not become a generic unrestricted writer. Introduce field allowlists and stale-profile protection. |
-| Rename primary email | **Not implemented** | User update using immutable user key; `admin.directory.user` | Requires verified domain, collision checks, explicit downstream impact and old-address alias handling. Google documents broad rename effects. |
+| Update practical profile | **Implemented; mocked write acceptance only** | `users.update`; `admin.directory.user` | Allowlisted work fields only; authoritative server-side array merge preserves hidden personal and unrelated entries. Live write not yet authorized. |
+| Rename primary email | **Implemented; mocked write acceptance only** | `users.update` using immutable user ID; `admin.directory.user` | Separate verified-domain/collision workflow with typed confirmation and old-address alias observation. Live write not yet authorized. |
 | Suspend user | **Implemented and independently live verified** | `users.update` with only `suspended`; `admin.directory.user` | Five-minute digest-only confirmation, admin/self/guest/archive protections, exactly one no-retry write, audit and bounded read reconciliation. |
 | Reactivate user | **Implemented and independently live verified** | Same narrow method/scope | Limited to verified administrator-controlled suspension; not undelete. Original active state was restored in acceptance. |
 | Archive / unarchive | **Not implemented; defer pending owner decision** | User update; `admin.directory.user` | Google exposes `archived`, but licensing/data/service impact needs separate policy and acceptance. |
@@ -351,11 +351,14 @@ These are planning identifiers only; do not create the tasks before owner review
 ### GW-006.2 — Guarded profile update and primary-email rename
 
 - **Priority:** P0.
+- **Implementation:** protected backend and responsive User Detail actions implemented in GW-006.2;
+  live Google write acceptance remains pending separate authorization.
 - **Scope:** approved practical fields; rename as a distinct action. No admin-role, suspension,
   archive, password, OU or alias payload fields.
 - **Reuse:** exact lookup, mutation kernel, stale-state binding and bounded read reconciliation.
-- **Security:** immutable ID, field allowlist, before-state digest/ETag, domain/collision checks,
-  one patch/update, no full-profile round trip.
+- **Security:** immutable ID, field allowlist, authoritative transient full-array merge, before-state
+  digest, domain/collision checks and one no-retry update. Google exposes no documented conditional
+  user-update precondition, so a residual external race remains after immediate revalidation.
 - **Acceptance:** external change invalidates confirmation; payload contains only approved fields;
   rename impact and resulting old-address alias are independently verified.
 

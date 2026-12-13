@@ -69,6 +69,9 @@ Implemented today:
   authorization and safe account details;
 - read-only, customer-scoped Directory user listing with server-side search and filters, supported
   sorting, opaque-token pagination, and selection into the exact user detail workflow;
+- guarded practical work-profile updates and primary-email rename as separate immutable-ID user
+  workflows, with authoritative repeated-array preservation, protected-account checks, typed
+  confirmation for rename, no-retry writes and read-only ambiguous-outcome reconciliation;
 - read-only, customer-scoped domain and domain-alias inventory with primary/secondary/alias
   classification, verification metadata and duplicate-safe alias reconciliation;
 - read-only, customer-scoped Organizational Units hierarchy and identifier-based details, with
@@ -212,6 +215,16 @@ state. This capability requires separately authorizing
 `https://www.googleapis.com/auth/admin.directory.user`; the existing read-only connection test does
 not verify write permission. Suspension restricts service access without deleting data and license
 charges may continue. Reactivation is not deleted-user recovery.
+
+User Detail also provides two separate, customer-admin-only user update workflows. Practical
+profile editing is limited to names, primary work organization/title/department/location, one
+manager relation, work telephone numbers and additional work emails. The server transiently reads
+and merges complete Google arrays so hidden personal and unrelated entries are preserved but never
+returned, stored or audited. Primary-email rename uses the immutable user ID, verified tenant
+domains, collision checks and exact typed confirmation. Both use digest-only single-use previews,
+one `users.update(...).execute(num_retries=0)` call and bounded read-only reconciliation. Google
+normally retains the old address as an alias and propagation may take up to 10 minutes. Automated
+tests mock these writes; no live profile or rename operation is claimed.
 
 The **Domains** tool uses the independently verified immutable Google customer ID for
 `domains.list`, `domainAliases.list`, `domains.get` and `domainAliases.get` with only the

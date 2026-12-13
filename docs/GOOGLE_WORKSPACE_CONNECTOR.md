@@ -307,6 +307,33 @@ whether a matching account is observed without claiming this request created it.
 is implemented and covered by mocked and disposable-PostgreSQL tests; no live Google user creation
 is authorized or claimed by GW-006.1 implementation validation.
 
+## Guarded practical profile update and primary-email rename
+
+User Detail exposes two separate protected workflows. Profile editing accepts only given/family
+name, primary organization title/department/name/location, one manager relation, work telephone
+numbers and non-primary work email entries. The backend retrieves the authoritative full Google
+arrays immediately before preview and execution, changes only the selected work entries, and sends
+the complete merged array required by `users.update`. Hidden personal and unrelated records remain
+transient: they are never returned, persisted, audited or logged. Multiple primary organization or
+manager records, incomplete administrator-role evidence, and stale state fail closed.
+
+Primary-email rename targets the immutable Google user ID, accepts only a verified primary or
+secondary tenant domain, checks active/alias/deleted-account collisions, coordinates its destination
+address with guarded user creation, and requires the exact new address as typed confirmation. Google
+normally retains the old address as an alias and documents propagation of up to 10 minutes; WGASuite
+does not sign the user out or alter aliases, passwords, licenses or external systems.
+
+Both operations bind actor, customer, connector revision, immutable user ID, operation, approved
+change digest and a current-state fingerprint to a five-minute digest-only confirmation. Execution
+re-reads protected-account and role evidence, atomically consumes the confirmation, and submits at
+most one `users.update(...).execute(num_retries=0)`. Timeout/network/5xx outcomes are never retried;
+bounded read-only reconciliation reports observed state without claiming attribution. Google does
+not document a conditional ETag precondition for this method, so direct concurrent Admin Console
+changes remain a residual race after the final re-read.
+
+Automated acceptance mocks all Google writes. No real profile update or primary-email rename is
+authorized or claimed by GW-006.2 implementation validation.
+
 ## Read-only domains and domain aliases
 
 The **Domains** page resolves the immutable Google customer ID through the configured delegated
