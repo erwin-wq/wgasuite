@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -11,7 +12,10 @@ from app.connectors.google_workspace_credentials import (
     DIRECTORY_USER_WRITE_SCOPE,
 )
 from app.connectors.google_workspace_errors import GoogleWorkspaceError, GoogleWorkspaceErrorCode
-from app.models import GoogleWorkspaceUserUpdateConfirmation
+from app.models import (
+    GoogleWorkspaceUserCreationConfirmation,
+    GoogleWorkspaceUserUpdateConfirmation,
+)
 from app.services.google_workspace_user_alias import (
     ALIAS_LIMIT,
     GoogleWorkspaceUserAliasService,
@@ -411,3 +415,40 @@ def test_protected_admin_is_rejected_before_alias_client_construction(
         )
     assert caught.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_ADMIN_PROTECTED
     assert setup.factory.calls == []
+
+
+def test_pending_user_creation_claim_blocks_alias_add_for_same_address(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session, [alias_list(), {"users": []}])
+    connector = setup.organization.connector_configs[0]
+    db_session.add(
+        GoogleWorkspaceUserCreationConfirmation(
+            organization_id=setup.organization.id,
+            customer_id=setup.organization.customer_id,
+            connector_config_id=connector.id,
+            connector_config_revision=connector.connection_config_revision,
+            actor_user_id=setup.actor.id,
+            google_customer_id="C-google-1",
+            target_primary_email="casey.alias@example.test",
+            target_email_key="casey.alias@example.test",
+            given_name="Alias",
+            family_name="Conflict",
+            domain_name="example.test",
+            org_unit_id="id:root",
+            org_unit_path="/",
+            change_password_at_next_login=True,
+            token_digest="c" * 64,
+            status="pending",
+            expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        )
+    )
+    db_session.commit()
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        setup.service.preview_add(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            target_google_id="user-1",
+            alias="CASEY.ALIAS@example.test",
+        )
+    assert caught.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_ADDRESS_CONFLICT

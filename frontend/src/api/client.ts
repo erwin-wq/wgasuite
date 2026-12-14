@@ -57,6 +57,10 @@ import type {
   GoogleWorkspaceUserRenamePreview,
   GoogleWorkspaceUserRenameResult,
   GoogleWorkspaceUserUpdateReconciliationResult,
+  GoogleWorkspaceUserAliasInventory,
+  GoogleWorkspaceUserAliasMutationResult,
+  GoogleWorkspaceUserAliasPreview,
+  GoogleWorkspaceUserAliasReconciliationResult,
   GroupMembershipMutationResult,
   GroupMembershipPreview,
   GroupMembershipReconciliationResult,
@@ -883,6 +887,76 @@ export function reconcileGoogleWorkspaceUserUpdate(
     {
       method: "POST",
       body: JSON.stringify({ confirmation_token: confirmationToken, ...payload }),
+      signal
+    }
+  );
+}
+
+export function getGoogleWorkspaceUserAliasInventory(
+  organizationId: string,
+  userId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserAliasInventory> {
+  return request<GoogleWorkspaceUserAliasInventory>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/aliases/inventory`,
+    {
+      method: "POST",
+      body: JSON.stringify({ target_google_id: userId }),
+      signal
+    }
+  );
+}
+
+export function previewGoogleWorkspaceUserAlias(
+  organizationId: string,
+  operation: "add" | "remove",
+  userId: string,
+  alias: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserAliasPreview> {
+  return request<GoogleWorkspaceUserAliasPreview>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/aliases/${operation}/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify({ target_google_id: userId, alias }),
+      signal
+    }
+  );
+}
+
+export function executeGoogleWorkspaceUserAlias(
+  organizationId: string,
+  operation: "add" | "remove",
+  confirmationToken: string,
+  alias: string,
+  typedConfirmation: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserAliasMutationResult> {
+  return request<GoogleWorkspaceUserAliasMutationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/aliases/${operation}`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        confirmation_token: confirmationToken,
+        alias,
+        typed_confirmation: typedConfirmation
+      }),
+      signal
+    }
+  );
+}
+
+export function reconcileGoogleWorkspaceUserAlias(
+  organizationId: string,
+  confirmationToken: string,
+  alias: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserAliasReconciliationResult> {
+  return request<GoogleWorkspaceUserAliasReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/aliases/reconcile`,
+    {
+      method: "POST",
+      body: JSON.stringify({ confirmation_token: confirmationToken, alias }),
       signal
     }
   );
