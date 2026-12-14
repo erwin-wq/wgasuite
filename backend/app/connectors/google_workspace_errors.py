@@ -103,6 +103,24 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GOOGLE_USER_RENAME_TYPED_CONFIRMATION_INVALID = (
         "google_user_rename_typed_confirmation_invalid"
     )
+    GOOGLE_USER_ALIAS_INPUT_INVALID = "google_user_alias_input_invalid"
+    GOOGLE_USER_ALIAS_DOMAIN_INVALID = "google_user_alias_domain_invalid"
+    GOOGLE_USER_ALIAS_QUOTA_EXCEEDED = "google_user_alias_quota_exceeded"
+    GOOGLE_USER_ALIAS_ALREADY_EXISTS = "google_user_alias_already_exists"
+    GOOGLE_USER_ALIAS_NOT_FOUND = "google_user_alias_not_found"
+    GOOGLE_USER_ALIAS_NON_EDITABLE = "google_user_alias_non_editable"
+    GOOGLE_USER_ALIAS_ADDRESS_CONFLICT = "google_user_alias_address_conflict"
+    GOOGLE_USER_ALIAS_DELETED_CONFLICT = "google_user_alias_deleted_conflict"
+    GOOGLE_USER_ALIAS_STATE_CHANGED = "google_user_alias_state_changed"
+    GOOGLE_USER_ALIAS_CONFIRMATION_INVALID = "google_user_alias_confirmation_invalid"
+    GOOGLE_USER_ALIAS_CONFIRMATION_EXPIRED = "google_user_alias_confirmation_expired"
+    GOOGLE_USER_ALIAS_CONFIRMATION_USED = "google_user_alias_confirmation_used"
+    GOOGLE_USER_ALIAS_TYPED_CONFIRMATION_INVALID = (
+        "google_user_alias_typed_confirmation_invalid"
+    )
+    GOOGLE_USER_ALIAS_RECONCILIATION_NOT_AVAILABLE = (
+        "google_user_alias_reconciliation_not_available"
+    )
     GMAIL_API_UNAVAILABLE = "gmail_api_unavailable"
     GMAIL_SCOPE_MISSING = "gmail_scope_missing"
     GMAIL_MAILBOX_NOT_CONFIGURED = "gmail_mailbox_not_configured"
@@ -397,6 +415,48 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_TYPED_CONFIRMATION_INVALID: (
         "Type the exact new primary email address to confirm the rename."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_INPUT_INVALID: (
+        "Enter one valid user alias email address."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_DOMAIN_INVALID: (
+        "Choose a verified primary or secondary domain from this Workspace tenant."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_QUOTA_EXCEEDED: (
+        "This account has reached Google's user-alias limit."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_ALREADY_EXISTS: (
+        "That editable or non-editable address is already associated with this account."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_NOT_FOUND: (
+        "That editable alias is no longer assigned to this account."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_NON_EDITABLE: (
+        "That address is primary or non-editable and cannot be removed here."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_ADDRESS_CONFLICT: (
+        "A user, user alias, or another Directory resource already uses that address."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_DELETED_CONFLICT: (
+        "A recently deleted user still reserves that address."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_STATE_CHANGED: (
+        "The user or alias inventory changed after preview. Refresh and review again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_CONFIRMATION_INVALID: (
+        "The alias confirmation is invalid. Preview the operation again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_CONFIRMATION_EXPIRED: (
+        "The alias confirmation expired. Preview the operation again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_CONFIRMATION_USED: (
+        "This alias change was already submitted or is still being resolved."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_TYPED_CONFIRMATION_INVALID: (
+        "Type the exact alias address to confirm this change."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_RECONCILIATION_NOT_AVAILABLE: (
+        "This alias change is not eligible for read-only reconciliation."
     ),
     GoogleWorkspaceErrorCode.GMAIL_API_UNAVAILABLE: (
         "The Gmail API is not enabled or accessible for this Google Cloud project."

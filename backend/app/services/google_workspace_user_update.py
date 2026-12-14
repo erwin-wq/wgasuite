@@ -500,6 +500,13 @@ class GoogleWorkspaceUserUpdateService:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ADMIN_PROTECTED)
         return organization, connector, target
 
+    def resolve_mutable_target(
+        self, actor: User, organization_id: UUID, target_google_id: str
+    ) -> tuple[Organization, ConnectorConfig, GoogleWorkspaceUserLookupResult]:
+        """Apply the shared protected-standard-user policy for another guarded workflow."""
+
+        return self._resolve_target(actor, organization_id, target_google_id)
+
     def _read_raw(
         self, actor: User, organization_id: UUID, user_id: str, *, timeout: float | None = None
     ) -> dict[str, Any]:

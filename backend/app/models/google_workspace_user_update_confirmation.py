@@ -22,7 +22,8 @@ class GoogleWorkspaceUserUpdateConfirmation(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "google_workspace_user_update_confirmations"
     __table_args__ = (
         CheckConstraint(
-            "operation IN ('profile_update','primary_email_rename')",
+            "operation IN ('profile_update','primary_email_rename','user_alias_add',"
+            "'user_alias_remove')",
             name="ck_google_user_update_operation",
         ),
         CheckConstraint(
@@ -32,7 +33,8 @@ class GoogleWorkspaceUserUpdateConfirmation(UUIDPrimaryKeyMixin, Base):
         ),
         CheckConstraint(
             "(operation = 'profile_update' AND destination_email_key IS NULL) OR "
-            "(operation = 'primary_email_rename' AND destination_email_key IS NOT NULL)",
+            "(operation IN ('primary_email_rename','user_alias_add','user_alias_remove') "
+            "AND destination_email_key IS NOT NULL)",
             name="ck_google_user_update_destination",
         ),
         UniqueConstraint(

@@ -127,6 +127,16 @@ from app.schemas.google_workspace_user import (
     GoogleWorkspaceUserLookupRequest,
     GoogleWorkspaceUserRead,
 )
+from app.schemas.google_workspace_user_alias import (
+    UserAliasInventoryRead,
+    UserAliasInventoryRequest,
+    UserAliasMutationRead,
+    UserAliasMutationRequest,
+    UserAliasPreviewRead,
+    UserAliasPreviewRequest,
+    UserAliasReconciliationRead,
+    UserAliasReconciliationRequest,
+)
 from app.schemas.google_workspace_user_creation import (
     GoogleWorkspaceUserCreationPreviewRead,
     GoogleWorkspaceUserCreationPreviewRequest,
@@ -263,6 +273,10 @@ from app.services.google_workspace_orgunits import (
     GoogleWorkspaceOrganizationalUnits,
     OrganizationalUnit,
     OrganizationalUnitTreeNode,
+)
+from app.services.google_workspace_user_alias import (
+    GoogleWorkspaceUserAliasService,
+    UserAliasAmbiguousError,
 )
 from app.services.google_workspace_user_creation import (
     GoogleWorkspaceUserCreationReconciliationService,
@@ -4114,6 +4128,334 @@ def reconcile_google_workspace_user_creation(
         ),
     )
     return GoogleWorkspaceUserCreationReconciliationRead(**result.__dict__)
+
+
+USER_ALIAS_REJECTION_CODES = frozenset(
+    {
+        GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH,
+        GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ADMIN_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_SELF_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_SERVICE_ACCOUNT_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ARCHIVED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_GUEST_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_INPUT_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_DOMAIN_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_QUOTA_EXCEEDED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_ALREADY_EXISTS,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_NOT_FOUND,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_NON_EDITABLE,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_ADDRESS_CONFLICT,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_DELETED_CONFLICT,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_STATE_CHANGED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_CONFIRMATION_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_CONFIRMATION_EXPIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_CONFIRMATION_USED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_TYPED_CONFIRMATION_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_RECONCILIATION_NOT_AVAILABLE,
+    }
+)
+
+
+def user_alias_http_error(
+    error: GoogleWorkspaceError,
+    *,
+    extra_detail: dict[str, object] | None = None,
+) -> HTTPException:
+    detail: dict[str, object] = {"code": error.code.value, "message": str(error)}
+    if extra_detail:
+        detail.update(extra_detail)
+    return HTTPException(
+        status_code=(
+            status.HTTP_409_CONFLICT
+            if error.code in USER_ALIAS_REJECTION_CODES
+            else status.HTTP_502_BAD_GATEWAY
+        ),
+        detail=detail,
+    )
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/aliases/inventory",
+    response_model=UserAliasInventoryRead,
+    tags=["google-workspace"],
+)
+def get_google_workspace_user_alias_inventory(
+    organization_id: UUID,
+    payload: UserAliasInventoryRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> UserAliasInventoryRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user_alias.inventory_viewed"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserAliasService.from_settings(db).inventory(
+            actor=current_user,
+            organization_id=organization.id,
+            target_google_id=payload.target_google_id,
+        )
+    except GoogleWorkspaceError as error:
+        raise user_alias_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {
+                "editable_alias_count": len(result.editable_aliases),
+                "non_editable_alias_count": len(result.non_editable_aliases),
+                "read_only": True,
+            }
+        ),
+    )
+    return UserAliasInventoryRead(**result.__dict__)
+
+
+def _preview_user_alias_change(
+    *,
+    operation: str,
+    organization_id: UUID,
+    payload: UserAliasPreviewRequest,
+    db: Session,
+    current_user: User,
+) -> UserAliasPreviewRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = f"google_workspace.user_alias.{operation}_previewed"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    service = GoogleWorkspaceUserAliasService.from_settings(db)
+    try:
+        result = (
+            service.preview_add(
+                actor=current_user,
+                organization_id=organization.id,
+                target_google_id=payload.target_google_id,
+                alias=payload.alias,
+            )
+            if operation == "add"
+            else service.preview_remove(
+                actor=current_user,
+                organization_id=organization.id,
+                target_google_id=payload.target_google_id,
+                alias=payload.alias,
+            )
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=payload.target_google_id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in USER_ALIAS_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"alias_operation": operation}),
+        )
+        raise user_alias_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {"alias_operation": operation, "alias": result.alias}
+        ),
+    )
+    return UserAliasPreviewRead(**result.__dict__)
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/aliases/add/preview",
+    response_model=UserAliasPreviewRead,
+    tags=["google-workspace"],
+)
+def preview_google_workspace_user_alias_add(
+    organization_id: UUID,
+    payload: UserAliasPreviewRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> UserAliasPreviewRead:
+    return _preview_user_alias_change(
+        operation="add",
+        organization_id=organization_id,
+        payload=payload,
+        db=db,
+        current_user=current_user,
+    )
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/aliases/remove/preview",
+    response_model=UserAliasPreviewRead,
+    tags=["google-workspace"],
+)
+def preview_google_workspace_user_alias_remove(
+    organization_id: UUID,
+    payload: UserAliasPreviewRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> UserAliasPreviewRead:
+    return _preview_user_alias_change(
+        operation="remove",
+        organization_id=organization_id,
+        payload=payload,
+        db=db,
+        current_user=current_user,
+    )
+
+
+def _execute_user_alias_change(
+    *,
+    operation: str,
+    organization_id: UUID,
+    payload: UserAliasMutationRequest,
+    db: Session,
+    current_user: User,
+) -> UserAliasMutationRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = (
+        "google_workspace.user_alias.added"
+        if operation == "add"
+        else "google_workspace.user_alias.removed"
+    )
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserAliasService.from_settings(db).execute(
+            actor=current_user,
+            organization_id=organization.id,
+            operation="user_alias_add" if operation == "add" else "user_alias_remove",
+            **payload.model_dump(),
+        )
+    except GoogleWorkspaceError as error:
+        detail = (
+            {"correlation_id": error.correlation_id, "reconciliation_available": True}
+            if isinstance(error, UserAliasAmbiguousError)
+            else None
+        )
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in USER_ALIAS_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata(
+                {"alias_operation": operation, "alias": payload.alias, **(detail or {})}
+            ),
+        )
+        raise user_alias_http_error(error, extra_detail=detail) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {"alias_operation": operation, "alias": result.alias, "outcome": result.outcome}
+        ),
+    )
+    return UserAliasMutationRead(**result.__dict__)
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/aliases/add",
+    response_model=UserAliasMutationRead,
+    tags=["google-workspace"],
+)
+def add_google_workspace_user_alias(
+    organization_id: UUID,
+    payload: UserAliasMutationRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> UserAliasMutationRead:
+    return _execute_user_alias_change(
+        operation="add",
+        organization_id=organization_id,
+        payload=payload,
+        db=db,
+        current_user=current_user,
+    )
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/aliases/remove",
+    response_model=UserAliasMutationRead,
+    tags=["google-workspace"],
+)
+def remove_google_workspace_user_alias(
+    organization_id: UUID,
+    payload: UserAliasMutationRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> UserAliasMutationRead:
+    return _execute_user_alias_change(
+        operation="remove",
+        organization_id=organization_id,
+        payload=payload,
+        db=db,
+        current_user=current_user,
+    )
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/aliases/reconcile",
+    response_model=UserAliasReconciliationRead,
+    tags=["google-workspace"],
+)
+def reconcile_google_workspace_user_alias(
+    organization_id: UUID,
+    payload: UserAliasReconciliationRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> UserAliasReconciliationRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user_alias.reconciled"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserAliasService.from_settings(db).reconcile(
+            actor=current_user, organization_id=organization.id, **payload.model_dump()
+        )
+    except GoogleWorkspaceError as error:
+        raise user_alias_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        outcome="unknown",
+        reason=result.status,
+        metadata=mutation_audit_metadata(
+            {
+                "alias_operation": result.operation,
+                "alias": result.alias,
+                "correlation_id": result.correlation_id,
+                "reconciliation_attempts": result.attempts,
+                "final_state": result.status,
+            }
+        ),
+    )
+    return UserAliasReconciliationRead(**result.__dict__)
 
 
 USER_UPDATE_REJECTION_CODES = frozenset(
