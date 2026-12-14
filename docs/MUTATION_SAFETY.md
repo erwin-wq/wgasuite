@@ -2,7 +2,7 @@
 
 WGASuite exposes deliberately narrow Google Workspace mutation families: Gmail mailbox delegate
 create/remove, direct Google Group member add/remove, eligible Directory user
-suspend/reactivate, standard-user creation, user Organizational Unit movement, and selected
+suspend/reactivate, standard-user creation, guarded user-alias add/remove, user Organizational Unit movement, and selected
 Organizational Unit changes. They retain separate API scopes and operation-specific eligibility
 rules, but share a small safety kernel in `google_workspace_mutation_safety.py`.
 
@@ -70,6 +70,11 @@ Alembic migration is required.
   and audit data, and sends exactly one allowlisted `users.insert` request with conflict takeover
   disabled. Submitted or uncertain addresses remain durable claims; reconciliation is read-only
   and never attributes an observed account to an ambiguous request.
+- User-alias lifecycle resolves the user and alias inventory authoritatively by immutable ID,
+  accepts only verified primary or secondary tenant domains, rejects primary/non-editable/guest,
+  privileged, duplicate, deleted-user and quota-conflicting addresses, coordinates durable address
+  claims with user creation and rename, and sends exactly one alias insert or delete with retries
+  disabled. Reconciliation lists aliases read-only and never repeats an uncertain write.
 
 Automated regression tests use mocked Google clients. Running the test suite does not authorize or
 perform live Google Workspace writes.

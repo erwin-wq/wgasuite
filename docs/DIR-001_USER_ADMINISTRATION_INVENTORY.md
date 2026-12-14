@@ -170,13 +170,14 @@ Effective delegated privileges must be preflighted; an OAuth grant alone is not 
 
 | Capability | Classification | API / scope | Gap |
 | --- | --- | --- | --- |
-| Show aliases for an exact user | **Partial, independently live verified** | Embedded `aliases` and `nonEditableAliases` from `users.get`; read-only user scope | The parity row `directory.users.aliases.list` remains `missing` because WGASuite does not call the dedicated aliases list resource or provide alias pagination/refresh semantics. |
-| Add alias | **Not implemented** | `users.aliases.insert`; preferably least-privilege `admin.directory.user.alias` | Needs canonical user ID/customer, verified tenant domain, global duplicate/collision handling, guest restriction, preview/confirmation and read-back. |
-| Remove alias | **Not implemented** | `users.aliases.delete`; same alias scope | Must protect primary and non-editable aliases, bind exact alias state and reconcile propagation without replaying the delete. |
-| Duplicate prevention | **Not implemented for mutations** | Preflight plus authoritative response | Local preflight cannot prove global availability; Google conflict remains authoritative. |
+| Show aliases for an exact user | **Implemented; mocked mutation-release evidence, earlier embedded detail independently live verified** | Dedicated `users.aliases.list` reconciled with `users.get`; existing read-only user scope | Dedicated single-user inventory is authoritative and tenant-bound. No bulk/CSV listing; the new dedicated call has not been independently live accepted. |
+| Add alias | **Implemented; live acceptance pending** | One `users.aliases.insert` by immutable user ID; existing full user scope | Verified primary/secondary domain, collision/deleted-user/quota and protected-account checks, preview, confirmation, no-retry write and read-back. |
+| Remove alias | **Implemented; live acceptance pending** | One `users.aliases.delete` by immutable user ID and exact alias; existing full user scope | Primary and non-editable aliases are protected; exact inventory is bound to the preview and ambiguous outcomes are read-only reconciled. |
+| Duplicate prevention | **Implemented with fail-closed local preflight** | Active users, aliases, deleted users and durable local address claims | Google conflict remains authoritative for races outside WGASuite; it is classified as a definitive failed attempt and never retried. |
 
-The dedicated alias-only scopes are narrower than the existing global user write scope and should
-be preferred for alias mutation if Google DWD and delegated privileges support the complete flow.
+Google documents alias-only scopes, but WGASuite reuses the already authorized full user scope for
+the complete authoritative user, deleted-user and alias preflight. This release does not broaden
+DWD. A future scope reduction may use the alias-only scope only after the whole contract is proven.
 
 ### Relationships
 
@@ -365,7 +366,8 @@ These are planning identifiers only; do not create the tasks before owner review
 ### DIR-001.2 — User alias lifecycle
 
 - **Priority:** P0.
-- **Scope:** dedicated alias list plus guarded add/remove of editable aliases only.
+- **Implementation:** dedicated alias list plus guarded add/remove of editable aliases is complete;
+  live add/remove acceptance requires separate authorization and is not claimed by this release.
 - **Reuse:** exact lookup identity/customer proof and shared confirmation/audit controls.
 - **Security:** alias-specific scopes if feasible, verified tenant domain, primary/non-editable/guest
   protections, collision failure, one no-retry write and bounded read-back.

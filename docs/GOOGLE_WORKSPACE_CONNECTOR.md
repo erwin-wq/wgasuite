@@ -443,6 +443,32 @@ uses the same confirmation, no-retry, reconciliation and sanitized-audit contrac
 `orgunits.insert`. Audit metadata records safe IDs, paths, outcomes and correlation values, never
 descriptions, confirmation tokens, credentials or raw Google responses.
 
+## Guarded user alias lifecycle
+
+User Detail loads editable aliases through `users.aliases.list` by immutable Google user ID and
+cross-checks them against the tenant-verified `users.get` resource. Google-managed
+`nonEditableAliases` remain visible but cannot be removed. Add is limited to a verified primary or
+secondary domain from the selected customer; domain aliases are deliberately excluded.
+
+Preview and execution revalidate the immutable user, customer, exact alias inventory, eligible
+domain, protected-account status, connector revision, active/deleted-address conflicts, quota and
+durable WGASuite address claims. Primary aliases, non-editable aliases, guest/service/admin accounts
+and no-op operations fail closed. Execution consumes one five-minute digest-only confirmation and
+submits one operation-scoped request with automatic retries disabled:
+
+```text
+users.aliases.insert(userKey=<immutable user ID>, body={"alias": "<exact address>"})
+users.aliases.delete(userKey=<immutable user ID>, alias=<exact address>)
+```
+
+The already authorized full Directory user scope supports the complete lookup, deleted-user
+collision and mutation contract; DIR-001.2 does not broaden DWD. A timeout, network interruption or
+upstream 5xx is never replayed. Bounded `users.aliases.list` reconciliation reports whether the
+approved alias state is observed without attributing causation. Audit metadata contains only safe
+immutable IDs, the approved alias, operation/outcome and correlation values—never confirmation
+tokens, credentials, raw Google responses or user profiles. Automated validation uses mocked
+Google clients; live add/remove acceptance requires separate explicit authorization.
+
 ## User detail and reverse group memberships
 
 The exact user detail combines Directory identity, aliases, account/admin flags and available
