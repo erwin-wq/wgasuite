@@ -12,9 +12,8 @@
   collision, deleted-user, quota, state-fingerprint, atomic confirmation, no-retry and bounded
   reconciliation controls; responsive alias-management UI; immutable-ID refresh; tenant-switch
   cancellation; frontend and PostgreSQL concurrency regression coverage.
-- Current validation: the last full backend suite passed 751 tests with 11 opt-in PostgreSQL skips;
-  every PostgreSQL-only test passed separately (11/11), and 58 focused backend security tests pass
-  after the final coordination cases were added. The full frontend suite passed 258 tests. Ruff,
+- Current validation: the final full backend suite passed 755 tests with 11 opt-in PostgreSQL skips;
+  every PostgreSQL-only test passed separately (11/11). The full frontend suite passed 258 tests. Ruff,
   Python compilation, frontend lint/typecheck/build, both zero-vulnerability npm audits and
   deterministic 709-capability parity validation passed. The isolated API smoke environment passed
   and removed its temporary resources. Full Chrome QA passed 69 tests with 18 intentional skips,
@@ -26,5 +25,5 @@
   unsafe downgrade. The persistent database remains at `0026` pending protected publication.
 - Migration: `0027_google_user_alias_lifecycle` added but not applied to persistent PostgreSQL.
 - Live boundary: no Google Workspace write was performed or authorized.
-- Next action: commit the final browser/coordination evidence, rerun the full backend gate, complete
-  the security review, publish through the protected PR, then deploy and reconcile.
+- Next action: complete the final security review, publish through the protected PR, then deploy and
+  reconcile.
