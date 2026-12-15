@@ -379,6 +379,47 @@ export async function installApiHarness(
     if (path.endsWith("/google-workspace/users/lookup")) {
       return respond({ ...directoryUser, matched_by: "alias", profile: practicalUserProfile });
     }
+    if (path.endsWith("/google-workspace/users/aliases/inventory") && method === "POST") {
+      return respond({
+        target_google_id: directoryUser.id,
+        primary_email: directoryUser.primary_email,
+        editable_aliases: directoryUser.aliases,
+        non_editable_aliases: ["alex@managed-alias.example.invalid"],
+        eligible_domains: ["northstar.example.invalid", "research.example.invalid"],
+        alias_limit: 30,
+        inventory_status: "available"
+      });
+    }
+    if (path.endsWith("/google-workspace/users/aliases/add/preview") && method === "POST") {
+      const alias = String(request.postDataJSON()?.alias ?? "");
+      return respond({
+        operation: "user_alias_add",
+        target_google_id: directoryUser.id,
+        primary_email: directoryUser.primary_email,
+        alias,
+        editable_alias_count: directoryUser.aliases.length,
+        alias_limit: 30,
+        typed_confirmation: alias,
+        confirmation_token: "fictional-alias-add-preview-token",
+        expires_at: "2026-11-21T08:05:00Z",
+        effect: "One editable alias will be added to this user."
+      });
+    }
+    if (path.endsWith("/google-workspace/users/aliases/remove/preview") && method === "POST") {
+      const alias = String(request.postDataJSON()?.alias ?? "");
+      return respond({
+        operation: "user_alias_remove",
+        target_google_id: directoryUser.id,
+        primary_email: directoryUser.primary_email,
+        alias,
+        editable_alias_count: directoryUser.aliases.length,
+        alias_limit: 30,
+        typed_confirmation: alias,
+        confirmation_token: "fictional-alias-remove-preview-token",
+        expires_at: "2026-11-21T08:05:00Z",
+        effect: "Mail sent to this alias can stop arriving."
+      });
+    }
     if (path.endsWith("/google-workspace/users/profile/preview") && method === "POST") {
       return respond({
         target_google_id: directoryUser.id,

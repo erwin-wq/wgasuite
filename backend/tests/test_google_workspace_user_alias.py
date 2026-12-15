@@ -452,3 +452,103 @@ def test_pending_user_creation_claim_blocks_alias_add_for_same_address(
             alias="CASEY.ALIAS@example.test",
         )
     assert caught.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_ADDRESS_CONFLICT
+
+
+def test_pending_alias_claim_blocks_remove_profile_and_rename_for_same_user(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session, [alias_list(), {"users": []}])
+    setup.service.preview_add(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        target_google_id="user-1",
+        alias="casey.alias@example.test",
+    )
+
+    with pytest.raises(GoogleWorkspaceError) as remove_error:
+        setup.service.preview_remove(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            target_google_id="user-1",
+            alias="casey.alias@example.test",
+        )
+    assert remove_error.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_CONFIRMATION_USED
+
+    with pytest.raises(GoogleWorkspaceError) as profile_error:
+        setup.service.update_service.preview_profile(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            target_google_id="user-1",
+            changes={"department": "Security"},
+        )
+    assert profile_error.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_USED
+
+    with pytest.raises(GoogleWorkspaceError) as rename_error:
+        setup.service.update_service.preview_rename(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            target_google_id="user-1",
+            new_primary_email="casey.renamed@example.test",
+        )
+    assert rename_error.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_USED
+    assert len(setup.factory.calls) == 2
+
+
+@pytest.mark.parametrize("status", ["executing", "unknown"])
+def test_unresolved_alias_claim_blocks_new_alias_preview(
+    db_session: Session, status: str
+) -> None:
+    setup = setup_service(db_session, [alias_list(), {"users": []}])
+    setup.service.preview_add(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        target_google_id="user-1",
+        alias="casey.alias@example.test",
+    )
+    confirmation = db_session.query(GoogleWorkspaceUserUpdateConfirmation).one()
+    confirmation.status = status
+    confirmation.expires_at = datetime.now(UTC) - timedelta(days=1)
+    db_session.commit()
+
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        setup.service.preview_add(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            target_google_id="user-1",
+            alias="casey.other@example.test",
+        )
+    assert caught.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_CONFIRMATION_USED
+    assert len(setup.factory.calls) == 2
+
+
+def test_expired_successful_alias_removal_releases_target_and_address_claim(
+    db_session: Session,
+) -> None:
+    alias = "casey.alias@example.test"
+    setup = setup_service(
+        db_session,
+        [alias_list(alias), alias_list(), {"users": []}],
+        aliases=[alias],
+    )
+    setup.service.preview_remove(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        target_google_id="user-1",
+        alias=alias,
+    )
+    confirmation = db_session.query(GoogleWorkspaceUserUpdateConfirmation).one()
+    confirmation.status = "succeeded"
+    confirmation.expires_at = datetime.now(UTC) - timedelta(days=1)
+    setup.lookup.target.aliases.clear()
+    db_session.commit()
+
+    preview = setup.service.preview_add(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        target_google_id="user-1",
+        alias=alias,
+    )
+    db_session.refresh(confirmation)
+    assert preview.operation == "user_alias_add"
+    assert confirmation.operation == "user_alias_add"
+    assert confirmation.status == "pending"
