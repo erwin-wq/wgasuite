@@ -37636,7 +37636,7 @@
         "parity": "partial",
         "backend_or_frontend_paths": [
           "backend/app/services/google_workspace_user_alias.py",
-          "backend/app/api/routers/google_workspace.py",
+          "backend/app/api/v1/router.py",
           "frontend/src/features/google-workspace/UserAliasManagement.tsx"
         ],
         "evidence_refs": [
@@ -37700,7 +37700,7 @@
         "parity": "partial",
         "backend_or_frontend_paths": [
           "backend/app/services/google_workspace_user_alias.py",
-          "backend/app/api/routers/google_workspace.py",
+          "backend/app/api/v1/router.py",
           "frontend/src/features/google-workspace/UserAliasManagement.tsx"
         ],
         "evidence_refs": [
@@ -37764,7 +37764,7 @@
         "parity": "partial",
         "backend_or_frontend_paths": [
           "backend/app/services/google_workspace_user_alias.py",
-          "backend/app/api/routers/google_workspace.py",
+          "backend/app/api/v1/router.py",
           "frontend/src/features/google-workspace/UserAliasManagement.tsx"
         ],
         "evidence_refs": [
