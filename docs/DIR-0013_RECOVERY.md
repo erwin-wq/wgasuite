@@ -28,5 +28,13 @@
 - Focused validation: Ruff and Python compilation passed; 77 surrounding backend mutation,
   lifecycle and replacement tests passed; the dedicated password suite contains 15 passing tests.
   Revision 0028 still requires disposable PostgreSQL upgrade/downgrade validation before release.
-- Next action: implement the User Detail password dialogs and API client, then add frontend secret
-  lifecycle, accessibility and browser tests.
+- Checkpoint C completed locally: User Detail reset and independent next-login dialogs; Web Crypto
+  generation; deliberate reveal/copy; local reauthentication; no-store API calls; transient secret
+  clearing; explicit unknown-outcome disposition; tenant/user-switch cancellation; responsive
+  styling; documentation and partial parity mapping.
+- Frontend focused validation: ESLint, TypeScript and production build passed; 32 related unit tests
+  passed; the mocked password preview passed Chrome accessibility/responsive checks at 1440×1000,
+  1280×800 and 390×844 without executing the reset endpoint. The fixture contains synthetic data
+  only and no live Google write is authorized.
+- Next action: run full suites, disposable PostgreSQL concurrency/migration validation, audits,
+  isolated smoke and complete Chrome release QA before publication.

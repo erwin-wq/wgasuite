@@ -124,6 +124,7 @@ export const directoryUser = {
   archived: false,
   is_super_admin: false,
   is_delegated_admin: false,
+  is_guest_user: false,
   is_mailbox_setup: true,
   creation_time: "2024-01-02T03:04:05Z",
   last_login_time: now,
@@ -381,6 +382,31 @@ export async function installApiHarness(
     }
     if (path.endsWith("/google-workspace/users/get") && method === "POST") {
       return respond({ ...directoryUser, matched_by: "primary_email", profile: practicalUserProfile });
+    }
+    if (path.endsWith("/google-workspace/users/password/reauthenticate") && method === "POST") {
+      return respond({
+        reauthentication_token: "fictional-password-reauthentication-token",
+        expires_at: "2099-11-21T08:04:00Z"
+      });
+    }
+    if (path.endsWith("/google-workspace/users/password/preview") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if ("password" in payload || "new_password" in payload) {
+        rejectedWrites.push(`SECRET_IN_PREVIEW ${path}`);
+      }
+      return respond({
+        operation: payload.operation,
+        target_google_id: directoryUser.id,
+        primary_email: directoryUser.primary_email,
+        current_change_password_at_next_login: false,
+        proposed_change_password_at_next_login: payload.change_password_at_next_login,
+        reason: payload.reason,
+        typed_confirmation: `RESET ${directoryUser.primary_email}`,
+        confirmation_token: "fictional-password-preview-token",
+        expires_at: "2099-11-21T08:05:00Z",
+        effect: "Replace the Google password and set the next-login requirement.",
+        external_sso_limitation: "External identity providers are unchanged."
+      });
     }
     if (path.endsWith("/google-workspace/users/aliases/inventory") && method === "POST") {
       return respond({

@@ -30,6 +30,7 @@ import { UserAdminRoleAssignments } from "./UserAdminRoleAssignments";
 import { UserAliasManagement } from "./UserAliasManagement";
 import { UserGroupMemberships } from "./UserGroupMemberships";
 import { UserOrgUnitMove } from "./UserOrgUnitMove";
+import { UserPasswordManagement } from "./UserPasswordManagement";
 import { UserProfileManagement } from "./UserProfileManagement";
 import { UserStatusManagement } from "./UserStatusManagement";
 import {
@@ -376,6 +377,12 @@ export function UserLookup({
                     </div>
                   </div>
                   <UserProfileManagement
+                    organizationId={organizationId}
+                    user={result}
+                    canMutate={canManageDelegates}
+                    onRefreshById={runLookupById}
+                  />
+                  <UserPasswordManagement
                     organizationId={organizationId}
                     user={result}
                     canMutate={canManageDelegates}

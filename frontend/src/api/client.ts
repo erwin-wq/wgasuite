@@ -51,6 +51,13 @@ import type {
   GoogleWorkspaceUserCreationPreviewRequest,
   GoogleWorkspaceUserCreationReconciliationResult,
   GoogleWorkspaceUserCreationResult,
+  GoogleWorkspaceUserPasswordMutationResult,
+  GoogleWorkspaceUserPasswordOperation,
+  GoogleWorkspaceUserPasswordPreview,
+  GoogleWorkspaceUserPasswordReason,
+  GoogleWorkspaceUserPasswordReauthentication,
+  GoogleWorkspaceUserPasswordReconciliationResult,
+  GoogleWorkspaceUserPasswordUnknownResolutionResult,
   GoogleWorkspaceUserProfileChanges,
   GoogleWorkspaceUserProfileUpdatePreview,
   GoogleWorkspaceUserProfileUpdateResult,
@@ -147,19 +154,24 @@ export function clearStoredAuthToken(): void {
   }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+interface RequestOptions extends RequestInit {
+  preserveAuthOnUnauthorized?: boolean;
+}
+
+async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const token = getStoredAuthToken();
+  const { preserveAuthOnUnauthorized = false, ...fetchOptions } = options;
   const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...options,
+    ...fetchOptions,
     headers: {
       "Content-Type": "application/json",
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...options.headers
+      ...fetchOptions.headers
     }
   });
 
   if (!response.ok) {
-    if (response.status === 401) {
+    if (response.status === 401 && !preserveAuthOnUnauthorized) {
       clearStoredAuthToken();
     }
     const errorBody = await response.json().catch(() => ({}));
@@ -785,6 +797,120 @@ export function reconcileGoogleWorkspaceUserCreation(
     {
       method: "POST",
       body: JSON.stringify({ confirmation_token: confirmationToken }),
+      signal
+    }
+  );
+}
+
+export function reauthenticateGoogleWorkspaceUserPassword(
+  organizationId: string,
+  targetGoogleId: string,
+  operation: GoogleWorkspaceUserPasswordOperation,
+  password: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserPasswordReauthentication> {
+  return request<GoogleWorkspaceUserPasswordReauthentication>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/password/reauthenticate`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        target_google_id: targetGoogleId,
+        operation,
+        password
+      }),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
+  );
+}
+
+export function previewGoogleWorkspaceUserPassword(
+  organizationId: string,
+  payload: {
+    target_google_id: string;
+    operation: GoogleWorkspaceUserPasswordOperation;
+    reason: GoogleWorkspaceUserPasswordReason;
+    change_password_at_next_login: boolean;
+    reauthentication_token: string;
+  },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserPasswordPreview> {
+  return request<GoogleWorkspaceUserPasswordPreview>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/password/preview`,
+    { method: "POST", body: JSON.stringify(payload), cache: "no-store", signal }
+  );
+}
+
+export function executeGoogleWorkspaceUserPasswordReset(
+  organizationId: string,
+  payload: {
+    confirmation_token: string;
+    typed_confirmation: string;
+    reason: GoogleWorkspaceUserPasswordReason;
+    change_password_at_next_login: boolean;
+    new_password: string;
+  },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserPasswordMutationResult> {
+  return request<GoogleWorkspaceUserPasswordMutationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/password/reset`,
+    { method: "POST", body: JSON.stringify(payload), cache: "no-store", signal }
+  );
+}
+
+export function executeGoogleWorkspaceUserPasswordSetting(
+  organizationId: string,
+  payload: {
+    confirmation_token: string;
+    typed_confirmation: string;
+    reason: GoogleWorkspaceUserPasswordReason;
+    change_password_at_next_login: boolean;
+  },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserPasswordMutationResult> {
+  return request<GoogleWorkspaceUserPasswordMutationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/password/change-required`,
+    { method: "POST", body: JSON.stringify(payload), cache: "no-store", signal }
+  );
+}
+
+export function reconcileGoogleWorkspaceUserPassword(
+  organizationId: string,
+  confirmationToken: string,
+  reason: GoogleWorkspaceUserPasswordReason,
+  changePasswordAtNextLogin: boolean,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserPasswordReconciliationResult> {
+  return request<GoogleWorkspaceUserPasswordReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/password/reconcile`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        confirmation_token: confirmationToken,
+        reason,
+        change_password_at_next_login: changePasswordAtNextLogin
+      }),
+      cache: "no-store",
+      signal
+    }
+  );
+}
+
+export function acknowledgeUnknownGoogleWorkspaceUserPasswordReset(
+  organizationId: string,
+  confirmationToken: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserPasswordUnknownResolutionResult> {
+  return request<GoogleWorkspaceUserPasswordUnknownResolutionResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/password/resolve-unknown`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        confirmation_token: confirmationToken,
+        typed_acknowledgement: "ACKNOWLEDGE UNKNOWN"
+      }),
+      cache: "no-store",
       signal
     }
   );

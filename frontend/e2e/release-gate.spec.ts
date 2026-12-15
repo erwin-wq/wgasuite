@@ -381,6 +381,50 @@ test("profile and primary-email previews are accessible, responsive and do not e
   }
 });
 
+test("password reset preview is secret-safe, accessible and responsive without executing a write", async ({ page }, testInfo) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const appearances = {
+    desktop: ["navy-teal", "comfortable"],
+    laptop: ["cobalt-ice", "compact"],
+    mobile: ["graphite-copper", "compact"]
+  } as const;
+  const [theme, density] = appearances[testInfo.project.name as keyof typeof appearances];
+  await seedAppearance(page, theme, density);
+  const api = await installApiHarness(page);
+
+  await page.goto("/directory/users/lookup");
+  await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
+  await page.getByRole("button", { name: "Look up user" }).click();
+  await page.getByRole("button", { name: "Reset password" }).click();
+  const dialog = page.getByRole("dialog", { name: "Reset Google password" });
+  await expect(dialog.getByLabel("New temporary Google password")).not.toHaveValue("");
+  await dialog.getByLabel("Approved reason").selectOption("account_recovery");
+  await dialog.getByLabel("Your WGASuite password").fill("fictional-local-auth-marker");
+  await dialog.getByRole("button", { name: "Reauthenticate and review" }).click();
+  await expect(dialog.getByText("One no-retry submission")).toBeVisible();
+  await expect(dialog.getByText("External identity providers are unchanged.")).toBeVisible();
+  const confirm = dialog.getByRole("button", { name: "Confirm and submit once" });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel(/Type “RESET alex@northstar\.example\.invalid”/).fill(
+    "RESET alex@northstar.example.invalid"
+  );
+  await expect(confirm).toBeEnabled();
+
+  const accessibility = await new AxeBuilder({ page })
+    .include(".user-password-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await expectHealthyPage(page);
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+  expect(api.calls.some((call) => call.path.endsWith("/users/password/reset"))).toBe(false);
+});
+
 test("user alias add and remove previews are accessible, responsive and remain read-only", async ({ page }, testInfo) => {
   const consoleErrors: string[] = [];
   page.on("console", (message) => {

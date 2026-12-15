@@ -78,6 +78,14 @@
   veldnamen. Administrator-, DWD-subject-, service-, self-, guest-, archived- en deleted-accounts
   zijn beschermd; onvolledige role-assignment evidence blokkeert de mutatie. Elke uitvoering doet
   maximaal één `users.update` zonder automatische retry en gebruikt alleen read-only reconciliation.
+- Password-reset en de afzonderlijke next-login-setting zijn immutable-ID workflows voor alleen
+  onbevoorrechte standaardaccounts. Ze vereisen recente server-side WGASuite-reauthenticatie die
+  aan actor, exacte bearer-session, tenant, connectorrevision, target en operation is gebonden,
+  plus Google `USERS_RESET_PASSWORD`, `USERS_FORCE_PASSWORD_CHANGE`, `USERS_RETRIEVE` en
+  `ORGANIZATION_UNITS_RETRIEVE` waar toepasselijk. Het nieuwe wachtwoord komt uitsluitend in de
+  eenmalige execution-request en nooit in preview, database, audit, foutdetails of reconciliation.
+  Een ambigu resetresultaat blijft onbekend: `users.get` kan het wachtwoord niet bewijzen en de
+  applicatie retryt niet en authenticeert nooit als de target-user.
 
 ## Applicatiebeveiliging
 

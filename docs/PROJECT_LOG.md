@@ -5,6 +5,20 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-15 — DIR-001.3 secret-safe password lifecycle
+
+- Added separate guarded workflows for a standard-user Google password reset and an independent
+  `changePasswordAtNextLogin` update, with immutable target identity, protected-account checks and
+  operation-specific delegated administrator privileges.
+- Added exact-session recent reauthentication, connector-revision binding, fixed reason categories,
+  digest-only single-use confirmations and one allowlisted `users.update` call with zero retries.
+  Password material is accepted only at reset execution and is absent from previews, persistence,
+  audit and error responses.
+- Ambiguous reset results remain explicitly unknown because Directory reads cannot verify a
+  password. The workflow never retries or authenticates as the target and supports only an
+  operator acknowledgement that does not claim success. Automated and browser acceptance use
+  mocked Google writes; no live password reset or next-login mutation is claimed.
+
 ## 2026-11-22 — DIR-003.4 description clearing correction
 
 - Live acceptance verified one guarded nonempty OU description update, but the separately
