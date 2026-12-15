@@ -172,6 +172,15 @@ Guest accounts, bulk/CSV creation, aliases, licenses and recovery data remain un
 workflow is implemented and mock-tested but is not yet independently verified against a live
 Google tenant.
 
+Customer administrators can manage one existing standard user's editable aliases from User
+Detail. WGASuite reconciles `users.aliases.list` with the immutable-ID user record, separates
+Google-managed non-editable aliases, and offers only verified primary or secondary tenant domains.
+Add/remove actions use short-lived single-use confirmations, coordinate address claims with user
+creation and primary-email rename, submit exactly one no-retry Google alias write, and use only
+read-only reconciliation for ambiguous outcomes. Primary/non-editable aliases, guest and privileged
+accounts, collisions, deleted-user addresses and quota overflow fail closed. This workflow is
+implemented and mock-tested; no live Google alias mutation is claimed.
+
 The **Organizational Units** tool verifies the immutable Google customer ID through the configured
 delegated administrator, then calls `orgunits.list` with `type=allIncludingParent` and the
 least-privilege `admin.directory.orgunit.readonly` scope. It normalizes unordered results into a

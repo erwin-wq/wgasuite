@@ -27,6 +27,7 @@ import type {
 } from "../../types";
 import { MailboxDelegates } from "./MailboxDelegates";
 import { UserAdminRoleAssignments } from "./UserAdminRoleAssignments";
+import { UserAliasManagement } from "./UserAliasManagement";
 import { UserGroupMemberships } from "./UserGroupMemberships";
 import { UserOrgUnitMove } from "./UserOrgUnitMove";
 import { UserProfileManagement } from "./UserProfileManagement";
@@ -308,21 +309,12 @@ export function UserLookup({
                       <Mail aria-hidden="true" />
                       <h4 id="lookup-aliases-heading">Email addresses</h4>
                     </div>
-                    <div className="user-email-groups">
-                      <div><strong>Primary email</strong><div className="alias-list"><span>{result.primary_email}</span></div></div>
-                      <div>
-                        <strong>User aliases</strong>
-                        <div className="alias-list">
-                          {result.aliases.length > 0 ? result.aliases.map((alias) => <span key={alias}>{alias}</span>) : <em>No editable aliases</em>}
-                        </div>
-                      </div>
-                      <div>
-                        <strong>Non-editable aliases</strong>
-                        <div className="alias-list">
-                          {result.non_editable_aliases.length > 0 ? result.non_editable_aliases.map((alias) => <span key={alias}>{alias}</span>) : <em>No non-editable aliases</em>}
-                        </div>
-                      </div>
-                    </div>
+                    <UserAliasManagement
+                      organizationId={organizationId}
+                      user={result}
+                      canMutate={canManageDelegates}
+                      onRefreshById={runLookupById}
+                    />
                   </section>
 
                   {result.profile ? <section className="user-detail-section" aria-labelledby="lookup-profile-heading">

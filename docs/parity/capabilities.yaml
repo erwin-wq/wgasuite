@@ -227,6 +227,10 @@
     "wgasuite.gw0061.task": {
       "title": "GW-006.1 guarded standard-user creation",
       "url": "https://app.asana.com/1/1198172217694356/task/1221272755361630"
+    },
+    "wgasuite.dir0012.task": {
+      "title": "DIR-001.2 guarded user alias lifecycle",
+      "url": "https://app.asana.com/1/1198172217694356/task/1221501287232710"
     }
   },
   "inventory_counts": {
@@ -37628,21 +37632,29 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_user_alias.py",
+          "backend/app/api/v1/router.py",
+          "frontend/src/features/google-workspace/UserAliasManagement.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0012.task"
+        ],
+        "limitations": "Single-user guarded add only; no bulk/CSV selectors. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
+        "task_url": "https://app.asana.com/1/1198172217694356/task/1221501287232710"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir0012.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
@@ -37684,21 +37696,29 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_user_alias.py",
+          "backend/app/api/v1/router.py",
+          "frontend/src/features/google-workspace/UserAliasManagement.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0012.task"
+        ],
+        "limitations": "Authoritative single-user inventory only; no bulk/CSV selectors. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
+        "task_url": "https://app.asana.com/1/1198172217694356/task/1221501287232710"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir0012.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
@@ -37740,21 +37760,29 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_user_alias.py",
+          "backend/app/api/v1/router.py",
+          "frontend/src/features/google-workspace/UserAliasManagement.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0012.task"
+        ],
+        "limitations": "Single-user guarded removal of editable aliases only; no bulk/CSV selectors. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
+        "task_url": "https://app.asana.com/1/1198172217694356/task/1221501287232710"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir0012.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",

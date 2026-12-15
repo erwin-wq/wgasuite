@@ -381,6 +381,116 @@ test("profile and primary-email previews are accessible, responsive and do not e
   }
 });
 
+test("user alias add and remove previews are accessible, responsive and remain read-only", async ({ page }, testInfo) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const appearances = {
+    desktop: ["navy-teal", "comfortable"],
+    laptop: ["cobalt-ice", "compact"],
+    mobile: ["graphite-copper", "compact"]
+  } as const;
+  const [theme, density] = appearances[testInfo.project.name as keyof typeof appearances];
+  await seedAppearance(page, theme, density);
+  const api = await installApiHarness(page);
+
+  await page.goto("/directory/users/lookup");
+  await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
+  await page.getByRole("button", { name: "Look up user" }).click();
+  await expect(page.getByText("1 of 30 editable aliases used")).toBeVisible();
+  await expect(page.getByText("alex@managed-alias.example.invalid")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Remove alias alex@managed-alias.example.invalid" })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Add alias" }).click();
+  const addDialog = page.getByRole("dialog", { name: "Add user alias" });
+  await addDialog.getByLabel("Alias local part").fill("alex.qa");
+  await addDialog.getByLabel("Verified Workspace domain").selectOption("research.example.invalid");
+  await addDialog.getByRole("button", { name: "Review add" }).click();
+  await expect(addDialog.getByText("alex.qa@research.example.invalid", { exact: true })).toBeVisible();
+  const addConfirm = addDialog.getByRole("button", { name: "Confirm one add" });
+  await expect(addConfirm).toBeDisabled();
+  await addDialog.getByLabel(/Type alex\.qa@research\.example\.invalid/).fill("alex.qa@research.example.invalid");
+  await expect(addConfirm).toBeEnabled();
+  let accessibility = await new AxeBuilder({ page })
+    .include(".user-alias-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("button", { name: "Remove alias alias@northstar.example.invalid" }).click();
+  const removeDialog = page.getByRole("dialog", { name: "Remove user alias" });
+  await removeDialog.getByRole("button", { name: "Review remove" }).click();
+  await expect(removeDialog.getByText("Mail sent to this alias can stop arriving.")).toBeVisible();
+  await expect(removeDialog.getByRole("button", { name: "Confirm one remove" })).toBeDisabled();
+  accessibility = await new AxeBuilder({ page })
+    .include(".user-alias-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await expectHealthyPage(page);
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+  if (process.env.QA_SCREENSHOT_DIR) {
+    await page.screenshot({
+      path: `${process.env.QA_SCREENSHOT_DIR}/dir-0012-alias-preview-${testInfo.project.name}.png`,
+      fullPage: false
+    });
+  }
+});
+
+test("user alias errors fail closed and one confirmed mock mutation cannot double-submit", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "One desktop browser covers guarded error transitions.");
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await page.goto("/directory/users/lookup");
+  await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
+  await page.getByRole("button", { name: "Look up user" }).click();
+
+  const reviewAdd = async (localPart: string) => {
+    await page.getByRole("button", { name: "Add alias" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add user alias" });
+    await dialog.getByLabel("Alias local part").fill(localPart);
+    await dialog.getByRole("button", { name: "Review add" }).click();
+    return dialog;
+  };
+
+  let dialog = await reviewAdd("conflict");
+  await expect(dialog.getByText("That address is already claimed.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  dialog = await reviewAdd("forbidden");
+  await expect(dialog.getByText("The delegated administrator lacks the required alias privilege.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  dialog = await reviewAdd("expired");
+  await dialog.getByLabel(/Type expired@northstar\.example\.invalid/).fill("expired@northstar.example.invalid");
+  await dialog.getByRole("button", { name: "Confirm one add" }).click();
+  await expect(dialog.getByText("The user, alias inventory, or protected preview changed. Refresh and review again.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+
+  dialog = await reviewAdd("uncertain");
+  await dialog.getByLabel(/Type uncertain@northstar\.example\.invalid/).fill("uncertain@northstar.example.invalid");
+  await dialog.getByRole("button", { name: "Confirm one add" }).click();
+  await expect(dialog.getByText("The alias state is still unknown. Do not submit the write again.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+
+  dialog = await reviewAdd("single");
+  await dialog.getByLabel(/Type single@northstar\.example\.invalid/).fill("single@northstar.example.invalid");
+  const confirm = dialog.getByRole("button", { name: "Confirm one add" });
+  await Promise.allSettled([confirm.click(), confirm.click()]);
+  await expect(page.getByText("The editable alias was added.")).toBeVisible();
+  expect(api.calls.filter(({ path }) => path.endsWith("/google-workspace/users/aliases/add")).length).toBe(3);
+  expect(consoleErrors.filter((message) => !message.startsWith("Failed to load resource:"))).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
 test("per-user administrator assignments load on demand without effective-access claims", async ({ page }, testInfo) => {
   test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover the per-user detail.");
   const consoleErrors: string[] = [];

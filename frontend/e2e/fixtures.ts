@@ -379,6 +379,93 @@ export async function installApiHarness(
     if (path.endsWith("/google-workspace/users/lookup")) {
       return respond({ ...directoryUser, matched_by: "alias", profile: practicalUserProfile });
     }
+    if (path.endsWith("/google-workspace/users/get") && method === "POST") {
+      return respond({ ...directoryUser, matched_by: "primary_email", profile: practicalUserProfile });
+    }
+    if (path.endsWith("/google-workspace/users/aliases/inventory") && method === "POST") {
+      return respond({
+        target_google_id: directoryUser.id,
+        primary_email: directoryUser.primary_email,
+        editable_aliases: directoryUser.aliases,
+        non_editable_aliases: ["alex@managed-alias.example.invalid"],
+        eligible_domains: ["northstar.example.invalid", "research.example.invalid"],
+        alias_limit: 30,
+        inventory_status: "available"
+      });
+    }
+    if (path.endsWith("/google-workspace/users/aliases/add/preview") && method === "POST") {
+      const alias = String(request.postDataJSON()?.alias ?? "");
+      if (alias.startsWith("conflict@")) {
+        return respond({ detail: { code: "google_user_alias_address_conflict", message: "That address is already claimed." } }, 409);
+      }
+      if (alias.startsWith("forbidden@")) {
+        return respond({ detail: { code: "google_forbidden", message: "The delegated administrator lacks the required alias privilege." } }, 403);
+      }
+      return respond({
+        operation: "user_alias_add",
+        target_google_id: directoryUser.id,
+        primary_email: directoryUser.primary_email,
+        alias,
+        editable_alias_count: directoryUser.aliases.length,
+        alias_limit: 30,
+        typed_confirmation: alias,
+        confirmation_token: "fictional-alias-add-preview-token",
+        expires_at: "2026-11-21T08:05:00Z",
+        effect: "One editable alias will be added to this user."
+      });
+    }
+    if (path.endsWith("/google-workspace/users/aliases/remove/preview") && method === "POST") {
+      const alias = String(request.postDataJSON()?.alias ?? "");
+      return respond({
+        operation: "user_alias_remove",
+        target_google_id: directoryUser.id,
+        primary_email: directoryUser.primary_email,
+        alias,
+        editable_alias_count: directoryUser.aliases.length,
+        alias_limit: 30,
+        typed_confirmation: alias,
+        confirmation_token: "fictional-alias-remove-preview-token",
+        expires_at: "2026-11-21T08:05:00Z",
+        effect: "Mail sent to this alias can stop arriving."
+      });
+    }
+    if (path.endsWith("/google-workspace/users/aliases/add") && method === "POST") {
+      const alias = String(request.postDataJSON()?.alias ?? "");
+      if (alias.startsWith("expired@")) {
+        return respond({ detail: { code: "google_user_alias_confirmation_expired", message: "The protected preview expired." } }, 409);
+      }
+      if (alias.startsWith("uncertain@")) {
+        return respond({
+          detail: {
+            code: "google_service_unavailable",
+            message: "The Google outcome is uncertain; check status without retrying.",
+            correlation_id: "fictional-alias-correlation",
+            reconciliation_available: true
+          }
+        }, 503);
+      }
+      return respond({
+        operation: "user_alias_add",
+        target_google_id: directoryUser.id,
+        primary_email: directoryUser.primary_email,
+        alias,
+        outcome: "added",
+        message: "The editable alias was added."
+      });
+    }
+    if (path.endsWith("/google-workspace/users/aliases/reconcile") && method === "POST") {
+      const alias = String(request.postDataJSON()?.alias ?? "");
+      return respond({
+        operation: "user_alias_add",
+        status: "unknown",
+        target_google_id: directoryUser.id,
+        alias,
+        alias_present: null,
+        attempts: 4,
+        correlation_id: "fictional-alias-correlation",
+        message: "The alias state is still unknown. Do not submit the write again."
+      });
+    }
     if (path.endsWith("/google-workspace/users/profile/preview") && method === "POST") {
       return respond({
         target_google_id: directoryUser.id,

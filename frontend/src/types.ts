@@ -510,6 +510,49 @@ export interface GoogleWorkspaceUserUpdateReconciliationResult {
   message: string;
 }
 
+export interface GoogleWorkspaceUserAliasInventory {
+  target_google_id: string;
+  primary_email: string;
+  editable_aliases: string[];
+  non_editable_aliases: string[];
+  eligible_domains: string[];
+  alias_limit: number;
+  inventory_status: "available";
+}
+
+export interface GoogleWorkspaceUserAliasPreview {
+  operation: "user_alias_add" | "user_alias_remove";
+  target_google_id: string;
+  primary_email: string;
+  alias: string;
+  editable_alias_count: number;
+  alias_limit: number;
+  typed_confirmation: string;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+}
+
+export interface GoogleWorkspaceUserAliasMutationResult {
+  operation: "user_alias_add" | "user_alias_remove";
+  target_google_id: string;
+  primary_email: string;
+  alias: string;
+  outcome: "added" | "removed";
+  message: string;
+}
+
+export interface GoogleWorkspaceUserAliasReconciliationResult {
+  operation: "user_alias_add" | "user_alias_remove";
+  status: "observed_unattributed" | "unknown";
+  target_google_id: string;
+  alias: string;
+  alias_present: boolean | null;
+  attempts: number;
+  correlation_id: string;
+  message: string;
+}
+
 export interface GoogleWorkspaceOrganizationalUnit {
   id: string;
   name: string;
