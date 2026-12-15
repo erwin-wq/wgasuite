@@ -57,6 +57,19 @@ class WorkspaceTenantReauthenticationGrant(UUIDPrimaryKeyMixin, Base):
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), index=True
     )
     purpose: Mapped[str] = mapped_column(String(80))
+    customer_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("customers.id", ondelete="CASCADE"), nullable=True
+    )
+    organization_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True
+    )
+    connector_config_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("connector_configs.id", ondelete="CASCADE"), nullable=True
+    )
+    connector_config_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    target_google_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    operation: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    session_binding_digest: Mapped[str | None] = mapped_column(String(64), nullable=True)
     token_digest: Mapped[str] = mapped_column(String(64), unique=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

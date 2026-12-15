@@ -48,6 +48,16 @@ def decode_access_token(token: str, secret_key: str) -> dict[str, Any] | None:
     return payload
 
 
+def access_token_session_binding(token: str, secret_key: str) -> str:
+    """Return a keyed, non-reversible binding for one authenticated bearer session."""
+
+    return hmac.new(
+        secret_key.encode("utf-8"),
+        f"wgasuite-session-binding:{token}".encode(),
+        hashlib.sha256,
+    ).hexdigest()
+
+
 def _base64url_json(value: dict[str, Any]) -> str:
     raw = json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")

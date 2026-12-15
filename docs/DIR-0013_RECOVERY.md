@@ -19,5 +19,14 @@
   a later reset requires fresh reauthentication and confirmation.
 - Live boundary: mocked and isolated writes only; no real password or next-login mutation is
   authorized.
-- Next action: implement additive persistence, session-bound reauthentication, guarded backend
-  services/routes and focused security tests.
+- Checkpoint B completed locally: additive revision 0028; connector-revision and exact-session
+  bound reauthentication grants; separate reset and next-login-setting routes; exact allowlisted
+  no-retry `users.update` payloads; effective delegated-role validation; stale-state, expiry,
+  replay and recovery-lockdown enforcement; non-inferable reset reconciliation; sanitized audit
+  metadata; validation-error input redaction; lifecycle invalidation and credential-replacement
+  coordination.
+- Focused validation: Ruff and Python compilation passed; 77 surrounding backend mutation,
+  lifecycle and replacement tests passed; the dedicated password suite contains 15 passing tests.
+  Revision 0028 still requires disposable PostgreSQL upgrade/downgrade validation before release.
+- Next action: implement the User Detail password dialogs and API client, then add frontend secret
+  lifecycle, accessibility and browser tests.
