@@ -346,11 +346,13 @@ class GoogleWorkspaceUserPasswordService:
         confirmation = self._confirmation(
             actor, organization_id, operation, confirmation_token, intent
         )
-        organization, _, target = self._resolve_and_authorize_privileges(
+        organization, connector, target = self._resolve_and_authorize_privileges(
             actor, organization_id, confirmation.target_google_id, operation
         )
         current = self._current_flag(target)
-        self._validate_bound_state(confirmation, organization, target, current, session_binding)
+        self._validate_bound_state(
+            confirmation, organization, connector, target, current, session_binding
+        )
         expected = (
             f"RESET {target.primary_email}"
             if operation == "password_reset"
@@ -655,6 +657,7 @@ class GoogleWorkspaceUserPasswordService:
         self,
         confirmation: GoogleWorkspaceUserUpdateConfirmation,
         organization: Organization,
+        connector: ConnectorConfig,
         target: GoogleWorkspaceUserLookupResult,
         current: bool,
         session_binding: str,
@@ -669,6 +672,8 @@ class GoogleWorkspaceUserPasswordService:
         )
         if (
             organization.customer_id != confirmation.customer_id
+            or connector.id != confirmation.connector_config_id
+            or connector.connection_config_revision != confirmation.connector_config_revision
             or target.id != confirmation.target_google_id
             or target.customer_id != confirmation.google_customer_id
             or target.primary_email.casefold() != confirmation.expected_primary_email.casefold()

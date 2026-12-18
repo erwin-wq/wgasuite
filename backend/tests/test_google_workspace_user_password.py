@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.connectors.google_workspace_errors import GoogleWorkspaceError, GoogleWorkspaceErrorCode
 from app.models import (
+    ConnectorConfig,
     GoogleWorkspaceUserUpdateConfirmation,
     WorkspaceTenantReauthenticationGrant,
 )
@@ -646,6 +647,47 @@ def test_target_state_change_invalidates_confirmation(db_session: Session) -> No
         )
     assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_STATE_CHANGED
     assert setup.factory.calls == []
+
+
+@pytest.mark.parametrize("operation", ["password_reset", "password_change_required"])
+def test_connector_revision_change_invalidates_confirmation(
+    db_session: Session, operation: str
+) -> None:
+    setup = setup_service(db_session, [])
+    preview = authorize(setup, operation=operation)
+    connector = (
+        db_session.query(ConnectorConfig)
+        .filter(ConnectorConfig.organization_id == setup.organization.id)
+        .one()
+    )
+    connector.connection_config_revision += 1
+    db_session.commit()
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        if operation == "password_reset":
+            setup.service.execute_reset(
+                actor=setup.actor,
+                organization_id=setup.organization.id,
+                confirmation_token=preview.confirmation_token,
+                typed_confirmation=preview.typed_confirmation,
+                reason="account_recovery",
+                change_password_at_next_login=True,
+                new_password="Temporary-Only-Password-27!",
+                session_binding="session-binding",
+            )
+        else:
+            setup.service.execute_setting(
+                actor=setup.actor,
+                organization_id=setup.organization.id,
+                confirmation_token=preview.confirmation_token,
+                typed_confirmation=preview.typed_confirmation,
+                reason="account_recovery",
+                change_password_at_next_login=True,
+                session_binding="session-binding",
+            )
+    assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_STATE_CHANGED
+    assert setup.factory.calls == []
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "rejected"
 
 
 def test_request_validation_never_reflects_malformed_password_input(
