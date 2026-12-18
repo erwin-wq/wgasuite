@@ -11,6 +11,9 @@ from app.models.google_workspace_capability_evidence import GoogleWorkspaceCapab
 from app.models.google_workspace_delegate_confirmation import (
     GoogleWorkspaceDelegateConfirmation,
 )
+from app.models.google_workspace_group_alias_confirmation import (
+    GoogleWorkspaceGroupAliasConfirmation,
+)
 from app.models.google_workspace_group_membership_confirmation import (
     GoogleWorkspaceGroupMembershipConfirmation,
 )
@@ -65,6 +68,7 @@ __all__ = [
     "Finding",
     "GoogleWorkspaceDelegateConfirmation",
     "GoogleWorkspaceCapabilityEvidence",
+    "GoogleWorkspaceGroupAliasConfirmation",
     "GoogleWorkspaceGroupMembershipConfirmation",
     "GoogleWorkspaceOrgUnitCreationConfirmation",
     "GoogleWorkspaceOrgUnitDescriptionConfirmation",

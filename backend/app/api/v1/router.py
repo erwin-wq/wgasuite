@@ -108,6 +108,16 @@ from app.schemas.google_workspace_group import (
     GroupSearchRead,
     GroupSearchRequest,
 )
+from app.schemas.google_workspace_group_alias import (
+    GroupAliasInventoryRead,
+    GroupAliasInventoryRequest,
+    GroupAliasMutationRead,
+    GroupAliasMutationRequest,
+    GroupAliasPreviewRead,
+    GroupAliasPreviewRequest,
+    GroupAliasReconciliationRead,
+    GroupAliasReconciliationRequest,
+)
 from app.schemas.google_workspace_orgunit import (
     OrganizationalUnitCreatePreviewRead,
     OrganizationalUnitCreatePreviewRequest,
@@ -263,6 +273,10 @@ from app.services.google_workspace_gmail_delegation import (
     GmailDelegateReconciliationError,
     GoogleWorkspaceGmailDelegationReconciliationService,
     GoogleWorkspaceGmailDelegationService,
+)
+from app.services.google_workspace_group_alias import (
+    GoogleWorkspaceGroupAliasService,
+    GroupAliasAmbiguousError,
 )
 from app.services.google_workspace_groups import (
     GoogleWorkspaceGroupReconciliationService,
@@ -4475,6 +4489,356 @@ def reconcile_google_workspace_user_alias(
         ),
     )
     return UserAliasReconciliationRead(**result.__dict__)
+
+
+GROUP_ALIAS_REJECTION_CODES = frozenset(
+    {
+        GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_NOT_FOUND,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_LOOKUP_MISMATCH,
+        GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_INPUT_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_DOMAIN_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_QUOTA_EXCEEDED,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_ALREADY_EXISTS,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_NOT_FOUND,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_NON_EDITABLE,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_ADDRESS_CONFLICT,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_DELETED_CONFLICT,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_STATE_CHANGED,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_EXPIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_USED,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_TYPED_CONFIRMATION_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE,
+    }
+)
+
+
+def group_alias_http_error(
+    error: GoogleWorkspaceError,
+    *,
+    extra_detail: dict[str, object] | None = None,
+) -> HTTPException:
+    detail: dict[str, object] = {"code": error.code.value, "message": str(error)}
+    if extra_detail:
+        detail.update(extra_detail)
+    if error.code == GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED:
+        status_code = status.HTTP_403_FORBIDDEN
+    elif error.code in GROUP_HTTP_STATUS:
+        status_code = GROUP_HTTP_STATUS[error.code]
+    elif error.code in GROUP_ALIAS_REJECTION_CODES:
+        status_code = status.HTTP_409_CONFLICT
+    else:
+        status_code = status.HTTP_502_BAD_GATEWAY
+    return HTTPException(status_code=status_code, detail=detail)
+
+
+def _group_alias_outcome(error: GoogleWorkspaceError) -> str:
+    return "rejected" if error.code in GROUP_ALIAS_REJECTION_CODES else "failure"
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/groups/aliases/inventory",
+    response_model=GroupAliasInventoryRead,
+    tags=["google-workspace"],
+)
+def get_google_workspace_group_alias_inventory(
+    organization_id: UUID,
+    payload: GroupAliasInventoryRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GroupAliasInventoryRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.group_alias.inventory_viewed"
+    require_groups_admin(db=db, current_user=current_user, organization=organization, action=action)
+    try:
+        result = GoogleWorkspaceGroupAliasService.from_settings(db).inventory(
+            actor=current_user,
+            organization_id=organization.id,
+            group_google_id=payload.group_google_id,
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_group",
+            object_id=payload.group_google_id,
+            customer_id=organization.customer_id,
+            outcome=_group_alias_outcome(error),
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"read_only": True}),
+        )
+        raise group_alias_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_group",
+        object_id=result.group_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {
+                "editable_alias_count": len(result.editable_aliases),
+                "non_editable_alias_count": len(result.non_editable_aliases),
+                "read_only": True,
+            }
+        ),
+    )
+    return GroupAliasInventoryRead(**result.__dict__)
+
+
+def _preview_group_alias_change(
+    *,
+    operation: str,
+    organization_id: UUID,
+    payload: GroupAliasPreviewRequest,
+    response: Response,
+    db: Session,
+    current_user: User,
+    session_binding: str,
+) -> GroupAliasPreviewRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = f"google_workspace.group_alias.{operation}_previewed"
+    require_groups_admin(db=db, current_user=current_user, organization=organization, action=action)
+    service = GoogleWorkspaceGroupAliasService.from_settings(db)
+    preview = service.preview_add if operation == "add" else service.preview_remove
+    try:
+        result = preview(
+            actor=current_user,
+            organization_id=organization.id,
+            group_google_id=payload.group_google_id,
+            alias=payload.alias,
+            session_binding=session_binding,
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_group",
+            object_id=payload.group_google_id,
+            customer_id=organization.customer_id,
+            outcome=_group_alias_outcome(error),
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"alias_operation": operation}),
+        )
+        raise group_alias_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_group",
+        object_id=result.group_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata({"alias_operation": operation, "alias": result.alias}),
+    )
+    return GroupAliasPreviewRead(**result.__dict__)
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/groups/aliases/add/preview",
+    response_model=GroupAliasPreviewRead,
+    tags=["google-workspace"],
+)
+def preview_google_workspace_group_alias_add(
+    organization_id: UUID,
+    payload: GroupAliasPreviewRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> GroupAliasPreviewRead:
+    return _preview_group_alias_change(
+        operation="add",
+        organization_id=organization_id,
+        payload=payload,
+        response=response,
+        db=db,
+        current_user=current_user,
+        session_binding=session_binding,
+    )
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/groups/aliases/remove/preview",
+    response_model=GroupAliasPreviewRead,
+    tags=["google-workspace"],
+)
+def preview_google_workspace_group_alias_remove(
+    organization_id: UUID,
+    payload: GroupAliasPreviewRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> GroupAliasPreviewRead:
+    return _preview_group_alias_change(
+        operation="remove",
+        organization_id=organization_id,
+        payload=payload,
+        response=response,
+        db=db,
+        current_user=current_user,
+        session_binding=session_binding,
+    )
+
+
+def _execute_group_alias_change(
+    *,
+    operation: str,
+    organization_id: UUID,
+    payload: GroupAliasMutationRequest,
+    response: Response,
+    db: Session,
+    current_user: User,
+    session_binding: str,
+) -> GroupAliasMutationRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = (
+        "google_workspace.group_alias.added"
+        if operation == "add"
+        else "google_workspace.group_alias.removed"
+    )
+    require_groups_admin(db=db, current_user=current_user, organization=organization, action=action)
+    try:
+        result = GoogleWorkspaceGroupAliasService.from_settings(db).execute(
+            actor=current_user,
+            organization_id=organization.id,
+            operation="group_alias_add" if operation == "add" else "group_alias_remove",
+            confirmation_token=payload.confirmation_token,
+            alias=payload.alias,
+            typed_confirmation=payload.typed_confirmation,
+            session_binding=session_binding,
+        )
+    except GoogleWorkspaceError as error:
+        detail = (
+            {"correlation_id": error.correlation_id, "reconciliation_available": True}
+            if isinstance(error, GroupAliasAmbiguousError)
+            else None
+        )
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_group",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome=_group_alias_outcome(error),
+            reason=error.code.value,
+            metadata=mutation_audit_metadata(
+                {"alias_operation": operation, "alias": payload.alias, **(detail or {})}
+            ),
+        )
+        raise group_alias_http_error(error, extra_detail=detail) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_group",
+        object_id=result.group_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {"alias_operation": operation, "alias": result.alias, "outcome": result.outcome}
+        ),
+    )
+    return GroupAliasMutationRead(**result.__dict__)
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/groups/aliases/add",
+    response_model=GroupAliasMutationRead,
+    tags=["google-workspace"],
+)
+def add_google_workspace_group_alias(
+    organization_id: UUID,
+    payload: GroupAliasMutationRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> GroupAliasMutationRead:
+    return _execute_group_alias_change(
+        operation="add",
+        organization_id=organization_id,
+        payload=payload,
+        response=response,
+        db=db,
+        current_user=current_user,
+        session_binding=session_binding,
+    )
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/groups/aliases/remove",
+    response_model=GroupAliasMutationRead,
+    tags=["google-workspace"],
+)
+def remove_google_workspace_group_alias(
+    organization_id: UUID,
+    payload: GroupAliasMutationRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> GroupAliasMutationRead:
+    return _execute_group_alias_change(
+        operation="remove",
+        organization_id=organization_id,
+        payload=payload,
+        response=response,
+        db=db,
+        current_user=current_user,
+        session_binding=session_binding,
+    )
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/groups/aliases/reconcile",
+    response_model=GroupAliasReconciliationRead,
+    tags=["google-workspace"],
+)
+def reconcile_google_workspace_group_alias(
+    organization_id: UUID,
+    payload: GroupAliasReconciliationRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GroupAliasReconciliationRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.group_alias.reconciled"
+    require_groups_admin(db=db, current_user=current_user, organization=organization, action=action)
+    try:
+        result = GoogleWorkspaceGroupAliasService.from_settings(db).reconcile(
+            actor=current_user,
+            organization_id=organization.id,
+            confirmation_token=payload.confirmation_token,
+            alias=payload.alias,
+        )
+    except GoogleWorkspaceError as error:
+        raise group_alias_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_group",
+        object_id=result.group_google_id,
+        customer_id=organization.customer_id,
+        outcome="unknown",
+        reason=result.status,
+        metadata=mutation_audit_metadata(
+            {
+                "alias_operation": result.operation,
+                "alias": result.alias,
+                "correlation_id": result.correlation_id,
+                "reconciliation_attempts": result.attempts,
+                "final_state": result.status,
+            }
+        ),
+    )
+    return GroupAliasReconciliationRead(**result.__dict__)
 
 
 PASSWORD_REJECTION_CODES = frozenset(

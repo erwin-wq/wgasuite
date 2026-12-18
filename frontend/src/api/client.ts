@@ -17,6 +17,10 @@ import type {
   GmailDelegateMutationResult,
   GmailDelegateReconciliationResult,
   GoogleWorkspaceGroup,
+  GoogleWorkspaceGroupAliasInventory,
+  GoogleWorkspaceGroupAliasMutationResult,
+  GoogleWorkspaceGroupAliasPreview,
+  GoogleWorkspaceGroupAliasReconciliationResult,
   GoogleWorkspaceGroupMemberList,
   GoogleWorkspaceGroupSearchResult,
   GoogleWorkspaceDomainInventory,
@@ -1082,6 +1086,79 @@ export function reconcileGoogleWorkspaceUserAlias(
     `/api/v1/organizations/${organizationId}/google-workspace/users/aliases/reconcile`,
     {
       method: "POST",
+      body: JSON.stringify({ confirmation_token: confirmationToken, alias }),
+      signal
+    }
+  );
+}
+
+export function getGoogleWorkspaceGroupAliasInventory(
+  organizationId: string,
+  groupId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupAliasInventory> {
+  return request<GoogleWorkspaceGroupAliasInventory>(
+    `/api/v1/organizations/${organizationId}/google-workspace/groups/aliases/inventory`,
+    {
+      method: "POST",
+      body: JSON.stringify({ group_google_id: groupId }),
+      signal
+    }
+  );
+}
+
+export function previewGoogleWorkspaceGroupAlias(
+  organizationId: string,
+  operation: "add" | "remove",
+  groupId: string,
+  alias: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupAliasPreview> {
+  return request<GoogleWorkspaceGroupAliasPreview>(
+    `/api/v1/organizations/${organizationId}/google-workspace/groups/aliases/${operation}/preview`,
+    {
+      method: "POST",
+      cache: "no-store",
+      body: JSON.stringify({ group_google_id: groupId, alias }),
+      signal
+    }
+  );
+}
+
+export function executeGoogleWorkspaceGroupAlias(
+  organizationId: string,
+  operation: "add" | "remove",
+  confirmationToken: string,
+  alias: string,
+  typedConfirmation: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupAliasMutationResult> {
+  return request<GoogleWorkspaceGroupAliasMutationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/groups/aliases/${operation}`,
+    {
+      method: "POST",
+      cache: "no-store",
+      body: JSON.stringify({
+        confirmation_token: confirmationToken,
+        alias,
+        typed_confirmation: typedConfirmation
+      }),
+      signal
+    }
+  );
+}
+
+export function reconcileGoogleWorkspaceGroupAlias(
+  organizationId: string,
+  confirmationToken: string,
+  alias: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupAliasReconciliationResult> {
+  return request<GoogleWorkspaceGroupAliasReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/groups/aliases/reconcile`,
+    {
+      method: "POST",
+      cache: "no-store",
       body: JSON.stringify({ confirmation_token: confirmationToken, alias }),
       signal
     }

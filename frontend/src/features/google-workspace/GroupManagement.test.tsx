@@ -25,6 +25,11 @@ vi.mock("../../api/client", async () => {
   return { ...actual, ...api };
 });
 
+// Group alias behavior is covered by GroupAliasManagement.test.tsx; keep these tests isolated.
+vi.mock("./GroupAliasManagement", () => ({
+  GroupAliasManagement: () => <section aria-label="Group addresses" />
+}));
+
 const group: GoogleWorkspaceGroup = {
   id: "group-1",
   primary_email: "team@primary.example",

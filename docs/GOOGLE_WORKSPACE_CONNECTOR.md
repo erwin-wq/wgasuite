@@ -143,8 +143,20 @@ https://www.googleapis.com/auth/admin.directory.group.readonly
 https://www.googleapis.com/auth/admin.directory.group.member
 ```
 
-The first is used for group discovery, details, direct members and reconciliation. The second is
-used only for a confirmed `members.insert` or `members.delete`. The UI exposes the existing numeric
+The first is used for group discovery, details, direct members, group-alias inventory and
+reconciliation. The second is used only for a confirmed `members.insert` or `members.delete`.
+
+Guarded group-alias changes (DIR-002.1) additionally need the broader group scope:
+
+```text
+https://www.googleapis.com/auth/admin.directory.group
+```
+
+It is the narrowest scope Google accepts for `groups.aliases.insert` and `groups.aliases.delete`
+(the member scope does not cover aliases). WGASuite requests it alone, only for one confirmed alias
+write by a customer administrator; every read keeps using the read-only group scope. Grant it only
+when the tenant intends to manage group aliases from WGASuite. Without it, an alias write fails
+closed with a scope/permission error after its confirmation is consumed and is never retried. The UI exposes the existing numeric
 client ID, each individual scope and one copyable comma-separated scope set. WGASuite never edits
 Google Admin DWD grants and never performs a write to test authorization.
 
@@ -469,6 +481,58 @@ immutable IDs, the approved alias, operation/outcome and correlation values—ne
 tokens, credentials, raw Google responses or user profiles. Automated validation uses mocked
 Google clients; live add/remove acceptance requires separate explicit authorization.
 
+## Guarded group alias lifecycle
+
+Group Detail shows the primary address, editable aliases and Google-managed non-editable aliases.
+For customer administrators it loads the authoritative inventory by immutable group ID:
+
+```text
+POST /api/v1/organizations/{organization_id}/google-workspace/groups/aliases/inventory
+POST /api/v1/organizations/{organization_id}/google-workspace/groups/aliases/add/preview
+POST /api/v1/organizations/{organization_id}/google-workspace/groups/aliases/add
+POST /api/v1/organizations/{organization_id}/google-workspace/groups/aliases/remove/preview
+POST /api/v1/organizations/{organization_id}/google-workspace/groups/aliases/remove
+POST /api/v1/organizations/{organization_id}/google-workspace/groups/aliases/reconcile
+```
+
+The group is resolved with `groups.get(groupKey=<immutable ID>)`, its ID must reappear in an exact
+`groups.list(customer=<verified customerId>)` response, and the verified customer must equal the
+connector's persisted Google customer ID. `groups.aliases.list` rows must belong to the same group
+ID and primary address and must equal the group's `aliases` projection; any mismatch fails closed.
+
+Add accepts one address on a verified primary or secondary tenant domain (domain aliases are
+excluded) and rejects the group's own primary/non-editable/editable addresses, Google's 30-alias
+limit, an existing user or user alias, another group or group alias, a recently deleted user that
+still reserves the address, and active WGASuite address claims from user creation, primary-email
+rename, user aliases or another group's alias change. Remove accepts only a current editable alias.
+
+Each preview issues a five-minute, digest-only, single-use confirmation stored in
+`google_workspace_group_alias_confirmations` (revision `0029`). It binds the actor, the exact bearer
+session, organization, customer, connector ID and `connection_config_revision`, verified Google
+customer, immutable group ID, expected primary address, the alias and a fingerprint of the alias
+state. One active claim is allowed per group; PostgreSQL advisory locks serialize previews per
+group and per address. Execution re-checks the tenant, connector ID/revision and session from the
+database before any Google request, re-reads the group and alias inventory and the add-collision
+checks, and rejects any drift with `google_group_alias_state_changed` without writing. It then
+atomically consumes the confirmation and sends exactly one request with retries disabled:
+
+```text
+groups.aliases.insert(groupKey=<immutable group ID>, body={"alias": "<exact address>"})
+groups.aliases.delete(groupKey=<immutable group ID>, alias=<exact address>)
+```
+
+Google `409` on insert is a definitive `google_group_alias_address_conflict`; `404` on delete is a
+definitive `google_group_alias_not_found`. Timeouts, network failures and upstream 5xx are unknown
+outcomes: the claim remains `unknown`, nothing is resubmitted, and a bounded read-only
+`groups.aliases.list` reconciliation reports whether the approved state is visible without claiming
+causation. Audit events record only the operation, alias, outcome, safe error code and correlation
+ID—never confirmation tokens, session bindings, credentials or raw Google responses.
+
+Customer users and connector operators can still see the aliases returned with the group but receive
+no alias controls; inventory, preview, execute and reconciliation require platform-admin or active
+customer-admin access and are checked before credentials are loaded. Automated validation uses mocked
+Google clients only; no live group-alias write has been performed or authorized.
+
 ## User detail and reverse group memberships
 
 The exact user detail combines Directory identity, aliases, account/admin flags and available
@@ -668,7 +732,8 @@ the observed state. The original failure audit remains separate from every recon
 Connector operators may use group discovery and direct-member reads. Membership preview, execute
 and reconciliation endpoints require platform-admin or active customer-admin access. Backend role
 and tenant checks always occur before credential material is loaded. Group creation/deletion,
-aliases, role changes, settings, dynamic membership rules and bulk operations remain out of scope.
+role changes, settings, dynamic membership rules and bulk operations remain out of scope; editable
+group aliases have their own guarded workflow described below.
 
 ## Credential security and authorization
 

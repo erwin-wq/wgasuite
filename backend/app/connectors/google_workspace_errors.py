@@ -117,6 +117,22 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GOOGLE_USER_ALIAS_RECONCILIATION_NOT_AVAILABLE = (
         "google_user_alias_reconciliation_not_available"
     )
+    GOOGLE_GROUP_ALIAS_INPUT_INVALID = "google_group_alias_input_invalid"
+    GOOGLE_GROUP_ALIAS_DOMAIN_INVALID = "google_group_alias_domain_invalid"
+    GOOGLE_GROUP_ALIAS_QUOTA_EXCEEDED = "google_group_alias_quota_exceeded"
+    GOOGLE_GROUP_ALIAS_ALREADY_EXISTS = "google_group_alias_already_exists"
+    GOOGLE_GROUP_ALIAS_NOT_FOUND = "google_group_alias_not_found"
+    GOOGLE_GROUP_ALIAS_NON_EDITABLE = "google_group_alias_non_editable"
+    GOOGLE_GROUP_ALIAS_ADDRESS_CONFLICT = "google_group_alias_address_conflict"
+    GOOGLE_GROUP_ALIAS_DELETED_CONFLICT = "google_group_alias_deleted_conflict"
+    GOOGLE_GROUP_ALIAS_STATE_CHANGED = "google_group_alias_state_changed"
+    GOOGLE_GROUP_ALIAS_CONFIRMATION_INVALID = "google_group_alias_confirmation_invalid"
+    GOOGLE_GROUP_ALIAS_CONFIRMATION_EXPIRED = "google_group_alias_confirmation_expired"
+    GOOGLE_GROUP_ALIAS_CONFIRMATION_USED = "google_group_alias_confirmation_used"
+    GOOGLE_GROUP_ALIAS_TYPED_CONFIRMATION_INVALID = "google_group_alias_typed_confirmation_invalid"
+    GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE = (
+        "google_group_alias_reconciliation_not_available"
+    )
     GOOGLE_USER_PASSWORD_INPUT_INVALID = "google_user_password_input_invalid"
     GOOGLE_USER_PASSWORD_POLICY_REJECTED = "google_user_password_policy_rejected"
     GOOGLE_USER_PASSWORD_PRIVILEGE_REQUIRED = "google_user_password_privilege_required"
@@ -513,6 +529,48 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_RECONCILIATION_NOT_AVAILABLE: (
         "This alias change is not eligible for read-only reconciliation."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_INPUT_INVALID: (
+        "Enter one valid group alias email address."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_DOMAIN_INVALID: (
+        "Choose a verified primary or secondary domain from this Workspace tenant."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_QUOTA_EXCEEDED: (
+        "This group has reached Google's group-alias limit."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_ALREADY_EXISTS: (
+        "That address is already the primary address or an alias of this group."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_NOT_FOUND: (
+        "That editable alias is no longer assigned to this group."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_NON_EDITABLE: (
+        "That address is primary or non-editable and cannot be removed here."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_ADDRESS_CONFLICT: (
+        "A user, group, alias or pending Workspace change already uses that address."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_DELETED_CONFLICT: (
+        "A recently deleted user still reserves that address."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_STATE_CHANGED: (
+        "The group, its aliases or the connection changed after preview. Refresh and review again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_INVALID: (
+        "The group alias confirmation is invalid. Preview the operation again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_EXPIRED: (
+        "The group alias confirmation expired. Preview the operation again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_USED: (
+        "This group alias change was already submitted or is still being resolved."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_TYPED_CONFIRMATION_INVALID: (
+        "Type the exact alias address to confirm this change."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE: (
+        "This group alias change is not eligible for read-only reconciliation."
     ),
     GoogleWorkspaceErrorCode.GMAIL_API_UNAVAILABLE: (
         "The Gmail API is not enabled or accessible for this Google Cloud project."

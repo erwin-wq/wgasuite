@@ -539,6 +539,123 @@ test("user alias errors fail closed and one confirmed mock mutation cannot doubl
   expect(api.rejectedWrites).toEqual([]);
 });
 
+async function openGroupDetail(page: Page): Promise<void> {
+  await page.goto("/directory/groups");
+  await page.getByRole("button", { name: "View members" }).click();
+  await expect(page.getByRole("heading", { name: "Northstar Team" })).toBeVisible();
+}
+
+test("group alias add and remove previews are accessible, responsive and remain read-only", async ({ page }, testInfo) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const appearances = {
+    desktop: ["navy-teal", "comfortable"],
+    laptop: ["cobalt-ice", "compact"],
+    mobile: ["graphite-copper", "compact"]
+  } as const;
+  const [theme, density] = appearances[testInfo.project.name as keyof typeof appearances];
+  await seedAppearance(page, theme, density);
+  const api = await installApiHarness(page);
+  await openGroupDetail(page);
+
+  const panel = page.getByRole("region", { name: "Group addresses" });
+  await expect(panel.getByText("1 of 30 editable group aliases used")).toBeVisible();
+  await expect(panel.getByText("team@alias.northstar.example.invalid")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Remove group alias team@alias.northstar.example.invalid" })).toHaveCount(0);
+  let accessibility = await new AxeBuilder({ page })
+    .include(".group-alias-panel")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+
+  await panel.getByRole("button", { name: "Add group alias" }).click();
+  const addDialog = page.getByRole("dialog", { name: "Add group alias" });
+  await addDialog.getByLabel("Alias local part").fill("support");
+  await addDialog.getByLabel("Verified Workspace domain").selectOption("research.example.invalid");
+  await addDialog.getByRole("button", { name: "Review add" }).click();
+  await expect(addDialog.getByText("support@research.example.invalid", { exact: true })).toBeVisible();
+  const addConfirm = addDialog.getByRole("button", { name: "Confirm one add" });
+  await expect(addConfirm).toBeDisabled();
+  await addDialog.getByLabel(/Type support@research\.example\.invalid/).fill("support@research.example.invalid");
+  await expect(addConfirm).toBeEnabled();
+  accessibility = await new AxeBuilder({ page })
+    .include(".group-alias-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await page.keyboard.press("Escape");
+
+  await panel.getByRole("button", { name: "Remove group alias sales@northstar.example.invalid" }).click();
+  const removeDialog = page.getByRole("dialog", { name: "Remove group alias" });
+  await removeDialog.getByRole("button", { name: "Review remove" }).click();
+  await expect(removeDialog.getByText(/Removing this alias can stop mail delivery to the group/)).toBeVisible();
+  await expect(removeDialog.getByRole("button", { name: "Confirm one remove" })).toBeDisabled();
+  accessibility = await new AxeBuilder({ page })
+    .include(".group-alias-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await expectHealthyPage(page);
+  expect(consoleErrors).toEqual([]);
+  expect(api.calls.some(({ path }) => /\/groups\/aliases\/(add|remove)$/.test(path))).toBe(false);
+  expect(api.rejectedWrites).toEqual([]);
+  if (process.env.QA_SCREENSHOT_DIR) {
+    await page.screenshot({
+      path: `${process.env.QA_SCREENSHOT_DIR}/dir-0021-group-alias-preview-${testInfo.project.name}.png`,
+      fullPage: false
+    });
+  }
+});
+
+test("group alias errors fail closed and one confirmed mock mutation cannot double-submit", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "One desktop browser covers guarded error transitions.");
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await openGroupDetail(page);
+  const panel = page.getByRole("region", { name: "Group addresses" });
+
+  const reviewAdd = async (localPart: string) => {
+    await panel.getByRole("button", { name: "Add group alias" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add group alias" });
+    await dialog.getByLabel("Alias local part").fill(localPart);
+    await dialog.getByRole("button", { name: "Review add" }).click();
+    return dialog;
+  };
+
+  let dialog = await reviewAdd("conflict");
+  await expect(dialog.getByText("A user, group, alias or pending Workspace change already uses that address.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  dialog = await reviewAdd("stale");
+  await dialog.getByLabel(/Type stale@northstar\.example\.invalid/).fill("stale@northstar.example.invalid");
+  await dialog.getByRole("button", { name: "Confirm one add" }).click();
+  await expect(dialog.getByText("The group, its aliases, the connection or the protected preview changed. Refresh and review again.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+
+  dialog = await reviewAdd("uncertain");
+  await dialog.getByLabel(/Type uncertain@northstar\.example\.invalid/).fill("uncertain@northstar.example.invalid");
+  await dialog.getByRole("button", { name: "Confirm one add" }).click();
+  await expect(dialog.getByText("The approved group alias state was not verified. Do not retry automatically.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+
+  dialog = await reviewAdd("single");
+  await dialog.getByLabel(/Type single@northstar\.example\.invalid/).fill("single@northstar.example.invalid");
+  await dialog.getByRole("button", { name: "Confirm one add" }).dblclick();
+  await expect(panel.getByText("The editable group alias was added. Mail delivery can take up to 24 hours.")).toBeVisible();
+  const executions = api.calls.filter(({ path }) => path.endsWith("/google-workspace/groups/aliases/add"));
+  expect(executions.length).toBe(3);
+  expect(api.calls.filter(({ path }) => path.endsWith("/google-workspace/groups/aliases/reconcile")).length).toBe(1);
+  expect(consoleErrors.filter((message) => !message.startsWith("Failed to load resource:"))).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
 test("per-user administrator assignments load on demand without effective-access claims", async ({ page }, testInfo) => {
   test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover the per-user detail.");
   const consoleErrors: string[] = [];
