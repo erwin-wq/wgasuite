@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.api.v1.router import api_router
+from app.api.v1.user_lifecycle import user_lifecycle_router
 from app.core.config import get_settings
 
 
@@ -48,6 +49,7 @@ def create_app() -> FastAPI:
         return {"status": "ok", "service": "wgasuite-api"}
 
     app.include_router(api_router, prefix="/api/v1")
+    app.include_router(user_lifecycle_router, prefix="/api/v1")
     return app
 
 

@@ -235,6 +235,10 @@
     "wgasuite.dir0013.task": {
       "title": "DIR-001.3 secret-safe password lifecycle",
       "url": "https://app.asana.com/1/1198172217694356/task/1221541628690622"
+    },
+    "wgasuite.gw0063.task": {
+      "title": "GW-006 user lifecycle parent task (GW-006.3 deleted inventory, delete and restore)",
+      "url": "https://app.asana.com/1/1198172217694356/task/1218820282366351"
     }
   },
   "inventory_counts": {
@@ -38059,12 +38063,15 @@
         "parity": "partial",
         "backend_or_frontend_paths": [
           "backend/app/services/google_workspace_user_directory.py",
-          "frontend/src/features/google-workspace/UserDirectory.tsx"
+          "frontend/src/features/google-workspace/UserDirectory.tsx",
+          "backend/app/services/google_workspace_deleted_users.py",
+          "frontend/src/features/google-workspace/DeletedUserInventory.tsx"
         ],
         "evidence_refs": [
-          "wgasuite.verify.connector"
+          "wgasuite.verify.connector",
+          "wgasuite.gw0063.task"
         ],
-        "limitations": "Single-target, tenant-scoped web workflow; upstream selector, CSV, external/nested/role-changing, or broad-object behavior is not equivalent."
+        "limitations": "Single-target, tenant-scoped web workflow; upstream selector, CSV, external/nested/role-changing, or broad-object behavior is not equivalent. The separate read-only recently-deleted inventory (users.list showDeleted) shows an estimated 20-day restore window derived from deletionTime; it has mocked automated evidence only and Google remains authoritative for restore eligibility."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -38075,7 +38082,8 @@
         "automated_tests": true,
         "live_google": true,
         "evidence_refs": [
-          "wgasuite.verify.connector"
+          "wgasuite.verify.connector",
+          "wgasuite.gw0063.task"
         ]
       },
       "evidence_refs": [
@@ -38084,7 +38092,8 @@
         "google.directory.reference",
         "wgasuite.source",
         "wgasuite.tests",
-        "wgasuite.verify.connector"
+        "wgasuite.verify.connector",
+        "wgasuite.gw0063.task"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },

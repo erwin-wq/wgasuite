@@ -239,6 +239,18 @@ const platformOverview = {
   recent_audit_events: [{ id: "audit-fictional", created_at: now, actor_email: "operator@example.invalid", actor_role: "platform_admin", customer_id: customers[0].id, customer_name: customers[0].name, action: "connector_config.viewed", object_type: "connector_config", object_id: connector.id, outcome: "success" }]
 };
 
+export const deletedUser = {
+  id: "deleted-user-fictional",
+  primary_email: "former@northstar.example.invalid",
+  full_name: "Former Northstar Employee",
+  org_unit_path: "/Sales",
+  deletion_time: "2099-11-18T08:00:00Z",
+  restore_window_ends_at: "2099-12-08T08:00:00Z",
+  within_estimated_restore_window: true,
+  was_super_admin: false,
+  was_delegated_admin: false
+};
+
 export interface ApiHarness {
   calls: Array<{ method: string; path: string }>;
   rejectedWrites: string[];
@@ -376,6 +388,15 @@ export async function installApiHarness(
       if (options.usersState === "empty") return respond({ users: [], next_page_token: null });
       const user = path.includes(organizations[1].id) ? { ...directoryUser, id: "user-summit", full_name: "Sam Summit", primary_email: "sam@summit.example.invalid", aliases: [] } : directoryUser;
       return respond({ users: [user], next_page_token: null });
+    }
+    if (path.endsWith("/google-workspace/users/deleted/list") && method === "POST") {
+      return respond({
+        users: [deletedUser],
+        next_page_token: null,
+        restore_window_notice:
+          "Google documents that a deleted user can be restored for up to 20 days after deletion. The end of the window shown here is an estimate.",
+        read_only: true
+      });
     }
     if (path.endsWith("/google-workspace/users/lookup")) {
       return respond({ ...directoryUser, matched_by: "alias", profile: practicalUserProfile });

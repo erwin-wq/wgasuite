@@ -7828,3 +7828,17 @@ h4 {
   .onboarding-actions > div { display: grid; grid-template-columns: 1fr; }
   .onboarding-actions button { inline-size: 100%; }
 }
+
+/* GW-006.3 — deleted-user inventory */
+.deleted-user-inventory {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.deleted-user-window {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}

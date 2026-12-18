@@ -70,6 +70,7 @@ import { GroupManagement } from "./features/google-workspace/GroupManagement";
 import { WorkspaceConnectionOverview } from "./features/google-workspace/GoogleWorkspaceAdministration";
 import { OrganizationalUnits } from "./features/google-workspace/OrganizationalUnits";
 import { UserDirectoryAdministration } from "./features/google-workspace/UserDirectoryAdministration";
+import { DeletedUserInventory } from "./features/google-workspace/DeletedUserInventory";
 import { DashboardOverview } from "./features/dashboard/DashboardOverview";
 import { CustomerAdministration } from "./features/administration/CustomerAdministration";
 import { OrganizationAdministration } from "./features/administration/OrganizationAdministration";
@@ -1615,6 +1616,14 @@ function App() {
                     }));
                     navigate(appRoutes.groups.path);
                   }}
+                />
+            ) : currentRoute.id === "deletedUsers" ? (
+                <DeletedUserInventory
+                  key={`${selectedOrganizationId}:${tenantEpoch}`}
+                  organizationId={selectedOrganizationId}
+                  organizationName={selectedOrganization?.name ?? null}
+                  connectorConfig={googleWorkspaceConnectorConfig}
+                  canSearch={canOperateConnector}
                 />
             ) : currentRoute.id === "groups" ? (
                 <GroupManagement

@@ -51,6 +51,7 @@ import type {
   GoogleWorkspaceUserCreationPreviewRequest,
   GoogleWorkspaceUserCreationReconciliationResult,
   GoogleWorkspaceUserCreationResult,
+  GoogleWorkspaceDeletedUserInventory,
   GoogleWorkspaceUserPasswordMutationResult,
   GoogleWorkspaceUserPasswordOperation,
   GoogleWorkspaceUserPasswordPreview,
@@ -749,6 +750,21 @@ export function listGoogleWorkspaceUsers(
 ): Promise<GoogleWorkspaceUserDirectoryResult> {
   return request<GoogleWorkspaceUserDirectoryResult>(
     `/api/v1/organizations/${organizationId}/google-workspace/users/list`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      signal
+    }
+  );
+}
+
+export function listGoogleWorkspaceDeletedUsers(
+  organizationId: string,
+  payload: { page_size: 25 | 50 | 100; page_token: string | null },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceDeletedUserInventory> {
+  return request<GoogleWorkspaceDeletedUserInventory>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/deleted/list`,
     {
       method: "POST",
       body: JSON.stringify(payload),

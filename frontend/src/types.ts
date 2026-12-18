@@ -391,6 +391,25 @@ export interface GoogleWorkspaceUserDirectoryResult {
   next_page_token: string | null;
 }
 
+export interface GoogleWorkspaceDeletedUser {
+  id: string;
+  primary_email: string;
+  full_name: string | null;
+  org_unit_path: string | null;
+  deletion_time: string | null;
+  restore_window_ends_at: string | null;
+  within_estimated_restore_window: boolean | null;
+  was_super_admin: boolean | null;
+  was_delegated_admin: boolean | null;
+}
+
+export interface GoogleWorkspaceDeletedUserInventory {
+  users: GoogleWorkspaceDeletedUser[];
+  next_page_token: string | null;
+  restore_window_notice: string;
+  read_only: true;
+}
+
 export interface GoogleWorkspaceUserDirectoryRequest {
   search: string;
   search_field: UserDirectorySearchField;

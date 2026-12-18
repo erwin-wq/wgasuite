@@ -11,6 +11,7 @@ import {
   SearchCheck,
   ShieldCheck,
   UserRoundSearch,
+  UserRoundX,
   UsersRound
 } from "lucide-react";
 
@@ -18,6 +19,7 @@ export type AppRouteId =
   | "overview"
   | "users"
   | "userLookup"
+  | "deletedUsers"
   | "groups"
   | "domains"
   | "adminRoles"
@@ -77,6 +79,17 @@ export const appRoutes = {
     breadcrumb: ["Directory", "Users", "Lookup"],
     group: "directory",
     icon: SearchCheck,
+    access: "tenant-operator"
+  },
+  deletedUsers: {
+    id: "deletedUsers",
+    path: "/directory/users/deleted",
+    title: "Deleted users",
+    shortTitle: "Deleted users",
+    description: "Review recently deleted users and their estimated restore window.",
+    breadcrumb: ["Directory", "Users", "Deleted"],
+    group: "directory",
+    icon: UserRoundX,
     access: "tenant-operator"
   },
   groups: {

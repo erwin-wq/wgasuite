@@ -246,6 +246,13 @@ cannot verify a password value; it never retries or signs in as the target user.
 implemented and mock-tested only—no live password change is claimed. See
 [Password lifecycle](docs/GOOGLE_WORKSPACE_PASSWORD_LIFECYCLE.md).
 
+The **Deleted users** page (GW-006.3) is a read-only inventory of recently deleted Directory
+users from `users.list(customer=<verified customerId>, showDeleted=true)` with the read-only user
+scope. It shows the last primary address, last Organizational Unit, deletion time and an
+*estimated* end of Google's documented 20-day restore window; Google remains authoritative for
+restore eligibility. Listing is customer-administrator only, tenant-bound, not persisted and audited
+with counts only. It is mock-tested; no live acceptance is claimed.
+
 The **Domains** tool uses the independently verified immutable Google customer ID for
 `domains.list`, `domainAliases.list`, `domains.get` and `domainAliases.get` with only the
 `admin.directory.domain.readonly` scope. It keeps primary, secondary and alias records distinct,
