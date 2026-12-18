@@ -159,6 +159,48 @@ describe("UserAliasManagement", () => {
     expect(getGoogleWorkspaceUserAliasInventory).not.toHaveBeenCalled();
   });
 
+  it("keeps the success outcome after refreshing the same user and clears it for another user", async () => {
+    vi.mocked(getGoogleWorkspaceUserAliasInventory).mockResolvedValue(inventory);
+    vi.mocked(previewGoogleWorkspaceUserAlias).mockResolvedValue({
+      operation: "user_alias_add",
+      target_google_id: "user-1",
+      primary_email: user.primary_email,
+      alias: "kept.alias@example.test",
+      editable_alias_count: 1,
+      alias_limit: 30,
+      typed_confirmation: "kept.alias@example.test",
+      confirmation_token: "keep-token",
+      expires_at: "2099-01-01T00:00:00Z",
+      effect: "One editable alias will be added."
+    });
+    vi.mocked(executeGoogleWorkspaceUserAlias).mockResolvedValue({
+      operation: "user_alias_add",
+      target_google_id: "user-1",
+      primary_email: user.primary_email,
+      alias: "kept.alias@example.test",
+      outcome: "added",
+      message: "Alias added."
+    });
+    const props = { organizationId: "organization-1", canMutate: true, onRefreshById: vi.fn().mockResolvedValue(undefined) };
+    const { rerender } = render(<UserAliasManagement {...props} user={user} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Add alias" }));
+    fireEvent.change(screen.getByLabelText("Alias local part"), { target: { value: "kept.alias" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review add" }));
+    fireEvent.change(await screen.findByLabelText(/Type kept\.alias@example\.test/), {
+      target: { value: "kept.alias@example.test" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm one add" }));
+    expect(await screen.findByText("Alias added.")).toBeVisible();
+
+    // The parent refresh by immutable ID delivers a new object for the same user.
+    rerender(<UserAliasManagement {...props} user={{ ...user, aliases: [...user.aliases, "kept.alias@example.test"] }} />);
+    await waitFor(() => expect(getGoogleWorkspaceUserAliasInventory).toHaveBeenCalledTimes(3));
+    expect(screen.getByText("Alias added.")).toBeVisible();
+
+    rerender(<UserAliasManagement {...props} user={{ ...user, id: "user-2", primary_email: "other@example.test" }} />);
+    await waitFor(() => expect(screen.queryByText("Alias added.")).not.toBeInTheDocument());
+  });
+
   it("ignores a late inventory response after tenant switching", async () => {
     let resolveInventory: ((value: typeof inventory) => void) | undefined;
     vi.mocked(getGoogleWorkspaceUserAliasInventory).mockReturnValue(
