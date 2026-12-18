@@ -10,23 +10,45 @@ from __future__ import annotations
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.api.v1.router import (
     GOOGLE_USER_LOOKUP_HTTP_STATUS,
+    CurrentSessionBinding,
     CurrentUser,
     DbSession,
     get_organization_or_404,
     no_store,
     require_user_status_admin,
 )
-from app.connectors.google_workspace_errors import GoogleWorkspaceError
+from app.connectors.google_workspace_errors import GoogleWorkspaceError, GoogleWorkspaceErrorCode
+from app.models import GoogleWorkspaceUserUpdateConfirmation
 from app.schemas.google_workspace_deleted_users import (
     GoogleWorkspaceDeletedUserListRead,
     GoogleWorkspaceDeletedUserListRequest,
     GoogleWorkspaceDeletedUserRead,
 )
+from app.schemas.google_workspace_user_delete import (
+    UserDeletePreviewRead,
+    UserDeletePreviewRequest,
+    UserDeleteRead,
+    UserDeleteReauthenticateRead,
+    UserDeleteReauthenticateRequest,
+    UserDeleteReconciliationRead,
+    UserDeleteReconciliationRequest,
+    UserDeleteRequest,
+)
 from app.services.audit import record_audit_event
 from app.services.google_workspace_deleted_users import GoogleWorkspaceDeletedUsers
+from app.services.google_workspace_mutation_safety import (
+    confirmation_token_digest,
+    mutation_audit_metadata,
+)
+from app.services.google_workspace_user_delete import (
+    GoogleWorkspaceUserDeleteService,
+    UserDeleteAmbiguousError,
+)
 
 user_lifecycle_router = APIRouter()
 
@@ -92,4 +114,310 @@ def list_google_workspace_deleted_users(
         users=[GoogleWorkspaceDeletedUserRead(**user.__dict__) for user in result.users],
         next_page_token=result.next_page_token,
         restore_window_notice=result.restore_window_notice,
+    )
+
+
+PROTECTED_TARGET_CODES = frozenset(
+    {
+        GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH,
+        GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ADMIN_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_SELF_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_SERVICE_ACCOUNT_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ARCHIVED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_GUEST_PROTECTED,
+    }
+)
+DELETE_REJECTION_CODES = PROTECTED_TARGET_CODES | frozenset(
+    {
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_INPUT_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_STATE_CHANGED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_EXPIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_USED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_TYPED_CONFIRMATION_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_RECONCILIATION_NOT_AVAILABLE,
+    }
+)
+REAUTHENTICATION_CODES = frozenset(
+    {
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_REAUTHENTICATION_FAILED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_REAUTHENTICATION_REQUIRED,
+    }
+)
+PRIVILEGE_CODES = frozenset(
+    {
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_PRIVILEGE_REQUIRED,
+        GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED,
+    }
+)
+
+
+def lifecycle_http_error(
+    error: GoogleWorkspaceError,
+    rejection_codes: frozenset[GoogleWorkspaceErrorCode],
+    *,
+    extra_detail: dict[str, object] | None = None,
+) -> HTTPException:
+    detail: dict[str, object] = {"code": error.code.value, "message": str(error)}
+    if extra_detail:
+        detail.update(extra_detail)
+    if error.code in REAUTHENTICATION_CODES:
+        code = status.HTTP_401_UNAUTHORIZED
+    elif error.code in PRIVILEGE_CODES:
+        code = status.HTTP_403_FORBIDDEN
+    elif error.code in rejection_codes:
+        code = status.HTTP_409_CONFLICT
+    elif error.code == GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND:
+        code = status.HTTP_404_NOT_FOUND
+    else:
+        code = GOOGLE_USER_LOOKUP_HTTP_STATUS.get(error.code, status.HTTP_502_BAD_GATEWAY)
+    return HTTPException(status_code=code, detail=detail)
+
+
+def _delete_audit_base(reason: str) -> dict[str, object]:
+    return {"lifecycle_operation": "user_delete", "reason_category": reason}
+
+
+@user_lifecycle_router.post(
+    "/organizations/{organization_id}/google-workspace/users/delete/reauthenticate",
+    response_model=UserDeleteReauthenticateRead,
+    tags=["google-workspace"],
+)
+def reauthenticate_google_workspace_user_delete(
+    organization_id: UUID,
+    payload: UserDeleteReauthenticateRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> UserDeleteReauthenticateRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user_delete.reauthenticated"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserDeleteService.from_settings(db).reauthenticate(
+            actor=current_user,
+            organization_id=organization.id,
+            target_google_id=payload.target_google_id,
+            password=payload.password.get_secret_value(),
+            session_binding=session_binding,
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=payload.target_google_id,
+            customer_id=organization.customer_id,
+            outcome="rejected",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"lifecycle_operation": "user_delete"}),
+        )
+        raise lifecycle_http_error(error, DELETE_REJECTION_CODES) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=payload.target_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {"lifecycle_operation": "user_delete", "recent_reauthentication": True}
+        ),
+    )
+    return UserDeleteReauthenticateRead(**result.__dict__)
+
+
+@user_lifecycle_router.post(
+    "/organizations/{organization_id}/google-workspace/users/delete/preview",
+    response_model=UserDeletePreviewRead,
+    tags=["google-workspace"],
+)
+def preview_google_workspace_user_delete(
+    organization_id: UUID,
+    payload: UserDeletePreviewRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> UserDeletePreviewRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user_delete.previewed"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserDeleteService.from_settings(db).preview(
+            actor=current_user,
+            organization_id=organization.id,
+            session_binding=session_binding,
+            **payload.model_dump(),
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=payload.target_google_id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in DELETE_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata(_delete_audit_base(payload.reason)),
+        )
+        raise lifecycle_http_error(error, DELETE_REJECTION_CODES) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {
+                **_delete_audit_base(result.reason),
+                "data_impact_acknowledged": True,
+                "recent_reauthentication": True,
+            }
+        ),
+    )
+    return UserDeletePreviewRead(**result.__dict__)
+
+
+@user_lifecycle_router.post(
+    "/organizations/{organization_id}/google-workspace/users/delete",
+    response_model=UserDeleteRead,
+    tags=["google-workspace"],
+)
+def delete_google_workspace_user(
+    organization_id: UUID,
+    payload: UserDeleteRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> UserDeleteRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user.deleted"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserDeleteService.from_settings(db).execute(
+            actor=current_user,
+            organization_id=organization.id,
+            session_binding=session_binding,
+            **payload.model_dump(),
+        )
+    except GoogleWorkspaceError as error:
+        confirmation = _confirmation_for_token(db, organization.id, payload.confirmation_token)
+        ambiguous = isinstance(error, UserDeleteAmbiguousError)
+        detail = (
+            {"correlation_id": error.correlation_id, "reconciliation_available": True}
+            if isinstance(error, UserDeleteAmbiguousError)
+            else None
+        )
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=confirmation.target_google_id if confirmation else organization.id,
+            customer_id=organization.customer_id,
+            outcome="unknown" if ambiguous else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata(
+                {
+                    **_delete_audit_base(payload.reason),
+                    "confirmation_consumed": bool(
+                        confirmation is not None and confirmation.consumed_at is not None
+                    ),
+                    **(detail or {}),
+                }
+            ),
+        )
+        raise lifecycle_http_error(
+            error, DELETE_REJECTION_CODES, extra_detail=detail
+        ) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {
+                **_delete_audit_base(payload.reason),
+                "outcome": result.outcome,
+                "confirmation_consumed": True,
+            }
+        ),
+    )
+    return UserDeleteRead(**result.__dict__)
+
+
+@user_lifecycle_router.post(
+    "/organizations/{organization_id}/google-workspace/users/delete/reconcile",
+    response_model=UserDeleteReconciliationRead,
+    tags=["google-workspace"],
+)
+def reconcile_google_workspace_user_delete(
+    organization_id: UUID,
+    payload: UserDeleteReconciliationRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> UserDeleteReconciliationRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user_delete.reconciled"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserDeleteService.from_settings(db).reconcile(
+            actor=current_user, organization_id=organization.id, **payload.model_dump()
+        )
+    except GoogleWorkspaceError as error:
+        raise lifecycle_http_error(error, DELETE_REJECTION_CODES) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        outcome="unknown" if result.status == "unknown" else "success",
+        reason=result.status,
+        metadata=mutation_audit_metadata(
+            {
+                "lifecycle_operation": "user_delete",
+                "correlation_id": result.correlation_id,
+                "reconciliation_attempts": result.attempts,
+                "observed_state": result.observed_state,
+                "final_state": result.status,
+            }
+        ),
+    )
+    return UserDeleteReconciliationRead(**result.__dict__)
+
+
+def _confirmation_for_token(
+    db: Session, organization_id: UUID, token: str
+) -> GoogleWorkspaceUserUpdateConfirmation | None:
+    return db.scalar(
+        select(GoogleWorkspaceUserUpdateConfirmation).where(
+            GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
+            GoogleWorkspaceUserUpdateConfirmation.token_digest
+            == confirmation_token_digest(token),
+        )
     )

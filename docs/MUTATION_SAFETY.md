@@ -76,5 +76,12 @@ Alembic migration is required.
   claims with user creation and rename, and sends exactly one alias insert or delete with retries
   disabled. Reconciliation lists aliases read-only and never repeats an uncertain write.
 
+- User deletion (GW-006.3) reuses the shared protected-standard-user policy (admins and role
+  holders, the delegated subject, the acting administrator, service identities, guests and archived
+  users are protected), requires `USERS_DELETE` evidence, a separate `google_workspace_user_delete`
+  reauthentication grant, a data-impact acknowledgement and a typed `DELETE <address>`
+  confirmation, and sends exactly one `users.delete`. Reconciliation reads `users.get` and the
+  deleted-user inventory only and never claims causation.
+
 Automated regression tests use mocked Google clients. Running the test suite does not authorize or
 perform live Google Workspace writes.

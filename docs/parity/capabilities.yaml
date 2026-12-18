@@ -37908,11 +37908,17 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_user_delete.py",
+          "backend/app/api/v1/user_lifecycle.py",
+          "frontend/src/features/google-workspace/UserDeletion.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.gw0063.task"
+        ],
+        "limitations": "Single eligible standard user by immutable ID only; administrators, role holders, the acting administrator, the delegated admin subject, the connector service identity, guests and archived users are protected. Requires WGASuite reauthentication, an explicit data-impact acknowledgement and a typed confirmation; exactly one no-retry users.delete. No data transfer, export or license automation and no bulk/CSV selectors. Mocked automated evidence only; live acceptance not performed."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -37920,14 +37926,17 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.gw0063.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
         "upstream.gam7.grammar",
-        "google.directory.reference"
+        "google.directory.reference",
+        "wgasuite.gw0063.task"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },

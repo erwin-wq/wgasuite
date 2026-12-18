@@ -429,6 +429,36 @@ export async function installApiHarness(
         external_sso_limitation: "External identity providers are unchanged."
       });
     }
+    if (path.endsWith("/google-workspace/users/delete/reauthenticate") && method === "POST") {
+      return respond({
+        reauthentication_token: "fictional-delete-reauthentication-token",
+        expires_at: "2099-11-21T08:04:00Z"
+      });
+    }
+    if (path.endsWith("/google-workspace/users/delete/preview") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if ("password" in payload) rejectedWrites.push(`SECRET_IN_PREVIEW ${path}`);
+      if (payload.data_impact_acknowledged !== true) rejectedWrites.push(`UNACKNOWLEDGED ${path}`);
+      return respond({
+        operation: "user_delete",
+        target_google_id: directoryUser.id,
+        primary_email: directoryUser.primary_email,
+        full_name: directoryUser.full_name,
+        org_unit_path: directoryUser.org_unit_path,
+        suspended: false,
+        alias_count: 1,
+        last_login_time: now,
+        reason: payload.reason,
+        typed_confirmation: `DELETE ${directoryUser.primary_email}`,
+        confirmation_token: "fictional-delete-preview-token",
+        expires_at: "2099-11-21T08:05:00Z",
+        effect: "Delete this Google Workspace account with one users.delete request.",
+        impact_warnings: [
+          "Drive files and other content the user owns are not transferred by WGASuite.",
+          "Google documents that a deleted user can be restored for up to 20 days after deletion."
+        ]
+      });
+    }
     if (path.endsWith("/google-workspace/users/aliases/inventory") && method === "POST") {
       return respond({
         target_google_id: directoryUser.id,

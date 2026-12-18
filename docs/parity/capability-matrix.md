@@ -16,8 +16,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Status | Count |
 |---|---:|
-| implemented | 4 |
-| missing | 678 |
+| implemented | 5 |
+| missing | 677 |
 | partial | 3 |
 | verified | 24 |
 
@@ -25,8 +25,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Parity | Count |
 |---|---:|
-| missing | 678 |
-| partial | 31 |
+| missing | 677 |
+| partial | 32 |
 
 ### Access classification
 
@@ -541,7 +541,7 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | `directory.users.aliases.list` | directory | `list` | read | direct | implemented | partial | [DIR-001](https://app.asana.com/1/1198172217694356/task/1221501287232710) |
 | `directory.users.aliases.remove` | directory | `remove` | destructive | direct | implemented | partial | [DIR-001](https://app.asana.com/1/1198172217694356/task/1221501287232710) |
 | `directory.users.create` | directory | `create` | write | direct | implemented | partial | [DIR-001](https://app.asana.com/1/1198172217694356/task/1221272755361630) |
-| `directory.users.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.users.delete` | directory | `delete` | destructive | direct | implemented | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users.get` | directory | `get` | read | direct | verified | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users.list` | directory | `list` | read | direct | verified | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users.move_orgunit` | directory | `move_orgunit` | write | direct | verified | partial | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1220083367651765) |

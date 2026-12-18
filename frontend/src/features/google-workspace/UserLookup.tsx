@@ -17,7 +17,7 @@ import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { getGoogleWorkspaceUserById, lookupGoogleWorkspaceUser } from "../../api/client";
 import { Button } from "../../components/ui/Button";
-import { Badge } from "../../components/ui/Feedback";
+import { Alert, Badge } from "../../components/ui/Feedback";
 import { Input } from "../../components/ui/FormControls";
 import type {
   ConnectorConfig,
@@ -28,6 +28,7 @@ import type {
 import { MailboxDelegates } from "./MailboxDelegates";
 import { UserAdminRoleAssignments } from "./UserAdminRoleAssignments";
 import { UserAliasManagement } from "./UserAliasManagement";
+import { UserDeletion } from "./UserDeletion";
 import { UserGroupMemberships } from "./UserGroupMemberships";
 import { UserOrgUnitMove } from "./UserOrgUnitMove";
 import { UserPasswordManagement } from "./UserPasswordManagement";
@@ -97,6 +98,7 @@ export function UserLookup({
   const [result, setResult] = useState<GoogleWorkspaceUser | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const requestSequence = useRef(0);
   const requestController = useRef<AbortController | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -113,6 +115,7 @@ export function UserLookup({
     requestSequence.current = sequence;
     setResult(null);
     setError(null);
+    setNotice(null);
     setIsLoading(true);
 
     try {
@@ -162,6 +165,7 @@ export function UserLookup({
     setQuery("");
     setResult(null);
     setError(null);
+    setNotice(null);
     setIsLoading(false);
   }, [organizationId]);
 
@@ -257,6 +261,8 @@ export function UserLookup({
               </Button>
             </div>
           </form>
+
+          {notice ? <Alert variant="success" title="Deletion accepted">{notice}</Alert> : null}
 
           {error ? (
             <div className="user-lookup-state error" role="alert">
@@ -401,6 +407,18 @@ export function UserLookup({
                     user={result}
                     canMutate={canManageDelegates}
                     onRefresh={() => runLookup(result.primary_email)}
+                  />
+                  <UserDeletion
+                    organizationId={organizationId}
+                    user={result}
+                    canMutate={canManageDelegates}
+                    onDeleted={(message) => {
+                      requestSequence.current += 1;
+                      requestController.current?.abort();
+                      setResult(null);
+                      setQuery("");
+                      setNotice(message);
+                    }}
                   />
                 </aside>
               </div>

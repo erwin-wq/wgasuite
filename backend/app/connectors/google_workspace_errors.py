@@ -136,6 +136,18 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GOOGLE_USER_PASSWORD_RECONCILIATION_NOT_AVAILABLE = (
         "google_user_password_reconciliation_not_available"
     )
+    GOOGLE_USER_DELETE_INPUT_INVALID = "google_user_delete_input_invalid"
+    GOOGLE_USER_DELETE_PRIVILEGE_REQUIRED = "google_user_delete_privilege_required"
+    GOOGLE_USER_DELETE_REAUTHENTICATION_FAILED = "google_user_delete_reauthentication_failed"
+    GOOGLE_USER_DELETE_REAUTHENTICATION_REQUIRED = "google_user_delete_reauthentication_required"
+    GOOGLE_USER_DELETE_STATE_CHANGED = "google_user_delete_state_changed"
+    GOOGLE_USER_DELETE_CONFIRMATION_INVALID = "google_user_delete_confirmation_invalid"
+    GOOGLE_USER_DELETE_CONFIRMATION_EXPIRED = "google_user_delete_confirmation_expired"
+    GOOGLE_USER_DELETE_CONFIRMATION_USED = "google_user_delete_confirmation_used"
+    GOOGLE_USER_DELETE_TYPED_CONFIRMATION_INVALID = "google_user_delete_typed_confirmation_invalid"
+    GOOGLE_USER_DELETE_RECONCILIATION_NOT_AVAILABLE = (
+        "google_user_delete_reconciliation_not_available"
+    )
     GMAIL_API_UNAVAILABLE = "gmail_api_unavailable"
     GMAIL_SCOPE_MISSING = "gmail_scope_missing"
     GMAIL_MAILBOX_NOT_CONFIGURED = "gmail_mailbox_not_configured"
@@ -438,6 +450,38 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_RECONCILIATION_NOT_AVAILABLE: (
         "This password operation is not eligible for the requested read-only resolution."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_INPUT_INVALID: (
+        "The user-deletion request is missing a required acknowledgement or uses an "
+        "unsupported reason."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_PRIVILEGE_REQUIRED: (
+        "The delegated administrator's verified role evidence does not authorize user deletion."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_REAUTHENTICATION_FAILED: (
+        "Recent reauthentication failed."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_REAUTHENTICATION_REQUIRED: (
+        "A fresh server-verified reauthentication grant is required for this exact deletion."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_STATE_CHANGED: (
+        "The user, tenant connection or session changed after preview. Reauthenticate and "
+        "review again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_INVALID: (
+        "The user-deletion confirmation is invalid. Reauthenticate and preview again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_EXPIRED: (
+        "The user-deletion confirmation expired. Reauthenticate and preview again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_USED: (
+        "This user deletion was already submitted or another change for this user is unresolved."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_TYPED_CONFIRMATION_INVALID: (
+        "Type the exact deletion confirmation shown in the preview."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_RECONCILIATION_NOT_AVAILABLE: (
+        "This user deletion is not eligible for the requested read-only reconciliation."
     ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_INPUT_INVALID: (
         "The requested user profile change contains an unsupported or invalid value."

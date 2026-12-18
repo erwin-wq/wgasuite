@@ -253,6 +253,17 @@ scope. It shows the last primary address, last Organizational Unit, deletion tim
 restore eligibility. Listing is customer-administrator only, tenant-bound, not persisted and audited
 with counts only. It is mock-tested; no live acceptance is claimed.
 
+User Detail also has a separate **Delete user** danger workflow (GW-006.3) for one eligible
+standard user. Super/delegated administrators and any administrator-role holder, the delegated
+admin subject, the acting WGASuite administrator, the connector service identity, guests and
+archived users are never deletable. Deletion requires recent WGASuite reauthentication bound to the
+exact session, tenant, connector revision and target, verified `USERS_DELETE` delegated privileges,
+a fixed reason, an explicit acknowledgement that data transfer/export is the operator's
+responsibility (WGASuite transfers nothing), a typed `DELETE <address>` confirmation and one
+`users.delete(...).execute(num_retries=0)` request. Ambiguous results remain **unknown** and are
+only observed through bounded read-only reconciliation. Implemented and mock-tested only—no live
+deletion is claimed. See [GW-006.3 recovery checkpoint](docs/GW-006.3_RECOVERY.md).
+
 The **Domains** tool uses the independently verified immutable Google customer ID for
 `domains.list`, `domainAliases.list`, `domains.get` and `domainAliases.get` with only the
 `admin.directory.domain.readonly` scope. It keeps primary, secondary and alias records distinct,

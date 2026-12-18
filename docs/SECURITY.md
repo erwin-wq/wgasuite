@@ -86,6 +86,18 @@
   eenmalige execution-request en nooit in preview, database, audit, foutdetails of reconciliation.
   Een ambigu resetresultaat blijft onbekend: `users.get` kan het wachtwoord niet bewijzen en de
   applicatie retryt niet en authenticeert nooit als de target-user.
+- De deleted-user inventory (GW-006.3) is read-only (`users.list` met `showDeleted=true` en de
+  read-only user scope), tenant-gebonden en alleen voor customer-admins; audits bevatten alleen
+  aantallen. Het restore-venster is een schatting (20 dagen na `deletionTime`); Google is leidend.
+- User-delete is een afzonderlijke immutable-ID workflow voor alleen onbevoorrechte
+  standaardaccounts. Super/delegated admins, houders van admin-rollen, het DWD-subject, de
+  handelende beheerder, de connector-service-identity, guests en gearchiveerde accounts zijn nooit
+  verwijderbaar. Vereist zijn een eigen reauthenticatie-grant (purpose
+  `google_workspace_user_delete`) gebonden aan actor, bearer-session, tenant, connectorrevision,
+  target en operation, Google `USERS_DELETE` en `USERS_RETRIEVE`, een expliciete
+  data-impact-bevestiging (WGASuite draagt geen data over) en een getypte bevestiging. Precies één
+  `users.delete` zonder retry; een ambigu resultaat blijft `unknown` en wordt alleen read-only
+  gereconcilieerd.
 
 ## Applicatiebeveiliging
 

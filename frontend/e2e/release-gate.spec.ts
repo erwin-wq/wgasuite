@@ -426,6 +426,66 @@ test("password reset preview is secret-safe, accessible and responsive without e
   expect(api.calls.some((call) => call.path.endsWith("/users/password/reset"))).toBe(false);
 });
 
+test("user deletion danger dialog is accessible, responsive and never executes without approval", async ({ page }, testInfo) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const appearances = {
+    desktop: ["graphite-copper", "comfortable"],
+    laptop: ["navy-teal", "compact"],
+    mobile: ["cobalt-ice", "compact"]
+  } as const;
+  const [theme, density] = appearances[testInfo.project.name as keyof typeof appearances];
+  await seedAppearance(page, theme, density);
+  const api = await installApiHarness(page);
+
+  await page.goto("/directory/users/lookup");
+  await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
+  await page.getByRole("button", { name: "Look up user" }).click();
+  await page.getByRole("button", { name: "Delete user" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete Google Workspace user" });
+  await expect(dialog.getByText("Before you delete")).toBeVisible();
+  const prepare = dialog.getByRole("button", { name: "Reauthenticate and review deletion" });
+  await dialog.getByLabel("Approved reason").selectOption("offboarding");
+  await dialog.getByLabel("Your WGASuite password").fill("fictional-local-auth-marker");
+  await expect(prepare).toBeDisabled();
+
+  const formAccessibility = await new AxeBuilder({ page })
+    .include(".user-lifecycle-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(formAccessibility.violations).toEqual([]);
+
+  await dialog.getByRole("checkbox", { name: /required data was transferred/ }).check();
+  await prepare.click();
+  await expect(dialog.getByText("One no-retry deletion")).toBeVisible();
+  await expect(dialog.getByText(/not transferred by WGASuite/)).toBeVisible();
+  const confirm = dialog.getByRole("button", { name: "Delete account once" });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel(/Type “DELETE alex@northstar\.example\.invalid”/).fill(
+    "alex@northstar.example.invalid"
+  );
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel(/Type “DELETE alex@northstar\.example\.invalid”/).fill(
+    "DELETE alex@northstar.example.invalid"
+  );
+  await expect(confirm).toBeEnabled();
+
+  const previewAccessibility = await new AxeBuilder({ page })
+    .include(".user-lifecycle-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(previewAccessibility.violations).toEqual([]);
+  await expectHealthyPage(page);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+  expect(api.calls.some((call) => /\/users\/delete$/.test(call.path))).toBe(false);
+});
+
 test("user alias add and remove previews are accessible, responsive and remain read-only", async ({ page }, testInfo) => {
   const consoleErrors: string[] = [];
   page.on("console", (message) => {

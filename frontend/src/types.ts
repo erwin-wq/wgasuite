@@ -410,6 +410,52 @@ export interface GoogleWorkspaceDeletedUserInventory {
   read_only: true;
 }
 
+export type GoogleWorkspaceUserDeleteReason =
+  | "offboarding"
+  | "duplicate_account"
+  | "security_incident"
+  | "test_account_cleanup";
+
+export interface GoogleWorkspaceUserLifecycleReauthentication {
+  reauthentication_token: string;
+  expires_at: string;
+}
+
+export interface GoogleWorkspaceUserDeletePreview {
+  operation: "user_delete";
+  target_google_id: string;
+  primary_email: string;
+  full_name: string | null;
+  org_unit_path: string | null;
+  suspended: boolean;
+  alias_count: number;
+  last_login_time: string | null;
+  reason: GoogleWorkspaceUserDeleteReason;
+  typed_confirmation: string;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+  impact_warnings: string[];
+}
+
+export interface GoogleWorkspaceUserDeleteResult {
+  operation: "user_delete";
+  target_google_id: string;
+  primary_email: string;
+  outcome: "deleted";
+  message: string;
+}
+
+export interface GoogleWorkspaceUserDeleteReconciliationResult {
+  operation: "user_delete";
+  status: "observed_deleted_unattributed" | "unknown";
+  target_google_id: string;
+  observed_state: "deleted" | "active" | "not_found" | null;
+  attempts: number;
+  correlation_id: string;
+  message: string;
+}
+
 export interface GoogleWorkspaceUserDirectoryRequest {
   search: string;
   search_field: UserDirectorySearchField;

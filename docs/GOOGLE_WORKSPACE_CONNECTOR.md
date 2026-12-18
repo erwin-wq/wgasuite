@@ -469,6 +469,40 @@ immutable IDs, the approved alias, operation/outcome and correlation values—ne
 tokens, credentials, raw Google responses or user profiles. Automated validation uses mocked
 Google clients; live add/remove acceptance requires separate explicit authorization.
 
+## Deleted users, guarded deletion and restore (GW-006.3)
+
+The **Deleted users** page lists recently deleted users read-only:
+
+```text
+users.list(customer=<verified customerId>, showDeleted="true", maxResults=<25|50|100>,
+           fields="users(id,primaryEmail,customerId,name(fullName),orgUnitPath,deletionTime,
+                   isAdmin,isDelegatedAdmin),nextPageToken")
+```
+
+Every record must carry the verified customer ID. The UI shows an *estimated* end of Google's
+documented 20-day restore window (`deletionTime + 20 days`); Google remains authoritative.
+
+User Detail offers a separate **Delete user** danger workflow:
+
+1. `POST .../users/delete/reauthenticate` verifies the WGASuite password and issues a grant with
+   purpose `google_workspace_user_delete`, bound to actor, bearer session, tenant, connector ID and
+   `connection_config_revision`, immutable target and operation `user_delete`.
+2. `POST .../users/delete/preview` re-resolves the target by immutable ID, applies the shared
+   protected-account policy, requires verified customer-scoped `USERS_DELETE` and `USERS_RETRIEVE`
+   (or a super-admin role) for the delegated subject, consumes the grant and returns data-impact
+   warnings plus a five-minute digest-only confirmation. A fixed reason and an explicit
+   acknowledgement that WGASuite does not transfer data are required.
+3. `POST .../users/delete` re-validates every bound value (tenant, connector ID and revision,
+   target identity and state fingerprint, session) and the typed `DELETE <address>` confirmation,
+   atomically consumes the confirmation and sends exactly one request:
+
+```text
+users.delete(userKey=<immutable user ID>).execute(num_retries=0)
+```
+
+A timeout, network failure or 5xx is recorded as `unknown`. `POST .../users/delete/reconcile`
+performs only bounded `users.get` and exact deleted-inventory reads and never repeats the write.
+
 ## User detail and reverse group memberships
 
 The exact user detail combines Directory identity, aliases, account/admin flags and available
