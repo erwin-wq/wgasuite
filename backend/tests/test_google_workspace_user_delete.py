@@ -168,6 +168,10 @@ class FakeUsers:
         self.client.calls.append({"method": "list", "kwargs": kwargs})
         return FakeRequest(self.client)
 
+    def undelete(self, **kwargs: Any) -> FakeRequest:
+        self.client.calls.append({"method": "undelete", "kwargs": kwargs})
+        return FakeRequest(self.client)
+
 
 class FakeClient:
     def __init__(self, response: Any) -> None:

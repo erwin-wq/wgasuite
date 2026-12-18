@@ -98,6 +98,15 @@
   data-impact-bevestiging (WGASuite draagt geen data over) en een getypte bevestiging. Precies één
   `users.delete` zonder retry; een ambigu resultaat blijft `unknown` en wordt alleen read-only
   gereconcilieerd.
+- User-restore (undelete) is een aparte workflow met een eigen reauthenticatie-grant (purpose
+  `google_workspace_user_undelete`) en een eigen getypte bevestiging (`RESTORE <adres>`); delete-
+  en restore-goedkeuringen zijn niet uitwisselbaar. Alleen als het DWD-subject door Google als
+  super-admin wordt gerapporteerd (user-record én customer-scoped super-admin-rol) is restore
+  mogelijk. Voormalige admins, het DWD-subject, de handelende beheerder en de
+  connector-service-identity zijn beschermd; buiten het geschatte venster of bij onbekende
+  `deletionTime` wordt niets geprobeerd; een adres dat in gebruik of geclaimd is blokkeert. De
+  doel-OU wordt op ID geverifieerd (nooit Workspace Guests). Precies één `users.undelete` zonder
+  retry; WGASuite claimt nooit dat data volledig is hersteld.
 
 ## Applicatiebeveiliging
 

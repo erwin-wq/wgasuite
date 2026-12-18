@@ -16,8 +16,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Status | Count |
 |---|---:|
-| implemented | 5 |
-| missing | 677 |
+| implemented | 6 |
+| missing | 676 |
 | partial | 3 |
 | verified | 24 |
 
@@ -25,8 +25,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Parity | Count |
 |---|---:|
-| missing | 677 |
-| partial | 32 |
+| missing | 676 |
+| partial | 33 |
 
 ### Access classification
 
@@ -549,7 +549,7 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | `directory.users.photos.get` | directory | `get` | read | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
 | `directory.users.photos.update` | directory | `update` | write | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
 | `directory.users.reactivate` | directory | `reactivate` | write | direct | verified | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
-| `directory.users.restore` | directory | `restore` | write | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.users.restore` | directory | `restore` | write | direct | implemented | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users.suspend` | directory | `suspend` | write | direct | verified | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users.update` | directory | `update` | write | direct | partial | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users_force_signout_and_turn_off_2_step_verification.signout` | directory | `signout` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |

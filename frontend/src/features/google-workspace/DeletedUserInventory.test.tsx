@@ -171,4 +171,27 @@ describe("DeletedUserInventory", () => {
     resolveFirst(inventory);
     await waitFor(() => expect(screen.queryByText("former@primary.example")).not.toBeInTheDocument());
   });
+
+  it("shows a row action's completion notice and reloads the current page", async () => {
+    api.listGoogleWorkspaceDeletedUsers.mockResolvedValue(inventory);
+    const user = userEvent.setup();
+    render(
+      <DeletedUserInventory
+        organizationId="organization-1"
+        organizationName="Primary"
+        connectorConfig={connectedConfig}
+        canSearch
+        renderRowAction={(row, actions) => (
+          <button type="button" onClick={() => actions.completed(`Accepted for ${row.primary_email}`)}>
+            Act on {row.primary_email}
+          </button>
+        )}
+      />
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Act on former@primary.example" }));
+
+    expect(await screen.findByText("Accepted for former@primary.example")).toBeInTheDocument();
+    await waitFor(() => expect(api.listGoogleWorkspaceDeletedUsers).toHaveBeenCalledTimes(2));
+  });
 });

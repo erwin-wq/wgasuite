@@ -1,0 +1,793 @@
+"""GW-006.3 guarded restore (undelete) of one deleted standard Directory user.
+
+Contract: customer-administrator scope in WGASuite, a delegated administrator that Google reports
+as a super administrator (both the user record and the role-assignment inventory must agree),
+recent WGASuite reauthentication with a restore-only purpose bound to the exact session, tenant,
+connector revision and immutable target, the deleted record resolved by immutable ID inside the
+estimated restore window, an unclaimed and unused last primary address, a verified non-guest
+target organizational unit, an explicit restore-limits acknowledgement, a typed confirmation, a
+digest-only single-use confirmation and exactly one ``users.undelete`` with retries disabled.
+
+A successful restore is reported as Google accepting the request for the *account*. WGASuite never
+claims that mail, Drive, licenses, aliases, group memberships or app access were fully restored.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import dataclass, field
+from datetime import datetime
+from typing import Any, Literal
+from uuid import UUID
+
+from googleapiclient.errors import HttpError
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
+
+from app.connectors.google_workspace_credentials import DIRECTORY_USER_WRITE_SCOPE
+from app.connectors.google_workspace_errors import (
+    GoogleWorkspaceError,
+    GoogleWorkspaceErrorCode,
+    map_google_api_error,
+)
+from app.core.config import Settings, get_settings
+from app.models import (
+    ConnectorConfig,
+    GoogleWorkspaceUserCreationConfirmation,
+    GoogleWorkspaceUserUpdateConfirmation,
+    Organization,
+    User,
+    WorkspaceTenantReauthenticationGrant,
+)
+from app.services.google_workspace_deleted_users import (
+    RESTORE_WINDOW_NOTICE,
+    GoogleWorkspaceDeletedUser,
+    GoogleWorkspaceDeletedUsers,
+)
+from app.services.google_workspace_mutation_safety import (
+    RECONCILIATION_REQUEST_TIMEOUT_SECONDS,
+    BoundedReconciliationWindow,
+    acquire_mutation_claim_lock,
+    confirmation_blocks_new_preview,
+    confirmation_claim_is_active,
+    confirmation_is_expired,
+    confirmation_token_digest,
+    conflicting_user_mutation_exists,
+    consume_confirmation,
+    is_ambiguous_mutation_error,
+    issue_confirmation,
+    mark_confirmation_reconciled,
+    set_confirmation_status,
+)
+from app.services.google_workspace_orgunits import (
+    ORGUNIT_ID_PATTERN,
+    GoogleWorkspaceOrganizationalUnits,
+    OrganizationalUnit,
+    is_workspace_guests_organizational_unit_or_descendant,
+)
+from app.services.google_workspace_user_lifecycle import (
+    UNDELETE_REAUTH_PURPOSE,
+    authorize_locally,
+    canonical_digest,
+    consume_reauthentication_grant,
+    granted_customer_privileges,
+    issue_reauthentication_grant,
+    tenant_connector,
+)
+from app.services.google_workspace_user_update import GoogleWorkspaceUserUpdateService
+from app.services.passwords import verify_password
+
+logger = logging.getLogger(__name__)
+OPERATION = "user_undelete"
+UndeleteReason = Literal[
+    "deleted_in_error", "offboarding_reversed", "security_review_cleared", "business_request"
+]
+REASONS = frozenset(
+    {"deleted_in_error", "offboarding_reversed", "security_review_cleared", "business_request"}
+)
+RESTORE_LIMIT_WARNINGS = (
+    "Google restores the account itself into the selected organizational unit. WGASuite does not "
+    "claim that mail, Drive, calendars, licenses, aliases, group memberships or app access are "
+    "fully restored.",
+    "Data that was transferred, exported and removed, or already purged by Google is not "
+    "returned. Verify mail, files, license and group memberships in Google Workspace afterwards.",
+    "Review the restored account's sign-in status, password and recovery settings before handing "
+    "it back to its owner.",
+    RESTORE_WINDOW_NOTICE,
+)
+
+
+@dataclass(frozen=True)
+class UserUndeleteReauthenticationResult:
+    reauthentication_token: str
+    expires_at: datetime
+
+
+@dataclass(frozen=True)
+class UserUndeletePreview:
+    target_google_id: str
+    primary_email: str
+    full_name: str | None
+    previous_org_unit_path: str | None
+    deletion_time: datetime
+    restore_window_ends_at: datetime
+    org_unit_id: str
+    org_unit_path: str
+    reason: UndeleteReason
+    typed_confirmation: str
+    confirmation_token: str
+    expires_at: datetime
+    effect: str
+    restore_warnings: list[str] = field(default_factory=lambda: list(RESTORE_LIMIT_WARNINGS))
+
+
+@dataclass(frozen=True)
+class UserUndeleteResult:
+    target_google_id: str
+    primary_email: str
+    org_unit_path: str
+    outcome: Literal["restore_accepted"]
+    message: str
+
+
+@dataclass(frozen=True)
+class UserUndeleteReconciliationResult:
+    status: Literal["observed_active_unattributed", "unknown"]
+    target_google_id: str
+    observed_state: Literal["active", "deleted", "not_found"] | None
+    observed_org_unit_path: str | None
+    attempts: int
+    correlation_id: str
+    message: str
+
+
+class UserUndeleteAmbiguousError(GoogleWorkspaceError):
+    def __init__(self, code: GoogleWorkspaceErrorCode, correlation_id: UUID):
+        self.correlation_id = str(correlation_id)
+        super().__init__(code)
+
+
+@dataclass(frozen=True)
+class _ResolvedRestore:
+    organization: Organization
+    connector: ConnectorConfig
+    google_customer_id: str
+    deleted: GoogleWorkspaceDeletedUser
+    org_unit: OrganizationalUnit | None
+
+
+class GoogleWorkspaceUserUndeleteService:
+    """Guard the restore of one deleted, non-administrator user by immutable ID."""
+
+    def __init__(
+        self,
+        db: Session,
+        user_updates: GoogleWorkspaceUserUpdateService,
+        deleted_users: GoogleWorkspaceDeletedUsers,
+        orgunits: GoogleWorkspaceOrganizationalUnits,
+        settings: Settings,
+        reconciliation_window: BoundedReconciliationWindow | None = None,
+    ) -> None:
+        self.db = db
+        self.user_updates = user_updates
+        self.deleted_users = deleted_users
+        self.orgunits = orgunits
+        self.settings = settings
+        self.reconciliation_window = reconciliation_window
+
+    @classmethod
+    def from_settings(cls, db: Session) -> GoogleWorkspaceUserUndeleteService:
+        updates = GoogleWorkspaceUserUpdateService.from_settings(db)
+        deleted = GoogleWorkspaceDeletedUsers(db, updates.client_factory, updates.user_lookup)
+        orgunits = GoogleWorkspaceOrganizationalUnits(
+            db, updates.client_factory, updates.user_lookup
+        )
+        return cls(db, updates, deleted, orgunits, get_settings())
+
+    def reauthenticate(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        target_google_id: str,
+        primary_email: str,
+        password: str,
+        session_binding: str,
+    ) -> UserUndeleteReauthenticationResult:
+        authorize_locally(self.db, self.settings, actor, organization_id)
+        if not verify_password(password, actor.hashed_password):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_REAUTHENTICATION_FAILED
+            )
+        resolved = self._resolve(actor, organization_id, target_google_id, primary_email, None)
+        token, expires_at = issue_reauthentication_grant(
+            self.db,
+            self.settings,
+            actor=actor,
+            purpose=UNDELETE_REAUTH_PURPOSE,
+            operation=OPERATION,
+            organization=resolved.organization,
+            connector=resolved.connector,
+            target_google_id=resolved.deleted.id,
+            session_binding=session_binding,
+        )
+        return UserUndeleteReauthenticationResult(token, expires_at)
+
+    def preview(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        target_google_id: str,
+        primary_email: str,
+        org_unit_id: str,
+        reason: UndeleteReason,
+        restore_limits_acknowledged: bool,
+        reauthentication_token: str,
+        session_binding: str,
+    ) -> UserUndeletePreview:
+        self._validate_intent(reason, org_unit_id, restore_limits_acknowledged)
+        resolved = self._resolve(
+            actor, organization_id, target_google_id, primary_email, org_unit_id
+        )
+        deleted, unit = resolved.deleted, resolved.org_unit
+        assert unit is not None
+        acquire_mutation_claim_lock(self.db, organization_id, f"user:{deleted.id}")
+        acquire_mutation_claim_lock(
+            self.db, organization_id, f"address:{deleted.primary_email.casefold()}"
+        )
+        if conflicting_user_mutation_exists(
+            self.db, organization_id=organization_id, target_google_id=deleted.id
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
+            )
+        self._ensure_address_unclaimed(organization_id, deleted.primary_email)
+        existing = self.db.scalar(
+            select(GoogleWorkspaceUserUpdateConfirmation).where(
+                GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
+                GoogleWorkspaceUserUpdateConfirmation.target_google_id == deleted.id,
+            )
+        )
+        if existing is not None and (
+            existing.status in {"executing", "unknown"}
+            or confirmation_blocks_new_preview(existing.status, existing.expires_at)
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
+            )
+        grant = consume_reauthentication_grant(
+            self.db,
+            actor=actor,
+            purpose=UNDELETE_REAUTH_PURPOSE,
+            operation=OPERATION,
+            organization=resolved.organization,
+            connector=resolved.connector,
+            target_google_id=deleted.id,
+            token=reauthentication_token,
+            session_binding=session_binding,
+            error_code=GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_REAUTHENTICATION_REQUIRED,
+        )
+        confirmation_grant = issue_confirmation()
+        values: dict[str, Any] = {
+            "customer_id": resolved.organization.customer_id,
+            "connector_config_id": resolved.connector.id,
+            "connector_config_revision": resolved.connector.connection_config_revision,
+            "actor_user_id": actor.id,
+            "reauthentication_grant_id": grant.id,
+            "google_customer_id": resolved.google_customer_id,
+            "expected_primary_email": deleted.primary_email,
+            "destination_email_key": None,
+            "operation": OPERATION,
+            "changed_fields": json.dumps(["account", "org_unit"], separators=(",", ":")),
+            "requested_changes_digest": canonical_digest(
+                self._intent(reason, org_unit_id, restore_limits_acknowledged)
+            ),
+            "state_fingerprint": self._state_fingerprint(resolved),
+            "token_digest": confirmation_grant.token_digest,
+            "status": "pending",
+            "expires_at": confirmation_grant.expires_at,
+            "consumed_at": None,
+        }
+        try:
+            if existing is None:
+                existing = GoogleWorkspaceUserUpdateConfirmation(
+                    organization_id=organization_id, target_google_id=deleted.id, **values
+                )
+                self.db.add(existing)
+            else:
+                for key, value in values.items():
+                    setattr(existing, key, value)
+            self.db.commit()
+        except IntegrityError:
+            self.db.rollback()
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
+            ) from None
+        assert deleted.deletion_time is not None and deleted.restore_window_ends_at is not None
+        return UserUndeletePreview(
+            target_google_id=deleted.id,
+            primary_email=deleted.primary_email,
+            full_name=deleted.full_name,
+            previous_org_unit_path=deleted.org_unit_path,
+            deletion_time=deleted.deletion_time,
+            restore_window_ends_at=deleted.restore_window_ends_at,
+            org_unit_id=unit.id,
+            org_unit_path=unit.path,
+            reason=reason,
+            typed_confirmation=self.typed_confirmation(deleted.primary_email),
+            confirmation_token=confirmation_grant.token,
+            expires_at=confirmation_grant.expires_at,
+            effect=(
+                f"Ask Google to restore this account into {unit.path} with one users.undelete "
+                "request. WGASuite does not retry and does not restore or transfer data."
+            ),
+        )
+
+    def execute(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        confirmation_token: str,
+        typed_confirmation: str,
+        reason: UndeleteReason,
+        org_unit_id: str,
+        restore_limits_acknowledged: bool,
+        session_binding: str,
+    ) -> UserUndeleteResult:
+        self._validate_intent(reason, org_unit_id, restore_limits_acknowledged)
+        confirmation = self._pending_confirmation(
+            actor,
+            organization_id,
+            confirmation_token,
+            reason,
+            org_unit_id,
+            restore_limits_acknowledged,
+        )
+        try:
+            resolved = self._resolve(
+                actor,
+                organization_id,
+                confirmation.target_google_id,
+                confirmation.expected_primary_email,
+                org_unit_id,
+            )
+            self._ensure_address_unclaimed(organization_id, confirmation.expected_primary_email)
+        except GoogleWorkspaceError as error:
+            # The bound deleted record or its address no longer qualifies: the approval is dead.
+            if error.code in STATE_DEPENDENT_CODES:
+                self._status(confirmation.id, "rejected")
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_STATE_CHANGED
+                ) from None
+            raise
+        self._validate_bound_state(confirmation, resolved, session_binding)
+        unit = resolved.org_unit
+        assert unit is not None
+        if typed_confirmation.strip().casefold() != self.typed_confirmation(
+            resolved.deleted.primary_email
+        ).casefold():
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TYPED_CONFIRMATION_INVALID
+            )
+        if not consume_confirmation(
+            self.db,
+            GoogleWorkspaceUserUpdateConfirmation,
+            confirmation_id=confirmation.id,
+            token_digest=confirmation_token_digest(confirmation_token),
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
+            )
+        try:
+            self._write(actor, organization_id, resolved.deleted.id, unit.path)
+        except GoogleWorkspaceError as error:
+            if is_ambiguous_mutation_error(error):
+                self._status(confirmation.id, "unknown")
+                raise UserUndeleteAmbiguousError(error.code, confirmation.id) from None
+            self._status(confirmation.id, "failed")
+            raise
+        self._status(confirmation.id, "succeeded")
+        return UserUndeleteResult(
+            target_google_id=resolved.deleted.id,
+            primary_email=resolved.deleted.primary_email,
+            org_unit_path=unit.path,
+            outcome="restore_accepted",
+            message=(
+                "Google accepted the restore request for the account. This does not mean that "
+                "all data, licenses, aliases or group memberships were restored; verify them in "
+                "Google Workspace."
+            ),
+        )
+
+    def reconcile(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        confirmation_token: str,
+        reason: UndeleteReason,
+        org_unit_id: str,
+        restore_limits_acknowledged: bool,
+    ) -> UserUndeleteReconciliationResult:
+        authorize_locally(self.db, self.settings, actor, organization_id)
+        confirmation = self.db.scalar(
+            select(GoogleWorkspaceUserUpdateConfirmation).where(
+                GoogleWorkspaceUserUpdateConfirmation.token_digest
+                == confirmation_token_digest(confirmation_token),
+                GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
+                GoogleWorkspaceUserUpdateConfirmation.actor_user_id == actor.id,
+                GoogleWorkspaceUserUpdateConfirmation.operation == OPERATION,
+            )
+        )
+        if (
+            confirmation is None
+            or confirmation.status != "unknown"
+            or confirmation.requested_changes_digest
+            != canonical_digest(self._intent(reason, org_unit_id, restore_limits_acknowledged))
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_RECONCILIATION_NOT_AVAILABLE
+            )
+        window = self.reconciliation_window or BoundedReconciliationWindow()
+        attempts = 0
+        observed: Literal["active", "deleted", "not_found"] | None = None
+        observed_path: str | None = None
+        for attempt in window.attempts():
+            attempts = attempt.number
+            observed, observed_path = self._observe(actor, organization_id, confirmation)
+            if observed == "active":
+                mark_confirmation_reconciled(
+                    self.db, GoogleWorkspaceUserUpdateConfirmation, confirmation.id
+                )
+                return UserUndeleteReconciliationResult(
+                    status="observed_active_unattributed",
+                    target_google_id=confirmation.target_google_id,
+                    observed_state=observed,
+                    observed_org_unit_path=observed_path,
+                    attempts=attempts,
+                    correlation_id=str(confirmation.id),
+                    message=(
+                        "The account is active again, but the timed-out request cannot be "
+                        "conclusively attributed to WGASuite. Verify its data, licenses and "
+                        "group memberships in Google Workspace."
+                    ),
+                )
+        return UserUndeleteReconciliationResult(
+            status="unknown",
+            target_google_id=confirmation.target_google_id,
+            observed_state=observed,
+            observed_org_unit_path=observed_path,
+            attempts=attempts,
+            correlation_id=str(confirmation.id),
+            message=(
+                "An active account was not observed. The outcome remains unknown; do not retry "
+                "automatically."
+            ),
+        )
+
+    @staticmethod
+    def typed_confirmation(primary_email: str) -> str:
+        return f"RESTORE {primary_email}"
+
+    def _resolve(
+        self,
+        actor: User,
+        organization_id: UUID,
+        target_google_id: str,
+        primary_email: str,
+        org_unit_id: str | None,
+    ) -> _ResolvedRestore:
+        organization = authorize_locally(self.db, self.settings, actor, organization_id)
+        connector = tenant_connector(self.db, organization_id)
+        assert connector.admin_subject_email is not None
+        lookup = self.user_updates.user_lookup
+        administrator = lookup.lookup(
+            actor=actor, organization_id=organization_id, email=connector.admin_subject_email
+        )
+        # Google only lets a super administrator restore users. Require both the user record and
+        # the role-assignment inventory to say so, and fail closed on any disagreement.
+        inventory = self.user_updates.admin_roles.list_user_assignments(
+            actor=actor, organization_id=organization_id, user_id=administrator.id
+        )
+        _, super_admin_role = granted_customer_privileges(inventory, ())
+        if administrator.is_super_admin is not True or not super_admin_role:
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_SUPER_ADMIN_REQUIRED
+            )
+        deleted = self.deleted_users.find_deleted_user(
+            actor=actor,
+            organization_id=organization_id,
+            google_customer_id=administrator.customer_id,
+            user_id=target_google_id,
+            primary_email=primary_email,
+        )
+        if deleted is None:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_NOT_DELETED)
+        protected_identities = {
+            actor.email.casefold(),
+            connector.admin_subject_email.casefold(),
+            administrator.primary_email.casefold(),
+        }
+        if connector.service_account_email:
+            protected_identities.add(connector.service_account_email.casefold())
+        if (
+            deleted.id == administrator.id
+            or deleted.primary_email.casefold() in protected_identities
+            or deleted.was_super_admin is not False
+            or deleted.was_delegated_admin is not False
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TARGET_PROTECTED
+            )
+        if (
+            deleted.deletion_time is None
+            or deleted.restore_window_ends_at is None
+            or deleted.within_estimated_restore_window is not True
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_WINDOW_EXPIRED
+            )
+        self._ensure_address_unused(actor, organization_id, deleted.primary_email)
+        unit: OrganizationalUnit | None = None
+        if org_unit_id is not None:
+            unit = self.orgunits.get_organizational_unit(
+                actor=actor, organization_id=organization_id, org_unit_id=org_unit_id
+            )
+            if is_workspace_guests_organizational_unit_or_descendant(unit):
+                raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_GUEST_PROTECTED)
+        return _ResolvedRestore(
+            organization=organization,
+            connector=connector,
+            google_customer_id=administrator.customer_id,
+            deleted=deleted,
+            org_unit=unit,
+        )
+
+    def _ensure_address_unused(self, actor: User, organization_id: UUID, email: str) -> None:
+        try:
+            self.user_updates.user_lookup.lookup(
+                actor=actor, organization_id=organization_id, email=email
+            )
+        except GoogleWorkspaceError as error:
+            if error.code == GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND:
+                return
+            if error.code == GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH:
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT
+                ) from None
+            raise
+        # An active user (or alias) already answers to the deleted account's last address.
+        raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT)
+
+    def _ensure_address_unclaimed(self, organization_id: UUID, email: str) -> None:
+        key = email.strip().casefold()
+        rename_or_alias = self.db.scalar(
+            select(GoogleWorkspaceUserUpdateConfirmation).where(
+                GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
+                GoogleWorkspaceUserUpdateConfirmation.destination_email_key == key,
+            )
+        )
+        if rename_or_alias is not None and confirmation_claim_is_active(
+            rename_or_alias.status, rename_or_alias.expires_at
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT
+            )
+        creation = self.db.scalar(
+            select(GoogleWorkspaceUserCreationConfirmation).where(
+                GoogleWorkspaceUserCreationConfirmation.organization_id == organization_id,
+                GoogleWorkspaceUserCreationConfirmation.target_email_key == key,
+            )
+        )
+        # Only an unresolved or fresh creation claim conflicts. An old, resolved creation of the
+        # same address is not a claim on it; Google's live address check above is authoritative.
+        if creation is not None and confirmation_claim_is_active(
+            creation.status, creation.expires_at
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT
+            )
+
+    def _pending_confirmation(
+        self,
+        actor: User,
+        organization_id: UUID,
+        token: str,
+        reason: str,
+        org_unit_id: str,
+        restore_limits_acknowledged: bool,
+    ) -> GoogleWorkspaceUserUpdateConfirmation:
+        confirmation = self.db.scalar(
+            select(GoogleWorkspaceUserUpdateConfirmation).where(
+                GoogleWorkspaceUserUpdateConfirmation.token_digest
+                == confirmation_token_digest(token),
+                GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
+                GoogleWorkspaceUserUpdateConfirmation.actor_user_id == actor.id,
+                GoogleWorkspaceUserUpdateConfirmation.operation == OPERATION,
+            )
+        )
+        if confirmation is None or confirmation.requested_changes_digest != canonical_digest(
+            self._intent(reason, org_unit_id, restore_limits_acknowledged)
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_INVALID
+            )
+        if confirmation.status != "pending":
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
+            )
+        if confirmation_is_expired(confirmation.expires_at):
+            self._status(confirmation.id, "expired")
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_EXPIRED
+            )
+        return confirmation
+
+    def _validate_bound_state(
+        self,
+        confirmation: GoogleWorkspaceUserUpdateConfirmation,
+        resolved: _ResolvedRestore,
+        session_binding: str,
+    ) -> None:
+        grant = (
+            self.db.get(
+                WorkspaceTenantReauthenticationGrant, confirmation.reauthentication_grant_id
+            )
+            if confirmation.reauthentication_grant_id
+            else None
+        )
+        if (
+            resolved.organization.customer_id != confirmation.customer_id
+            or resolved.connector.id != confirmation.connector_config_id
+            or resolved.connector.connection_config_revision
+            != confirmation.connector_config_revision
+            or resolved.deleted.id != confirmation.target_google_id
+            or resolved.google_customer_id != confirmation.google_customer_id
+            or resolved.deleted.primary_email.casefold()
+            != confirmation.expected_primary_email.casefold()
+            or self._state_fingerprint(resolved) != confirmation.state_fingerprint
+            or grant is None
+            or grant.purpose != UNDELETE_REAUTH_PURPOSE
+            or grant.operation != OPERATION
+            or grant.session_binding_digest != session_binding
+        ):
+            self._status(confirmation.id, "rejected")
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_STATE_CHANGED
+            )
+
+    def _write(self, actor: User, organization_id: UUID, user_id: str, org_unit_path: str) -> None:
+        client: Any | None = None
+        try:
+            client = self.user_updates.client_factory.for_directory_users(
+                actor=actor,
+                organization_id=organization_id,
+                scopes=(DIRECTORY_USER_WRITE_SCOPE,),
+            )
+            client.users().undelete(
+                userKey=user_id, body={"orgUnitPath": org_unit_path}
+            ).execute(num_retries=0)
+        except HttpError as error:
+            if error.resp.status == 404:
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_NOT_DELETED
+                ) from None
+            raise map_google_api_error(error) from None
+        except GoogleWorkspaceError:
+            raise
+        except Exception as error:
+            raise map_google_api_error(error) from None
+        finally:
+            _close(client, organization_id)
+
+    def _observe(
+        self,
+        actor: User,
+        organization_id: UUID,
+        confirmation: GoogleWorkspaceUserUpdateConfirmation,
+    ) -> tuple[Literal["active", "deleted", "not_found"], str | None]:
+        try:
+            active = self.user_updates.user_lookup.lookup_by_id(
+                actor=actor, organization_id=organization_id, user_id=confirmation.target_google_id
+            )
+        except GoogleWorkspaceError as error:
+            if error.code != GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND:
+                raise
+        else:
+            if (
+                active.deletion_time is None
+                and active.customer_id == confirmation.google_customer_id
+            ):
+                return "active", active.org_unit_path
+        deleted = self.deleted_users.find_deleted_user(
+            actor=actor,
+            organization_id=organization_id,
+            google_customer_id=confirmation.google_customer_id,
+            user_id=confirmation.target_google_id,
+            primary_email=confirmation.expected_primary_email,
+            request_timeout_seconds=RECONCILIATION_REQUEST_TIMEOUT_SECONDS,
+        )
+        return ("deleted" if deleted is not None else "not_found"), None
+
+    @staticmethod
+    def _state_fingerprint(resolved: _ResolvedRestore) -> str:
+        deleted, unit = resolved.deleted, resolved.org_unit
+        return canonical_digest(
+            {
+                "id": deleted.id,
+                "customer_id": resolved.google_customer_id,
+                "primary_email": deleted.primary_email.casefold(),
+                "deletion_time": deleted.deletion_time.isoformat()
+                if deleted.deletion_time
+                else None,
+                "previous_org_unit_path": deleted.org_unit_path,
+                "was_super_admin": deleted.was_super_admin,
+                "was_delegated_admin": deleted.was_delegated_admin,
+                "org_unit_id": unit.id if unit else None,
+                "org_unit_path": unit.path if unit else None,
+            }
+        )
+
+    @staticmethod
+    def _intent(reason: str, org_unit_id: str, restore_limits_acknowledged: bool) -> dict[str, Any]:
+        return {
+            "operation": OPERATION,
+            "reason": reason,
+            "org_unit_id": org_unit_id,
+            "restore_limits_acknowledged": restore_limits_acknowledged,
+        }
+
+    @staticmethod
+    def _validate_intent(reason: str, org_unit_id: str, restore_limits_acknowledged: bool) -> None:
+        if (
+            reason not in REASONS
+            or restore_limits_acknowledged is not True
+            or not isinstance(org_unit_id, str)
+            or not ORGUNIT_ID_PATTERN.fullmatch(org_unit_id)
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_INPUT_INVALID
+            )
+
+    def _status(self, confirmation_id: UUID, status: str) -> None:
+        set_confirmation_status(
+            self.db,
+            GoogleWorkspaceUserUpdateConfirmation,
+            confirmation_id,
+            status,  # type: ignore[arg-type]
+        )
+
+
+# Failures that mean the previewed deleted record, its address or the selected unit no longer
+# qualify. At execute they invalidate the approval (STATE_CHANGED) before any Google write.
+STATE_DEPENDENT_CODES = frozenset(
+    {
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_SUPER_ADMIN_REQUIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_NOT_DELETED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TARGET_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_WINDOW_EXPIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT,
+        GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_NOT_FOUND,
+        GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_GUEST_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_LOOKUP_MISMATCH,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH,
+        GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED,
+    }
+)
+
+
+def _close(client: Any | None, organization_id: UUID) -> None:
+    if client is None:
+        return
+    close = getattr(client, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:
+            logger.warning(
+                "Closing user-restore write client failed organization_id=%s", organization_id
+            )

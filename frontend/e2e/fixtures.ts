@@ -459,6 +459,38 @@ export async function installApiHarness(
         ]
       });
     }
+    if (path.endsWith("/google-workspace/users/undelete/reauthenticate") && method === "POST") {
+      return respond({
+        reauthentication_token: "fictional-restore-reauthentication-token",
+        expires_at: "2099-11-21T08:04:00Z"
+      });
+    }
+    if (path.endsWith("/google-workspace/users/undelete/preview") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if ("password" in payload) rejectedWrites.push(`SECRET_IN_PREVIEW ${path}`);
+      if (payload.restore_limits_acknowledged !== true) rejectedWrites.push(`UNACKNOWLEDGED ${path}`);
+      if (payload.org_unit_id !== "id:engineering") rejectedWrites.push(`UNVERIFIED_UNIT ${path}`);
+      return respond({
+        operation: "user_undelete",
+        target_google_id: deletedUser.id,
+        primary_email: deletedUser.primary_email,
+        full_name: deletedUser.full_name,
+        previous_org_unit_path: deletedUser.org_unit_path,
+        deletion_time: deletedUser.deletion_time,
+        restore_window_ends_at: deletedUser.restore_window_ends_at,
+        org_unit_id: "id:engineering",
+        org_unit_path: "/Engineering",
+        reason: payload.reason,
+        typed_confirmation: `RESTORE ${deletedUser.primary_email}`,
+        confirmation_token: "fictional-restore-preview-token",
+        expires_at: "2099-11-21T08:05:00Z",
+        effect: "Ask Google to restore this account into /Engineering with one users.undelete request.",
+        restore_warnings: [
+          "WGASuite does not claim that mail, Drive, licenses or group memberships are fully restored.",
+          "Google documents that a deleted user can be restored for up to 20 days after deletion."
+        ]
+      });
+    }
     if (path.endsWith("/google-workspace/users/aliases/inventory") && method === "POST") {
       return respond({
         target_google_id: directoryUser.id,

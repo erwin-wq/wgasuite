@@ -486,6 +486,70 @@ test("user deletion danger dialog is accessible, responsive and never executes w
   expect(api.calls.some((call) => /\/users\/delete$/.test(call.path))).toBe(false);
 });
 
+test("user restore danger dialog is accessible, responsive and never executes without approval", async ({ page }, testInfo) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const appearances = {
+    desktop: ["navy-teal", "comfortable"],
+    laptop: ["graphite-copper", "compact"],
+    mobile: ["cobalt-ice", "compact"]
+  } as const;
+  const [theme, density] = appearances[testInfo.project.name as keyof typeof appearances];
+  await seedAppearance(page, theme, density);
+  const api = await installApiHarness(page);
+
+  await page.goto("/directory/users/deleted");
+  await page.getByRole("button", { name: "Restore former@northstar.example.invalid" }).click();
+  const dialog = page.getByRole("dialog", { name: "Restore deleted Google Workspace user" });
+  await expect(dialog.getByText("What a restore does and does not do")).toBeVisible();
+  const unitSelect = dialog.getByLabel("Restore into organizational unit");
+  await expect(unitSelect).toBeEnabled();
+  await expect(unitSelect.locator("option")).toHaveText([
+    "Select an organizational unit",
+    "/",
+    "/Engineering"
+  ]);
+  const prepare = dialog.getByRole("button", { name: "Reauthenticate and review restore" });
+  await unitSelect.selectOption("id:engineering");
+  await dialog.getByLabel("Approved reason").selectOption("deleted_in_error");
+  await dialog.getByLabel("Your WGASuite password").fill("fictional-local-auth-marker");
+  await expect(prepare).toBeDisabled();
+
+  const formAccessibility = await new AxeBuilder({ page })
+    .include(".user-lifecycle-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(formAccessibility.violations).toEqual([]);
+
+  await dialog.getByRole("checkbox", { name: /not necessarily all of its data/ }).check();
+  await prepare.click();
+  await expect(dialog.getByText("One no-retry restore request")).toBeVisible();
+  await expect(dialog.getByText(/does not claim that mail, Drive/)).toBeVisible();
+  const confirm = dialog.getByRole("button", { name: "Restore account once" });
+  await expect(confirm).toBeDisabled();
+  const typed = dialog.getByLabel(/Type “RESTORE former@northstar\.example\.invalid”/);
+  await typed.fill("DELETE former@northstar.example.invalid");
+  await expect(confirm).toBeDisabled();
+  await typed.fill("RESTORE former@northstar.example.invalid");
+  await expect(confirm).toBeEnabled();
+
+  const previewAccessibility = await new AxeBuilder({ page })
+    .include(".user-lifecycle-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(previewAccessibility.violations).toEqual([]);
+  await expectHealthyPage(page);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+  expect(api.calls.some((call) => /\/users\/undelete$/.test(call.path))).toBe(false);
+  expect(api.calls.some((call) => /\/users\/delete(\/|$)/.test(call.path))).toBe(false);
+});
+
 test("user alias add and remove previews are accessible, responsive and remain read-only", async ({ page }, testInfo) => {
   const consoleErrors: string[] = [];
   page.on("console", (message) => {

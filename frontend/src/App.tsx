@@ -71,6 +71,7 @@ import { WorkspaceConnectionOverview } from "./features/google-workspace/GoogleW
 import { OrganizationalUnits } from "./features/google-workspace/OrganizationalUnits";
 import { UserDirectoryAdministration } from "./features/google-workspace/UserDirectoryAdministration";
 import { DeletedUserInventory } from "./features/google-workspace/DeletedUserInventory";
+import { UserRestore } from "./features/google-workspace/UserRestore";
 import { DashboardOverview } from "./features/dashboard/DashboardOverview";
 import { CustomerAdministration } from "./features/administration/CustomerAdministration";
 import { OrganizationAdministration } from "./features/administration/OrganizationAdministration";
@@ -1624,6 +1625,14 @@ function App() {
                   organizationName={selectedOrganization?.name ?? null}
                   connectorConfig={googleWorkspaceConnectorConfig}
                   canSearch={canOperateConnector}
+                  renderRowAction={canManageConnectorCredentials ? (deletedUser, actions) => (
+                    <UserRestore
+                      organizationId={selectedOrganizationId}
+                      user={deletedUser}
+                      canMutate={canManageConnectorCredentials}
+                      onRestored={actions.completed}
+                    />
+                  ) : undefined}
                 />
             ) : currentRoute.id === "groups" ? (
                 <GroupManagement

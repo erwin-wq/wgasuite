@@ -56,6 +56,10 @@ import type {
   GoogleWorkspaceUserDeleteReason,
   GoogleWorkspaceUserDeleteReconciliationResult,
   GoogleWorkspaceUserDeleteResult,
+  GoogleWorkspaceUserUndeletePreview,
+  GoogleWorkspaceUserUndeleteReason,
+  GoogleWorkspaceUserUndeleteReconciliationResult,
+  GoogleWorkspaceUserUndeleteResult,
   GoogleWorkspaceUserLifecycleReauthentication,
   GoogleWorkspaceUserPasswordMutationResult,
   GoogleWorkspaceUserPasswordOperation,
@@ -837,6 +841,73 @@ export function reconcileGoogleWorkspaceUserDelete(
 ): Promise<GoogleWorkspaceUserDeleteReconciliationResult> {
   return request<GoogleWorkspaceUserDeleteReconciliationResult>(
     `/api/v1/organizations/${organizationId}/google-workspace/users/delete/reconcile`,
+    { method: "POST", body: JSON.stringify(payload), signal }
+  );
+}
+
+export function reauthenticateGoogleWorkspaceUserUndelete(
+  organizationId: string,
+  target: { target_google_id: string; primary_email: string },
+  password: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserLifecycleReauthentication> {
+  return request<GoogleWorkspaceUserLifecycleReauthentication>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/undelete/reauthenticate`,
+    {
+      method: "POST",
+      body: JSON.stringify({ ...target, password }),
+      signal
+    }
+  );
+}
+
+export function previewGoogleWorkspaceUserUndelete(
+  organizationId: string,
+  payload: {
+    target_google_id: string;
+    primary_email: string;
+    org_unit_id: string;
+    reason: GoogleWorkspaceUserUndeleteReason;
+    restore_limits_acknowledged: boolean;
+    reauthentication_token: string;
+  },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserUndeletePreview> {
+  return request<GoogleWorkspaceUserUndeletePreview>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/undelete/preview`,
+    { method: "POST", body: JSON.stringify(payload), signal }
+  );
+}
+
+export function executeGoogleWorkspaceUserUndelete(
+  organizationId: string,
+  payload: {
+    confirmation_token: string;
+    typed_confirmation: string;
+    reason: GoogleWorkspaceUserUndeleteReason;
+    org_unit_id: string;
+    restore_limits_acknowledged: boolean;
+  },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserUndeleteResult> {
+  return request<GoogleWorkspaceUserUndeleteResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/undelete`,
+    { method: "POST", body: JSON.stringify(payload), signal }
+  );
+}
+
+export function reconcileGoogleWorkspaceUserUndelete(
+  organizationId: string,
+  payload: {
+    confirmation_token: string;
+    reason: GoogleWorkspaceUserUndeleteReason;
+    org_unit_id: string;
+    restore_limits_acknowledged: boolean;
+  },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserUndeleteReconciliationResult> {
+  return request<GoogleWorkspaceUserUndeleteReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/undelete/reconcile`,
     { method: "POST", body: JSON.stringify(payload), signal }
   );
 }

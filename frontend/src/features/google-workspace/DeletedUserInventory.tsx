@@ -1,5 +1,5 @@
 import { AlertCircle, Building2, Info, RefreshCw } from "lucide-react";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { ApiError, listGoogleWorkspaceDeletedUsers } from "../../api/client";
 import { Button } from "../../components/ui/Button";
@@ -14,7 +14,12 @@ interface DeletedUserInventoryProps {
   connectorConfig: ConnectorConfig | null;
   canSearch: boolean;
   /** Optional per-row action, e.g. the separately approved restore workflow. */
-  renderRowAction?: (user: GoogleWorkspaceDeletedUser, refresh: () => void) => ReactNode;
+  renderRowAction?: (user: GoogleWorkspaceDeletedUser, actions: DeletedUserRowActions) => ReactNode;
+}
+
+export interface DeletedUserRowActions {
+  /** Report a completed action and reload the current page from Google. */
+  completed: (message: string) => void;
 }
 
 function inventoryErrorMessage(error: unknown): string {
@@ -58,6 +63,7 @@ export function DeletedUserInventory({
   const [pageIndex, setPageIndex] = useState(0);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const requestSequence = useRef(0);
   const requestController = useRef<AbortController | null>(null);
@@ -111,6 +117,7 @@ export function DeletedUserInventory({
     setPageIndex(0);
     setNextPageToken(null);
     setError(null);
+    setActionNotice(null);
     setIsLoading(false);
     if (organizationId && connectorReady && canSearch) void loadPage(50, null, 0);
     return () => requestController.current?.abort();
@@ -119,6 +126,13 @@ export function DeletedUserInventory({
   const refreshCurrentPage = useCallback(() => {
     void loadPage(pageSize, pageTokens[pageIndex] ?? null, pageIndex);
   }, [loadPage, pageIndex, pageSize, pageTokens]);
+
+  const rowActions = useMemo<DeletedUserRowActions>(() => ({
+    completed: (message: string) => {
+      setActionNotice(message);
+      refreshCurrentPage();
+    }
+  }), [refreshCurrentPage]);
 
   function nextPage() {
     if (!nextPageToken || isLoading) return;
@@ -167,7 +181,7 @@ export function DeletedUserInventory({
       ? [{
           id: "actions",
           header: <span className="sr-only">Actions</span>,
-          cell: (user: GoogleWorkspaceDeletedUser) => renderRowAction(user, refreshCurrentPage)
+          cell: (user: GoogleWorkspaceDeletedUser) => renderRowAction(user, rowActions)
         }]
       : [])
   ];
@@ -186,6 +200,9 @@ export function DeletedUserInventory({
           <Alert variant="info" icon={<Info aria-hidden="true" />} title="Read-only inventory">
             {notice ?? "Google lists recently deleted users. The restore window shown is an estimate; Google remains authoritative."}
           </Alert>
+          {actionNotice ? (
+            <Alert variant="success" title="Restore request accepted">{actionNotice}</Alert>
+          ) : null}
           <div className="directory-toolbar">
             <span>Page {pageIndex + 1} · Google does not provide a total count</span>
             <Button

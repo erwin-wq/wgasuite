@@ -83,5 +83,16 @@ Alembic migration is required.
   confirmation, and sends exactly one `users.delete`. Reconciliation reads `users.get` and the
   deleted-user inventory only and never claims causation.
 
+- User restore (GW-006.3) is a separate workflow with its own `google_workspace_user_undelete`
+  reauthentication grant, operation `user_undelete` and typed `RESTORE <address>` confirmation; a
+  delete grant or confirmation is never accepted for a restore and vice versa. It requires a
+  delegated subject verified as super administrator, resolves the deleted record by immutable ID,
+  refuses former administrators, protected identities, unknown or expired restore windows and an
+  address that is in use or claimed by a pending creation/rename/alias, verifies the target OU by
+  ID (never Workspace Guests) and sends exactly one `users.undelete`. Any change after preview is
+  `google_user_undelete_state_changed` before the write. Reconciliation reads `users.get` and the
+  deleted-user inventory only; an observed active account is reported as unattributed and the
+  message never claims data was fully restored.
+
 Automated regression tests use mocked Google clients. Running the test suite does not authorize or
 perform live Google Workspace writes.

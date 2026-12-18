@@ -456,6 +456,50 @@ export interface GoogleWorkspaceUserDeleteReconciliationResult {
   message: string;
 }
 
+export type GoogleWorkspaceUserUndeleteReason =
+  | "deleted_in_error"
+  | "offboarding_reversed"
+  | "security_review_cleared"
+  | "business_request";
+
+export interface GoogleWorkspaceUserUndeletePreview {
+  operation: "user_undelete";
+  target_google_id: string;
+  primary_email: string;
+  full_name: string | null;
+  previous_org_unit_path: string | null;
+  deletion_time: string;
+  restore_window_ends_at: string;
+  org_unit_id: string;
+  org_unit_path: string;
+  reason: GoogleWorkspaceUserUndeleteReason;
+  typed_confirmation: string;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+  restore_warnings: string[];
+}
+
+export interface GoogleWorkspaceUserUndeleteResult {
+  operation: "user_undelete";
+  target_google_id: string;
+  primary_email: string;
+  org_unit_path: string;
+  outcome: "restore_accepted";
+  message: string;
+}
+
+export interface GoogleWorkspaceUserUndeleteReconciliationResult {
+  operation: "user_undelete";
+  status: "observed_active_unattributed" | "unknown";
+  target_google_id: string;
+  observed_state: "active" | "deleted" | "not_found" | null;
+  observed_org_unit_path: string | null;
+  attempts: number;
+  correlation_id: string;
+  message: string;
+}
+
 export interface GoogleWorkspaceUserDirectoryRequest {
   search: string;
   search_field: UserDirectorySearchField;

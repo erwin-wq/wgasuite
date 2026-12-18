@@ -503,6 +503,34 @@ users.delete(userKey=<immutable user ID>).execute(num_retries=0)
 A timeout, network failure or 5xx is recorded as `unknown`. `POST .../users/delete/reconcile`
 performs only bounded `users.get` and exact deleted-inventory reads and never repeats the write.
 
+Each eligible deleted-user row offers a separate **Restore** danger workflow:
+
+1. `POST .../users/undelete/reauthenticate` verifies the WGASuite password, requires the delegated
+   subject to be a super administrator (`isAdmin=true` *and* a customer-scoped super-admin role
+   assignment), resolves the deleted record by immutable ID (narrowed by its last primary address
+   through `users.list(showDeleted="true", query="email='…'")`) and issues a grant with purpose
+   `google_workspace_user_undelete` and operation `user_undelete`.
+2. `POST .../users/undelete/preview` re-applies those checks, refuses former super/delegated
+   administrators (or unknown admin flags), the admin subject, the acting administrator, the
+   connector service identity, an unknown or expired estimated restore window, an address that an
+   active user or alias holds (`users.get(userKey=<address>)`), and an address with a pending
+   creation, rename or alias claim. It verifies the target OU with
+   `orgunits.get(orgUnitPath=<orgUnitId>)` and rejects Workspace Guests and its descendants. A
+   fixed reason and a restore-limits acknowledgement are required.
+3. `POST .../users/undelete` re-validates everything (tenant, connector ID and revision, deleted
+   record fingerprint including deletion time, OU ID and path, session) and the typed
+   `RESTORE <address>` confirmation, consumes the confirmation and sends exactly one request:
+
+```text
+users.undelete(userKey=<immutable user ID>, body={"orgUnitPath": <verified OU path>})
+     .execute(num_retries=0)
+```
+
+A timeout, network failure or 5xx is recorded as `unknown`. `POST .../users/undelete/reconcile`
+reads `users.get` by immutable ID and the deleted inventory only; an active account is reported as
+`observed_active_unattributed`. Success and reconciliation messages say Google accepted the restore
+for the account; they never claim mail, files, licenses, aliases or memberships were restored.
+
 ## User detail and reverse group memberships
 
 The exact user detail combines Directory identity, aliases, account/admin flags and available
