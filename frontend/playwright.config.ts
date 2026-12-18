@@ -11,6 +11,10 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:4174",
     channel: "chrome",
+    // Run with transitions disabled (the design tokens honor prefers-reduced-motion). Axe
+    // contrast checks otherwise sample a button mid-transition, e.g. right after it becomes
+    // enabled, and report an intermediate background color as a violation.
+    reducedMotion: "reduce",
     screenshot: "only-on-failure",
     trace: "retain-on-failure"
   },
