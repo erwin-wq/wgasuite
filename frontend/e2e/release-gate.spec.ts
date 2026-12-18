@@ -484,7 +484,11 @@ test("user alias errors fail closed and one confirmed mock mutation cannot doubl
   dialog = await reviewAdd("single");
   await dialog.getByLabel(/Type single@northstar\.example\.invalid/).fill("single@northstar.example.invalid");
   const confirm = dialog.getByRole("button", { name: "Confirm one add" });
-  await Promise.allSettled([confirm.click(), confirm.click()]);
+  // A real double-click: actionability is checked once, then both clicks are dispatched
+  // back-to-back. Two concurrent click() calls are not equivalent: once the first click
+  // disables the button, the second waits for it to re-enable, which never happens after
+  // the dialog closes, so the test stalled until timeout depending on render timing.
+  await confirm.dblclick();
   await expect(page.getByText("The editable alias was added.")).toBeVisible();
   expect(api.calls.filter(({ path }) => path.endsWith("/google-workspace/users/aliases/add")).length).toBe(3);
   expect(consoleErrors.filter((message) => !message.startsWith("Failed to load resource:"))).toEqual([]);
