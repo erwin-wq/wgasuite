@@ -36,5 +36,22 @@
   passed; the mocked password preview passed Chrome accessibility/responsive checks at 1440×1000,
   1280×800 and 390×844 without executing the reset endpoint. The fixture contains synthetic data
   only and no live Google write is authorized.
-- Next action: run full suites, disposable PostgreSQL concurrency/migration validation, audits,
-  isolated smoke and complete Chrome release QA before publication.
+- Workstation transfer (2026-12-18): the branch was restored from the transfer bundle at
+  `f318cd3`. The persistent development database was restored from the 2026-12-15 snapshot into a
+  new empty volume and upgraded non-destructively from `0027` to `0028`; the five managed
+  credential files were restored into a new volume and remain checksum-identical with 0700
+  UID/GID 10001 ownership.
+- Release-gate prerequisites merged to `main` first: vite 6.4.6 / semver 6.3.2 security update and
+  the alias success-refresh fix (#73), and reduced-motion Playwright emulation for stable axe
+  contrast checks (#74). `main` was merged into this branch without conflicts.
+- Checkpoint D completed: Ruff, Python compilation and 770 backend tests passed (12 opt-in
+  PostgreSQL skips); all 12 PostgreSQL-only tests passed against disposable PostgreSQL;
+  deterministic 709-capability parity validation passed; revision `0028` passed
+  `upgrade head -> downgrade -1 -> upgrade head` on a fresh disposable database and upgraded the
+  restored database; the isolated API smoke environment passed and removed its resources.
+  ESLint, TypeScript, 268 frontend unit tests, the production build and both npm audits (0
+  vulnerabilities) passed. Full Chrome release QA passed 72 tests with 18 intentional skips in
+  three consecutive runs across desktop 1440x1000, laptop 1280x800 and mobile 390x844.
+- Live boundary: no Google Workspace write was performed or authorized.
+- Next action: publish through the protected PR, then complete DIR-001.3 in Asana; keep DIR-001,
+  GW-006, AUTH-001, HARD-001, MT-001 and the Administration release gate open.
