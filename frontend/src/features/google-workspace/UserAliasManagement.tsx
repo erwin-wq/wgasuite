@@ -115,13 +115,18 @@ export function UserAliasManagement({
     setTypedConfirmation("");
     setLocalPart("");
     setDomain("");
-    setSuccess(null);
     void loadInventory();
     return () => {
       generation.current += 1;
       controller.current?.abort();
     };
   }, [loadInventory, organizationId, user]);
+
+  // A successful mutation refreshes the same user, which produces a new `user` object.
+  // Keep the outcome visible across that refresh; clear it only for another user or tenant.
+  useEffect(() => {
+    setSuccess(null);
+  }, [organizationId, user.id]);
 
   const proposedAlias = useMemo(
     () => (localPart.trim() && domain ? `${localPart.trim().toLowerCase()}@${domain}` : ""),
