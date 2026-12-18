@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from app.schemas.google_workspace_user import EMAIL_PATTERN
 
@@ -70,6 +70,7 @@ class GroupMemberRead(BaseModel):
     direct: bool = True
     mutation_supported: bool
     restriction_reason: str | None
+    role_change_supported: bool = False
 
 
 class GroupMemberListRead(BaseModel):
@@ -102,6 +103,73 @@ class GroupMembershipReconciliationRead(BaseModel):
     member_primary_email: str
     status: Literal["verified", "unknown"]
     observed_state: Literal["present", "absent"]
+    attempts: int
+    correlation_id: str
+    message: str
+
+
+GroupRole = Literal["MEMBER", "MANAGER", "OWNER"]
+
+
+class GroupMemberRoleReauthenticateRequest(GroupMembershipPreviewRequest):
+    model_config = ConfigDict(extra="forbid")
+    target_role: GroupRole
+    password: SecretStr
+
+
+class GroupMemberRoleReauthenticateRead(BaseModel):
+    reauthentication_token: str
+    expires_at: datetime
+
+
+class GroupMemberRolePreviewRequest(GroupMembershipPreviewRequest):
+    model_config = ConfigDict(extra="forbid")
+    target_role: GroupRole
+    reauthentication_token: str | None = Field(default=None, min_length=32, max_length=512)
+
+
+class GroupMemberRolePreviewRead(BaseModel):
+    group_primary_email: str
+    member_primary_email: str
+    current_role: GroupRole
+    target_role: GroupRole
+    owner_change: bool
+    requires_reauthentication: bool
+    typed_confirmation: str | None
+    confirmation_token: str
+    expires_at: datetime
+    effect: str
+    warnings: list[str]
+
+
+class GroupMemberRoleMutationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmation_token: str = Field(min_length=32, max_length=256)
+    target_role: GroupRole
+    typed_confirmation: str | None = Field(default=None, max_length=300)
+
+
+class GroupMemberRoleMutationRead(BaseModel):
+    group_primary_email: str
+    member_primary_email: str
+    previous_role: GroupRole
+    role: GroupRole
+    outcome: Literal["updated"]
+    message: str
+
+
+class GroupMemberRoleReconciliationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    confirmation_token: str = Field(min_length=32, max_length=256)
+    target_role: GroupRole
+
+
+class GroupMemberRoleReconciliationRead(BaseModel):
+    group_primary_email: str
+    member_primary_email: str
+    target_role: GroupRole
+    status: Literal["verified", "unknown"]
+    observed_role: Literal["MEMBER", "MANAGER", "OWNER", "UNKNOWN", "absent"]
     attempts: int
     correlation_id: str
     message: str

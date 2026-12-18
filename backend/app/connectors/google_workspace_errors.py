@@ -199,6 +199,14 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GROUP_CONFIRMATION_USED = "group_confirmation_used"
     GROUP_RECONCILIATION_NOT_AVAILABLE = "group_reconciliation_not_available"
     GROUP_RECONCILIATION_EXPIRED = "group_reconciliation_expired"
+    GROUP_ROLE_UNCHANGED = "group_role_unchanged"
+    GROUP_ROLE_INPUT_INVALID = "group_role_input_invalid"
+    GROUP_ROLE_STATE_CHANGED = "group_role_state_changed"
+    GROUP_ROLE_LAST_OWNER_PROTECTED = "group_role_last_owner_protected"
+    GROUP_ROLE_MEMBER_PROTECTED = "group_role_member_protected"
+    GROUP_ROLE_REAUTHENTICATION_REQUIRED = "group_role_reauthentication_required"
+    GROUP_ROLE_REAUTHENTICATION_FAILED = "group_role_reauthentication_failed"
+    GROUP_ROLE_TYPED_CONFIRMATION_INVALID = "group_role_typed_confirmation_invalid"
     GOOGLE_SUBJECT_NOT_FOUND = "google_subject_not_found"
     GOOGLE_SUBJECT_MISMATCH = "google_subject_mismatch"
     ORGANIZATION_ACCESS_DENIED = "organization_access_denied"
@@ -676,6 +684,32 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_EXPIRED: (
         "The read-only reconciliation window expired. Refresh group members."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_UNCHANGED: (
+        "The member already has the requested role. No change is needed."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_INPUT_INVALID: (
+        "Choose MEMBER, MANAGER or OWNER as the requested group role."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_STATE_CHANGED: (
+        "The group, member, role or connection changed after preview. No change was sent; "
+        "refresh members and preview again."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_LAST_OWNER_PROTECTED: (
+        "The last direct owner of a group cannot be demoted. Assign another owner first."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_MEMBER_PROTECTED: (
+        "This member is protected from role changes in WGASuite: your own account, the "
+        "delegated administrator and the service identity must be managed in Google Admin."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_REAUTHENTICATION_REQUIRED: (
+        "Granting or revoking group ownership requires recent reauthentication."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_REAUTHENTICATION_FAILED: (
+        "Reauthentication failed. Enter your WGASuite password again."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_TYPED_CONFIRMATION_INVALID: (
+        "The typed confirmation does not match the member's primary email address."
     ),
     GoogleWorkspaceErrorCode.GOOGLE_SUBJECT_NOT_FOUND: (
         "Google could not find the configured delegated administrator account."
