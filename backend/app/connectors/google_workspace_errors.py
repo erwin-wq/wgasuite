@@ -100,9 +100,7 @@ class GoogleWorkspaceErrorCode(StrEnum):
     )
     GOOGLE_USER_RENAME_DOMAIN_INVALID = "google_user_rename_domain_invalid"
     GOOGLE_USER_RENAME_ADDRESS_CONFLICT = "google_user_rename_address_conflict"
-    GOOGLE_USER_RENAME_TYPED_CONFIRMATION_INVALID = (
-        "google_user_rename_typed_confirmation_invalid"
-    )
+    GOOGLE_USER_RENAME_TYPED_CONFIRMATION_INVALID = "google_user_rename_typed_confirmation_invalid"
     GOOGLE_USER_ALIAS_INPUT_INVALID = "google_user_alias_input_invalid"
     GOOGLE_USER_ALIAS_DOMAIN_INVALID = "google_user_alias_domain_invalid"
     GOOGLE_USER_ALIAS_QUOTA_EXCEEDED = "google_user_alias_quota_exceeded"
@@ -115,11 +113,28 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GOOGLE_USER_ALIAS_CONFIRMATION_INVALID = "google_user_alias_confirmation_invalid"
     GOOGLE_USER_ALIAS_CONFIRMATION_EXPIRED = "google_user_alias_confirmation_expired"
     GOOGLE_USER_ALIAS_CONFIRMATION_USED = "google_user_alias_confirmation_used"
-    GOOGLE_USER_ALIAS_TYPED_CONFIRMATION_INVALID = (
-        "google_user_alias_typed_confirmation_invalid"
-    )
+    GOOGLE_USER_ALIAS_TYPED_CONFIRMATION_INVALID = "google_user_alias_typed_confirmation_invalid"
     GOOGLE_USER_ALIAS_RECONCILIATION_NOT_AVAILABLE = (
         "google_user_alias_reconciliation_not_available"
+    )
+    GOOGLE_USER_PASSWORD_INPUT_INVALID = "google_user_password_input_invalid"
+    GOOGLE_USER_PASSWORD_POLICY_REJECTED = "google_user_password_policy_rejected"
+    GOOGLE_USER_PASSWORD_PRIVILEGE_REQUIRED = "google_user_password_privilege_required"
+    GOOGLE_USER_PASSWORD_REAUTHENTICATION_FAILED = "google_user_password_reauthentication_failed"
+    GOOGLE_USER_PASSWORD_REAUTHENTICATION_REQUIRED = (
+        "google_user_password_reauthentication_required"
+    )
+    GOOGLE_USER_PASSWORD_STATE_UNAVAILABLE = "google_user_password_state_unavailable"
+    GOOGLE_USER_PASSWORD_UNCHANGED = "google_user_password_unchanged"
+    GOOGLE_USER_PASSWORD_STATE_CHANGED = "google_user_password_state_changed"
+    GOOGLE_USER_PASSWORD_CONFIRMATION_INVALID = "google_user_password_confirmation_invalid"
+    GOOGLE_USER_PASSWORD_CONFIRMATION_EXPIRED = "google_user_password_confirmation_expired"
+    GOOGLE_USER_PASSWORD_CONFIRMATION_USED = "google_user_password_confirmation_used"
+    GOOGLE_USER_PASSWORD_TYPED_CONFIRMATION_INVALID = (
+        "google_user_password_typed_confirmation_invalid"
+    )
+    GOOGLE_USER_PASSWORD_RECONCILIATION_NOT_AVAILABLE = (
+        "google_user_password_reconciliation_not_available"
     )
     GMAIL_API_UNAVAILABLE = "gmail_api_unavailable"
     GMAIL_SCOPE_MISSING = "gmail_scope_missing"
@@ -382,6 +397,47 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_RECONCILIATION_EXPIRED: (
         "The read-only user-creation reconciliation window expired."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_INPUT_INVALID: (
+        "The new password must contain 8 to 100 printable ASCII characters."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_POLICY_REJECTED: (
+        "Google rejected the password under the tenant's password policy."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_PRIVILEGE_REQUIRED: (
+        "The delegated administrator's verified role evidence does not authorize this password "
+        "operation."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_REAUTHENTICATION_FAILED: (
+        "Recent reauthentication failed."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_REAUTHENTICATION_REQUIRED: (
+        "A fresh server-verified reauthentication grant is required for this exact operation."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_STATE_UNAVAILABLE: (
+        "Google did not provide the current next-login password-change state, so this operation "
+        "is blocked."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_UNCHANGED: (
+        "The requested next-login password-change setting already matches Google Workspace."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_STATE_CHANGED: (
+        "The user or password-change state changed after preview. Reauthenticate and review again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_CONFIRMATION_INVALID: (
+        "The password-operation confirmation is invalid. Reauthenticate and preview again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_CONFIRMATION_EXPIRED: (
+        "The password-operation confirmation expired. Reauthenticate and preview again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_CONFIRMATION_USED: (
+        "This password operation was already submitted or remains unresolved."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_TYPED_CONFIRMATION_INVALID: (
+        "Type the exact target-account confirmation shown in the preview."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_RECONCILIATION_NOT_AVAILABLE: (
+        "This password operation is not eligible for the requested read-only resolution."
     ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_INPUT_INVALID: (
         "The requested user profile change contains an unsupported or invalid value."

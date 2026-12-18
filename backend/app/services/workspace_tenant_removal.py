@@ -88,6 +88,7 @@ KNOWN_REMOVAL_FK_TABLES = {
         "workspace_tenant_identity_reservations",
         "workspace_tenant_lifecycle_operations",
         "workspace_tenant_removal_plans",
+        "workspace_tenant_reauthentication_grants",
     },
     "organizations": {
         "assessments",
@@ -107,6 +108,7 @@ KNOWN_REMOVAL_FK_TABLES = {
         "workspace_onboarding_drafts",
         "workspace_tenant_lifecycle_operations",
         "workspace_tenant_removal_plans",
+        "workspace_tenant_reauthentication_grants",
     },
 }
 

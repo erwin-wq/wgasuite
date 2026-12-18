@@ -32,6 +32,7 @@ from app.models import (
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
     GoogleWorkspaceUserOrgUnitConfirmation,
     GoogleWorkspaceUserStatusConfirmation,
+    GoogleWorkspaceUserUpdateConfirmation,
     User,
     WorkspaceConnectionCandidate,
     WorkspaceConnectionCandidateEvidence,
@@ -1015,6 +1016,7 @@ class WorkspaceConnectionReplacementService:
             GoogleWorkspaceUserOrgUnitConfirmation,
             GoogleWorkspaceOrgUnitCreationConfirmation,
             GoogleWorkspaceOrgUnitDescriptionConfirmation,
+            GoogleWorkspaceUserUpdateConfirmation,
         )
         for model in confirmation_models:
             row = self.db.scalar(

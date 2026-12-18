@@ -1862,6 +1862,96 @@ h4 {
   font-size: var(--font-size-sm);
 }
 
+.user-password-management {
+  border-bottom: 1px solid var(--color-border-subtle);
+  display: grid;
+  gap: var(--space-3);
+  padding-block: var(--space-3);
+}
+
+.user-password-management h5 {
+  color: var(--color-text-strong);
+  font-size: var(--font-size-sm);
+  margin: 0;
+}
+
+.user-password-action-buttons,
+.user-password-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.user-password-action-buttons > button {
+  white-space: normal;
+  width: 100%;
+}
+
+.user-password-eligibility {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  margin: 0;
+}
+
+.user-password-modal {
+  width: min(46rem, calc(100vw - 2rem));
+}
+
+.user-password-form,
+.user-password-preview,
+.user-password-unknown {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.user-password-summary {
+  border-block-start: 1px solid var(--color-border-default);
+  margin: 0;
+}
+
+.user-password-summary > div {
+  border-block-end: 1px solid var(--color-border-default);
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(9rem, 0.45fr) minmax(0, 1fr);
+  padding: var(--space-3) 0;
+}
+
+.user-password-summary dt {
+  color: var(--color-text-secondary);
+}
+
+.user-password-summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.user-password-secret {
+  align-items: end;
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr) repeat(3, auto);
+}
+
+.user-password-checkbox {
+  align-items: flex-start;
+  color: var(--color-text-primary);
+  display: flex;
+  gap: var(--space-2);
+  line-height: var(--line-height-body);
+}
+
+.user-password-checkbox input {
+  block-size: 1.15rem;
+  flex: 0 0 auto;
+  inline-size: 1.15rem;
+  margin-block-start: 0.15rem;
+}
+
+.user-password-form-actions {
+  justify-content: flex-end;
+}
+
 .user-profile-action-buttons,
 .user-profile-form-actions {
   display: flex;
@@ -5728,13 +5818,22 @@ h4 {
 
   .user-create-name-grid,
   .user-create-email-grid,
-  .user-create-password {
+  .user-create-password,
+  .user-password-secret,
+  .user-password-summary > div {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .user-create-form-actions {
+  .user-create-form-actions,
+  .user-password-form-actions {
     align-items: stretch;
     flex-direction: column-reverse;
+  }
+
+  .user-password-form-actions,
+  .user-password-form-actions > button,
+  .user-password-secret > button {
+    inline-size: 100%;
   }
 
   .group-add-form button,

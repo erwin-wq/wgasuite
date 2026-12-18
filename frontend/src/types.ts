@@ -442,6 +442,61 @@ export interface GoogleWorkspaceUserCreationReconciliationResult {
   message: string;
 }
 
+export type GoogleWorkspaceUserPasswordOperation =
+  | "password_reset"
+  | "password_change_required";
+
+export type GoogleWorkspaceUserPasswordReason =
+  | "user_requested"
+  | "suspected_compromise"
+  | "account_recovery"
+  | "security_policy";
+
+export interface GoogleWorkspaceUserPasswordReauthentication {
+  reauthentication_token: string;
+  expires_at: string;
+}
+
+export interface GoogleWorkspaceUserPasswordPreview {
+  operation: GoogleWorkspaceUserPasswordOperation;
+  target_google_id: string;
+  primary_email: string;
+  current_change_password_at_next_login: boolean;
+  proposed_change_password_at_next_login: boolean;
+  reason: GoogleWorkspaceUserPasswordReason;
+  typed_confirmation: string;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+  external_sso_limitation: string;
+}
+
+export interface GoogleWorkspaceUserPasswordMutationResult {
+  operation: GoogleWorkspaceUserPasswordOperation;
+  target_google_id: string;
+  primary_email: string;
+  change_password_at_next_login: boolean;
+  outcome: "updated";
+  message: string;
+}
+
+export interface GoogleWorkspaceUserPasswordReconciliationResult {
+  operation: GoogleWorkspaceUserPasswordOperation;
+  status: "observed_unattributed" | "unknown";
+  target_google_id: string;
+  observed_change_password_at_next_login: boolean | null;
+  attempts: number;
+  correlation_id: string;
+  message: string;
+}
+
+export interface GoogleWorkspaceUserPasswordUnknownResolutionResult {
+  operation: "password_reset";
+  status: "acknowledged_unknown";
+  target_google_id: string;
+  message: string;
+}
+
 export interface GoogleWorkspaceUserProfileChanges {
   given_name?: string;
   family_name?: string;

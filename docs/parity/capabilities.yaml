@@ -231,6 +231,10 @@
     "wgasuite.dir0012.task": {
       "title": "DIR-001.2 guarded user alias lifecycle",
       "url": "https://app.asana.com/1/1198172217694356/task/1221501287232710"
+    },
+    "wgasuite.dir0013.task": {
+      "title": "DIR-001.3 secret-safe password lifecycle",
+      "url": "https://app.asana.com/1/1198172217694356/task/1221541628690622"
     }
   },
   "inventory_counts": {
@@ -38616,12 +38620,15 @@
         "backend_or_frontend_paths": [
           "backend/app/services/google_workspace_user_status.py",
           "backend/app/services/google_workspace_user_update.py",
-          "frontend/src/features/google-workspace/UserProfileManagement.tsx"
+          "backend/app/services/google_workspace_user_password.py",
+          "frontend/src/features/google-workspace/UserProfileManagement.tsx",
+          "frontend/src/features/google-workspace/UserPasswordManagement.tsx"
         ],
         "evidence_refs": [
-          "wgasuite.verify.user_status"
+          "wgasuite.verify.user_status",
+          "wgasuite.dir0013.task"
         ],
-        "limitations": "Single-target, tenant-scoped allowlisted profile/status/OU and primary-email rename workflows; upstream selector, CSV, personal/custom profile, external/nested/role-changing, or broad-object behavior is not equivalent. Profile and rename writes have mocked acceptance only."
+        "limitations": "Single-target, tenant-scoped allowlisted profile/status/OU, primary-email rename, password-reset and next-login-setting workflows; upstream selector, CSV, personal/custom profile, external/nested/role-changing, or broad-object behavior is not equivalent. Profile, rename and password writes have mocked acceptance only; ambiguous password-reset success cannot be established through Directory reads."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -38632,7 +38639,8 @@
         "automated_tests": true,
         "live_google": false,
         "evidence_refs": [
-          "wgasuite.verify.user_status"
+          "wgasuite.verify.user_status",
+          "wgasuite.dir0013.task"
         ]
       },
       "evidence_refs": [
@@ -38641,7 +38649,8 @@
         "google.directory.reference",
         "wgasuite.source",
         "wgasuite.tests",
-        "wgasuite.verify.user_status"
+        "wgasuite.verify.user_status",
+        "wgasuite.dir0013.task"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },

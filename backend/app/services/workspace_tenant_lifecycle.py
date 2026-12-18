@@ -30,10 +30,12 @@ from app.models import (
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
     GoogleWorkspaceUserOrgUnitConfirmation,
     GoogleWorkspaceUserStatusConfirmation,
+    GoogleWorkspaceUserUpdateConfirmation,
     User,
     WorkspaceConnectionCandidate,
     WorkspaceCredentialCleanupJob,
     WorkspaceTenantLifecycleOperation,
+    WorkspaceTenantReauthenticationGrant,
 )
 from app.schemas.workspace_tenant import WorkspaceTenantLifecycleOperationRead
 from app.services.audit import record_audit_event
@@ -490,6 +492,7 @@ class WorkspaceTenantLifecycleService:
             GoogleWorkspaceUserOrgUnitConfirmation,
             GoogleWorkspaceOrgUnitCreationConfirmation,
             GoogleWorkspaceOrgUnitDescriptionConfirmation,
+            GoogleWorkspaceUserUpdateConfirmation,
         ):
             rows = list(
                 self.db.scalars(
@@ -504,6 +507,18 @@ class WorkspaceTenantLifecycleService:
                 row.consumed_at = now
                 self.db.add(row)
             count += len(rows)
+        reauthentication_grants = list(
+            self.db.scalars(
+                select(WorkspaceTenantReauthenticationGrant).where(
+                    WorkspaceTenantReauthenticationGrant.organization_id == organization_id,
+                    WorkspaceTenantReauthenticationGrant.consumed_at.is_(None),
+                )
+            ).all()
+        )
+        for grant in reauthentication_grants:
+            grant.consumed_at = now
+            self.db.add(grant)
+        count += len(reauthentication_grants)
         return count
 
     def _new_operation(

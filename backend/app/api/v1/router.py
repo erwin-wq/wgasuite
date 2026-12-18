@@ -2,12 +2,13 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.deps import (
     get_active_customer_ids_for_user,
+    get_current_session_binding,
     get_current_user,
     is_platform_user,
     require_customer_admin_access,
@@ -33,6 +34,7 @@ from app.models import (
     CustomerMembership,
     DreadScore,
     Finding,
+    GoogleWorkspaceUserUpdateConfirmation,
     HistoricalOrganizationAnchor,
     Organization,
     ScanRun,
@@ -161,6 +163,19 @@ from app.schemas.google_workspace_user_orgunit import (
     UserOrgUnitMoveReconciliationRead,
     UserOrgUnitMoveRequest,
 )
+from app.schemas.google_workspace_user_password import (
+    UserPasswordMutationRead,
+    UserPasswordPreviewRead,
+    UserPasswordPreviewRequest,
+    UserPasswordReauthenticateRead,
+    UserPasswordReauthenticateRequest,
+    UserPasswordReconciliationRead,
+    UserPasswordReconciliationRequest,
+    UserPasswordResetRequest,
+    UserPasswordSettingRequest,
+    UserPasswordUnknownResolutionRead,
+    UserPasswordUnknownResolutionRequest,
+)
 from app.schemas.google_workspace_user_status import (
     UserStatusMutationRead,
     UserStatusMutationRequest,
@@ -256,7 +271,10 @@ from app.services.google_workspace_groups import (
     GroupMembershipOperation,
     GroupMembershipReconciliationError,
 )
-from app.services.google_workspace_mutation_safety import mutation_audit_metadata
+from app.services.google_workspace_mutation_safety import (
+    confirmation_token_digest,
+    mutation_audit_metadata,
+)
 from app.services.google_workspace_orgunit_creation import (
     GoogleWorkspaceOrgUnitCreationReconciliationService,
     GoogleWorkspaceOrgUnitCreationService,
@@ -294,6 +312,10 @@ from app.services.google_workspace_user_orgunit import (
     GoogleWorkspaceUserOrgUnitService,
     UserOrgUnitMutationAmbiguousError,
     UserOrgUnitReconciliationError,
+)
+from app.services.google_workspace_user_password import (
+    GoogleWorkspaceUserPasswordService,
+    UserPasswordAmbiguousError,
 )
 from app.services.google_workspace_user_status import (
     GoogleWorkspaceUserStatusReconciliationService,
@@ -335,6 +357,7 @@ api_router = APIRouter()
 DbSession = Annotated[Session, Depends(get_db)]
 CurrentUser = Annotated[User, Depends(get_current_user)]
 CurrentPlatformAdmin = Annotated[User, Depends(require_platform_admin)]
+CurrentSessionBinding = Annotated[str, Depends(get_current_session_binding)]
 
 
 def get_customer_or_404(db: Session, customer_id: UUID) -> Customer:
@@ -3849,9 +3872,7 @@ def get_google_workspace_user_by_id(
         )
     except GoogleWorkspaceError as error:
         raise HTTPException(
-            status_code=GOOGLE_USER_LOOKUP_HTTP_STATUS.get(
-                error.code, status.HTTP_502_BAD_GATEWAY
-            ),
+            status_code=GOOGLE_USER_LOOKUP_HTTP_STATUS.get(error.code, status.HTTP_502_BAD_GATEWAY),
             detail={"code": error.code.value, "message": str(error)},
         ) from None
     return GoogleWorkspaceUserRead.model_validate(result, from_attributes=True)
@@ -4269,9 +4290,7 @@ def _preview_user_alias_change(
         object_type="google_workspace_user",
         object_id=result.target_google_id,
         customer_id=organization.customer_id,
-        metadata=mutation_audit_metadata(
-            {"alias_operation": operation, "alias": result.alias}
-        ),
+        metadata=mutation_audit_metadata({"alias_operation": operation, "alias": result.alias}),
     )
     return UserAliasPreviewRead(**result.__dict__)
 
@@ -4456,6 +4475,407 @@ def reconcile_google_workspace_user_alias(
         ),
     )
     return UserAliasReconciliationRead(**result.__dict__)
+
+
+PASSWORD_REJECTION_CODES = frozenset(
+    {
+        GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_INPUT_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_POLICY_REJECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_STATE_UNAVAILABLE,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_UNCHANGED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_STATE_CHANGED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_CONFIRMATION_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_CONFIRMATION_EXPIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_CONFIRMATION_USED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_TYPED_CONFIRMATION_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_RECONCILIATION_NOT_AVAILABLE,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH,
+        GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ADMIN_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_SELF_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_SERVICE_ACCOUNT_PROTECTED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_ARCHIVED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_DELETED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_GUEST_PROTECTED,
+    }
+)
+
+
+def password_http_error(
+    error: GoogleWorkspaceError,
+    *,
+    extra_detail: dict[str, object] | None = None,
+) -> HTTPException:
+    detail: dict[str, object] = {"code": error.code.value, "message": str(error)}
+    if extra_detail:
+        detail.update(extra_detail)
+    if error.code in {
+        GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_REAUTHENTICATION_FAILED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_REAUTHENTICATION_REQUIRED,
+    }:
+        code = status.HTTP_401_UNAUTHORIZED
+    elif error.code in {
+        GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_PRIVILEGE_REQUIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_FORBIDDEN,
+    }:
+        code = status.HTTP_403_FORBIDDEN
+    elif error.code in PASSWORD_REJECTION_CODES:
+        code = status.HTTP_409_CONFLICT
+    else:
+        code = status.HTTP_502_BAD_GATEWAY
+    return HTTPException(status_code=code, detail=detail)
+
+
+def no_store(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store, max-age=0"
+    response.headers["Pragma"] = "no-cache"
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/password/reauthenticate",
+    response_model=UserPasswordReauthenticateRead,
+    tags=["google-workspace"],
+)
+def reauthenticate_google_workspace_user_password_operation(
+    organization_id: UUID,
+    payload: UserPasswordReauthenticateRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> UserPasswordReauthenticateRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user_password.reauthenticated"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserPasswordService.from_settings(db).reauthenticate(
+            actor=current_user,
+            organization_id=organization.id,
+            target_google_id=payload.target_google_id,
+            operation=payload.operation,
+            password=payload.password.get_secret_value(),
+            session_binding=session_binding,
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=payload.target_google_id,
+            customer_id=organization.customer_id,
+            outcome="rejected",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"password_operation": payload.operation}),
+        )
+        raise password_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=payload.target_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {"password_operation": payload.operation, "recent_reauthentication": True}
+        ),
+    )
+    return UserPasswordReauthenticateRead(**result.__dict__)
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/password/preview",
+    response_model=UserPasswordPreviewRead,
+    tags=["google-workspace"],
+)
+def preview_google_workspace_user_password_operation(
+    organization_id: UUID,
+    payload: UserPasswordPreviewRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> UserPasswordPreviewRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user_password.previewed"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserPasswordService.from_settings(db).preview(
+            actor=current_user,
+            organization_id=organization.id,
+            session_binding=session_binding,
+            **payload.model_dump(),
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=payload.target_google_id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in PASSWORD_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata(
+                {
+                    "password_operation": payload.operation,
+                    "reason_category": payload.reason,
+                    "requested_next_login_change": payload.change_password_at_next_login,
+                }
+            ),
+        )
+        raise password_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {
+                "password_operation": result.operation,
+                "reason_category": result.reason,
+                "requested_next_login_change": result.proposed_change_password_at_next_login,
+                "recent_reauthentication": True,
+            }
+        ),
+    )
+    return UserPasswordPreviewRead(**result.__dict__)
+
+
+def _execute_user_password_operation(
+    *,
+    operation: str,
+    organization_id: UUID,
+    payload: UserPasswordResetRequest | UserPasswordSettingRequest,
+    response: Response,
+    db: Session,
+    current_user: User,
+    session_binding: str,
+) -> UserPasswordMutationRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = (
+        "google_workspace.user_password.reset"
+        if operation == "password_reset"
+        else "google_workspace.user_password.change_required_updated"
+    )
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    service = GoogleWorkspaceUserPasswordService.from_settings(db)
+    try:
+        common = {
+            "actor": current_user,
+            "organization_id": organization.id,
+            "confirmation_token": payload.confirmation_token,
+            "typed_confirmation": payload.typed_confirmation,
+            "reason": payload.reason,
+            "change_password_at_next_login": payload.change_password_at_next_login,
+            "session_binding": session_binding,
+        }
+        result = (
+            service.execute_reset(**common, new_password=payload.new_password.get_secret_value())
+            if isinstance(payload, UserPasswordResetRequest)
+            else service.execute_setting(**common)
+        )
+    except GoogleWorkspaceError as error:
+        confirmation = db.scalar(
+            select(GoogleWorkspaceUserUpdateConfirmation).where(
+                GoogleWorkspaceUserUpdateConfirmation.organization_id == organization.id,
+                GoogleWorkspaceUserUpdateConfirmation.token_digest
+                == confirmation_token_digest(payload.confirmation_token),
+            )
+        )
+        confirmation_consumed = bool(
+            confirmation is not None and confirmation.consumed_at is not None
+        )
+        detail = (
+            {"correlation_id": error.correlation_id, "reconciliation_available": True}
+            if isinstance(error, UserPasswordAmbiguousError)
+            else None
+        )
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=(confirmation.target_google_id if confirmation else organization.id),
+            customer_id=organization.customer_id,
+            outcome="unknown" if isinstance(error, UserPasswordAmbiguousError) else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata(
+                {
+                    "password_operation": operation,
+                    "reason_category": payload.reason,
+                    "requested_next_login_change": payload.change_password_at_next_login,
+                    "confirmation_consumed": confirmation_consumed,
+                    **(detail or {}),
+                }
+            ),
+        )
+        raise password_http_error(error, extra_detail=detail) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {
+                "password_operation": operation,
+                "reason_category": payload.reason,
+                "requested_next_login_change": payload.change_password_at_next_login,
+                "outcome": result.outcome,
+                "confirmation_consumed": True,
+            }
+        ),
+    )
+    return UserPasswordMutationRead(**result.__dict__)
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/password/reset",
+    response_model=UserPasswordMutationRead,
+    tags=["google-workspace"],
+)
+def reset_google_workspace_user_password(
+    organization_id: UUID,
+    payload: UserPasswordResetRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> UserPasswordMutationRead:
+    return _execute_user_password_operation(
+        operation="password_reset",
+        organization_id=organization_id,
+        payload=payload,
+        response=response,
+        db=db,
+        current_user=current_user,
+        session_binding=session_binding,
+    )
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/password/change-required",
+    response_model=UserPasswordMutationRead,
+    tags=["google-workspace"],
+)
+def update_google_workspace_user_password_change_required(
+    organization_id: UUID,
+    payload: UserPasswordSettingRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> UserPasswordMutationRead:
+    return _execute_user_password_operation(
+        operation="password_change_required",
+        organization_id=organization_id,
+        payload=payload,
+        response=response,
+        db=db,
+        current_user=current_user,
+        session_binding=session_binding,
+    )
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/password/reconcile",
+    response_model=UserPasswordReconciliationRead,
+    tags=["google-workspace"],
+)
+def reconcile_google_workspace_user_password_operation(
+    organization_id: UUID,
+    payload: UserPasswordReconciliationRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> UserPasswordReconciliationRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user_password.reconciled"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserPasswordService.from_settings(db).reconcile(
+            actor=current_user, organization_id=organization.id, **payload.model_dump()
+        )
+    except GoogleWorkspaceError as error:
+        raise password_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        outcome="unknown" if result.status == "unknown" else "success",
+        reason=result.status,
+        metadata=mutation_audit_metadata(
+            {
+                "password_operation": result.operation,
+                "correlation_id": result.correlation_id,
+                "reconciliation_attempts": result.attempts,
+                "final_state": result.status,
+            }
+        ),
+    )
+    return UserPasswordReconciliationRead(**result.__dict__)
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/users/password/resolve-unknown",
+    response_model=UserPasswordUnknownResolutionRead,
+    tags=["google-workspace"],
+)
+def resolve_unknown_google_workspace_user_password_reset(
+    organization_id: UUID,
+    payload: UserPasswordUnknownResolutionRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> UserPasswordUnknownResolutionRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user_password.unknown_acknowledged"
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    try:
+        result = GoogleWorkspaceUserPasswordService.from_settings(db).acknowledge_unknown_reset(
+            actor=current_user,
+            organization_id=organization.id,
+            confirmation_token=payload.confirmation_token,
+        )
+    except GoogleWorkspaceError as error:
+        raise password_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        outcome="unknown",
+        reason=result.status,
+        metadata=mutation_audit_metadata(
+            {"password_operation": result.operation, "final_state": result.status}
+        ),
+    )
+    return UserPasswordUnknownResolutionRead(**result.__dict__)
 
 
 USER_UPDATE_REJECTION_CODES = frozenset(

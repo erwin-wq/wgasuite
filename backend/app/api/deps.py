@@ -17,9 +17,31 @@ from app.core.roles import (
 )
 from app.db.session import get_db
 from app.models import CustomerMembership, User
-from app.services.tokens import decode_access_token
+from app.services.tokens import access_token_session_binding, decode_access_token
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def get_current_session_binding(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
+) -> str:
+    """Bind a high-impact reauthentication grant to the exact authenticated bearer."""
+
+    if credentials is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    settings = get_settings()
+    secret = settings.auth_secret_key.get_secret_value()
+    if decode_access_token(credentials.credentials, secret) is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Not authenticated.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return access_token_session_binding(credentials.credentials, secret)
 
 
 def get_current_user(

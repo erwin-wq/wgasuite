@@ -235,6 +235,17 @@ one `users.update(...).execute(num_retries=0)` call and bounded read-only reconc
 normally retains the old address as an alias and propagation may take up to 10 minutes. Automated
 tests mock these writes; no live profile or rename operation is claimed.
 
+User Detail also includes two guarded password-administration workflows for eligible standard
+users: reset a Google password with an optional next-login change requirement, or change only
+`changePasswordAtNextLogin`. Both require recent server-verified WGASuite reauthentication,
+operation-specific delegated-administrator privileges, a short-lived single-use preview and one
+`users.update(...).execute(num_retries=0)` submission. Password material exists only in the
+execution request and is never placed in previews, confirmations, audit records or reconciliation.
+If a reset response is ambiguous, WGASuite keeps the outcome **unknown** because Directory reads
+cannot verify a password value; it never retries or signs in as the target user. These writes are
+implemented and mock-tested only—no live password change is claimed. See
+[Password lifecycle](docs/GOOGLE_WORKSPACE_PASSWORD_LIFECYCLE.md).
+
 The **Domains** tool uses the independently verified immutable Google customer ID for
 `domains.list`, `domainAliases.list`, `domains.get` and `domainAliases.get` with only the
 `admin.directory.domain.readonly` scope. It keeps primary, secondary and alias records distinct,
