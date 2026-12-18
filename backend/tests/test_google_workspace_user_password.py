@@ -354,6 +354,7 @@ def test_reset_sends_exact_secret_payload_once_without_retry(db_session: Session
                     "password": new_password,
                     "changePasswordAtNextLogin": True,
                 },
+                "fields": "id,customerId,changePasswordAtNextLogin",
             },
             "execute_kwargs": {"num_retries": 0},
         }
@@ -386,6 +387,7 @@ def test_setting_sends_only_setting_and_rejects_replay(db_session: Session) -> N
             "kwargs": {
                 "userKey": "user-1",
                 "body": {"changePasswordAtNextLogin": True},
+                "fields": "id,customerId,changePasswordAtNextLogin",
             },
             "execute_kwargs": {"num_retries": 0},
         }

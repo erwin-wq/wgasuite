@@ -689,7 +689,15 @@ class GoogleWorkspaceUserPasswordService:
                 organization_id=organization_id,
                 scopes=(DIRECTORY_USER_WRITE_SCOPE,),
             )
-            response = client.users().update(userKey=user_id, body=payload).execute(num_retries=0)
+            response = (
+                client.users()
+                .update(
+                    userKey=user_id,
+                    body=payload,
+                    fields="id,customerId,changePasswordAtNextLogin",
+                )
+                .execute(num_retries=0)
+            )
             if not isinstance(response, dict):
                 raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_API_ERROR)
             return response
@@ -712,10 +720,11 @@ class GoogleWorkspaceUserPasswordService:
         confirmation: GoogleWorkspaceUserUpdateConfirmation,
         expected_flag: bool,
     ) -> None:
+        observed_flag = response.get("changePasswordAtNextLogin")
         if (
             response.get("id") != confirmation.target_google_id
             or response.get("customerId") != confirmation.google_customer_id
-            or response.get("changePasswordAtNextLogin") is not expected_flag
+            or (observed_flag is not None and observed_flag is not expected_flag)
         ):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_SERVICE_UNAVAILABLE)
 

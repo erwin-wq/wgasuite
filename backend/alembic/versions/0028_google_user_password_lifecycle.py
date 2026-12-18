@@ -1,6 +1,6 @@
 """extend guarded user updates with secret-safe password lifecycle
 
-Revision ID: 0028_google_user_password_lifecycle
+Revision ID: 0028_user_password_lifecycle
 Revises: 0027_google_user_alias_lifecycle
 """
 
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0028_google_user_password_lifecycle"
+revision: str = "0028_user_password_lifecycle"
 down_revision: str | None = "0027_google_user_alias_lifecycle"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
