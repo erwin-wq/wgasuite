@@ -8,8 +8,8 @@ destination and status invariants are widened; no column is added.
 The status widening also repairs a latent defect: tenant lifecycle invalidation marks pending
 confirmations ``invalidated``, which the original 0026 status constraint rejected for this table.
 
-Revision ID: 0029_user_delete_undelete
-Revises: 0028_user_password_lifecycle
+Revision ID: 0031_user_delete_undelete
+Revises: 0030_group_alias_lifecycle
 """
 
 from collections.abc import Sequence
@@ -18,8 +18,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0029_user_delete_undelete"
-down_revision: str | None = "0028_user_password_lifecycle"
+revision: str = "0031_user_delete_undelete"
+down_revision: str | None = "0030_group_alias_lifecycle"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -70,7 +70,7 @@ def downgrade() -> None:
     if count:
         raise RuntimeError(
             "Downgrade blocked: retain user delete/undelete and invalidation evidence before "
-            "removing revision 0029."
+            "removing revision 0031."
         )
     _replace_constraints(
         "'profile_update','primary_email_rename','user_alias_add','user_alias_remove',"
