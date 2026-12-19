@@ -220,6 +220,8 @@ export const adminRoleInventory = {
     assignee_type: "USER",
     scope_type: "ORG_UNIT",
     org_unit_id: "id:engineering",
+    org_unit_path: "/Engineering",
+    org_unit_resolution: "resolved",
     condition: null,
     expires_at: null,
     expired: false
@@ -228,6 +230,18 @@ export const adminRoleInventory = {
   assignment_count: 1,
   direct_assignments_only: true,
   effective_permissions_included: false,
+  read_only: true
+};
+
+export const adminPrivilegeCatalog = {
+  privileges: [
+    { service_id: "02", service_name: "Users", privilege_name: "USERS_ALL", is_ou_scopable: true, parent_privilege_name: null, depth: 0 },
+    { service_id: "02", service_name: "Users", privilege_name: "USERS_RETRIEVE", is_ou_scopable: true, parent_privilege_name: "USERS_ALL", depth: 1 },
+    { service_id: "02", service_name: "Users", privilege_name: "USERS_UPDATE", is_ou_scopable: true, parent_privilege_name: "USERS_ALL", depth: 1 },
+    { service_id: "03", service_name: "Groups", privilege_name: "GROUPS_ALL", is_ou_scopable: false, parent_privilege_name: null, depth: 0 }
+  ],
+  privilege_count: 4,
+  service_count: 2,
   read_only: true
 };
 
@@ -713,6 +727,7 @@ export async function installApiHarness(
     if (path.endsWith("/google-workspace/groups/members/list")) return respond({ group, members: [], next_page_token: null });
     if (path.endsWith("/google-workspace/domains/list")) return respond(domainInventory);
     if (path.endsWith("/google-workspace/admin-roles/list")) return respond(adminRoleInventory);
+    if (path.endsWith("/google-workspace/admin-privileges/list")) return respond(adminPrivilegeCatalog);
     if (path.endsWith("/google-workspace/admin-roles/get")) {
       const id = String(request.postDataJSON()?.id ?? "");
       const role = adminRoleInventory.roles.find((item) => item.role_id === id);

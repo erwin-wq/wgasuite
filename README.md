@@ -324,8 +324,13 @@ also offers an on-demand view for one already verified user. That request uses t
 ID with `includeIndirectRoleAssignments=true`, continues through empty pages with continuation
 tokens, and distinguishes exact direct matches from independently verified group principals and
 unknown provenance. It displays Google-reported indirect records without reconstructing membership
-paths or claiming to calculate effective administrator permissions. No role or assignment mutation
-is implemented.
+paths or claiming to calculate effective administrator permissions. OU-scoped assignments show the
+Organizational Unit path, resolved through one read-only `orgunits.list` per request with the
+existing `admin.directory.orgunit.readonly` scope; unmatched IDs stay visible as "Unknown OU (id)"
+and a failed OU lookup is shown as unavailable rather than hiding the assignment. An on-demand
+privilege catalogue (`privileges.list`, same read-only role-management scope) shows readable
+service names and which privileges can be OU-scoped. These DIR-004.8 enrichments are mock-tested
+only. No role or assignment mutation is implemented.
 
 See [Google Workspace connector](docs/GOOGLE_WORKSPACE_CONNECTOR.md) for setup, scope,
 security and live-verification instructions, and [mutation safety](docs/MUTATION_SAFETY.md) for the

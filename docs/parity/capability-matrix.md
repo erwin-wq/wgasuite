@@ -16,8 +16,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Status | Count |
 |---|---:|
-| implemented | 10 |
-| missing | 672 |
+| implemented | 11 |
+| missing | 671 |
 | partial | 3 |
 | verified | 24 |
 
@@ -25,8 +25,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Parity | Count |
 |---|---:|
-| missing | 672 |
-| partial | 37 |
+| missing | 671 |
+| partial | 38 |
 
 ### Access classification
 
@@ -105,8 +105,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Release | Count |
 |---|---:|
-| later | 570 |
-| v0.3 Directory & Identity | 139 |
+| later | 605 |
+| v0.3 Directory & Identity | 104 |
 
 ### Service coverage
 
@@ -421,29 +421,29 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | `data_transfer.transfers.create` | data_transfer | `create` | write | direct | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
 | `data_transfer.transfers.get` | data_transfer | `get` | read | direct | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
 | `data_transfer.transfers.list` | data_transfer | `list` | read | direct | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
-| `directory.addresses.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.aliases.add` | directory | `add` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.aliases.get` | directory | `get` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.aliases.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.aliases.remove` | directory | `remove` | destructive | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.aliases.update` | directory | `update` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.asps.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.asps.get` | directory | `get` | read | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.asps.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.businessprofileaccounts.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.chromeosdevices.execute` | directory | `execute` | write | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.chromeosdevices.get` | directory | `get` | read | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.chromeosdevices.list` | directory | `list` | read | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.chromeosdevices.update` | directory | `update` | write | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.count.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
+| `directory.addresses.list` | directory | `list` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.aliases.add` | directory | `add` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.aliases.get` | directory | `get` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.aliases.list` | directory | `list` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.aliases.remove` | directory | `remove` | destructive | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.aliases.update` | directory | `update` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.asps.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.asps.get` | directory | `get` | read | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.asps.list` | directory | `list` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.businessprofileaccounts.list` | directory | `list` | read | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.chromeosdevices.execute` | directory | `execute` | write | direct | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
+| `directory.chromeosdevices.get` | directory | `get` | read | direct | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
+| `directory.chromeosdevices.list` | directory | `list` | read | direct | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
+| `directory.chromeosdevices.update` | directory | `update` | write | direct | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
+| `directory.count.list` | directory | `list` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.customerid.get` | directory | `get` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
 | `directory.customers.get` | directory | `get` | read | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
 | `directory.customers.update` | directory | `update` | write | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.datastudioassets.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.datastudiopermissions.create` | directory | `create` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.datastudiopermissions.delete` | directory | `delete` | destructive | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.datastudiopermissions.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.datastudiopermissions.update` | directory | `update` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
+| `directory.datastudioassets.list` | directory | `list` | read | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.datastudiopermissions.create` | directory | `create` | write | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.datastudiopermissions.delete` | directory | `delete` | destructive | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.datastudiopermissions.list` | directory | `list` | read | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.datastudiopermissions.update` | directory | `update` | write | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
 | `directory.domain_aliases.create` | directory | `create` | write | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
 | `directory.domain_aliases.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
 | `directory.domain_aliases.get` | directory | `get` | read | direct | verified | partial | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
@@ -471,48 +471,48 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | `directory.groups.sync` | directory | `sync` | write | unknown | missing | missing | [DIR-002](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110) |
 | `directory.groups.update` | directory | `update` | write | direct | missing | missing | [DIR-002](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110) |
 | `directory.groupslist.list` | directory | `list` | read | unknown | missing | missing | [DIR-002](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110) |
-| `directory.grouptree.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.gsresource.create` | directory | `create` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.gsresource.delete` | directory | `delete` | destructive | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.gsresource.get` | directory | `get` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.gsresource.update` | directory | `update` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.gsusercache.sync` | directory | `sync` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.gsuseroffboarding.execute` | directory | `execute` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
+| `directory.grouptree.list` | directory | `list` | read | unknown | missing | missing | [DIR-002](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110) |
+| `directory.gsresource.create` | directory | `create` | write | unknown | missing | missing | [CAL-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533731) |
+| `directory.gsresource.delete` | directory | `delete` | destructive | unknown | missing | missing | [CAL-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533731) |
+| `directory.gsresource.get` | directory | `get` | read | unknown | missing | missing | [CAL-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533731) |
+| `directory.gsresource.update` | directory | `update` | write | unknown | missing | missing | [CAL-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533731) |
+| `directory.gsusercache.sync` | directory | `sync` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.gsuseroffboarding.execute` | directory | `execute` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.instance.get` | directory | `get` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.isinvitable.check` | directory | `check` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.lookerstudioassets.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.lookerstudiopermissions.create` | directory | `create` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.lookerstudiopermissions.delete` | directory | `delete` | destructive | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.lookerstudiopermissions.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.lookerstudiopermissions.update` | directory | `update` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.mobiledevices.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.mobiledevices.execute` | directory | `execute` | write | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.mobiledevices.list` | directory | `list` | read | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.noinfo.get` | directory | `get` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.note.create` | directory | `create` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.note.delete` | directory | `delete` | destructive | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.note.get` | directory | `get` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.noteacl.create` | directory | `create` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.noteacl.delete` | directory | `delete` | destructive | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.noteattachments.get` | directory | `get` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.notes.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.orgtree.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
+| `directory.isinvitable.check` | directory | `check` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.lookerstudioassets.list` | directory | `list` | read | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.lookerstudiopermissions.create` | directory | `create` | write | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.lookerstudiopermissions.delete` | directory | `delete` | destructive | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.lookerstudiopermissions.list` | directory | `list` | read | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.lookerstudiopermissions.update` | directory | `update` | write | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.mobiledevices.delete` | directory | `delete` | destructive | direct | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
+| `directory.mobiledevices.execute` | directory | `execute` | write | direct | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
+| `directory.mobiledevices.list` | directory | `list` | read | direct | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
+| `directory.noinfo.get` | directory | `get` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.note.create` | directory | `create` | write | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.note.delete` | directory | `delete` | destructive | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.note.get` | directory | `get` | read | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.noteacl.create` | directory | `create` | write | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.noteacl.delete` | directory | `delete` | destructive | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.noteattachments.get` | directory | `get` | read | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.notes.list` | directory | `list` | read | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
+| `directory.orgtree.list` | directory | `list` | read | unknown | missing | missing | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
 | `directory.orgunits.check` | directory | `check` | read | unknown | missing | missing | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
 | `directory.orgunits.create` | directory | `create` | write | direct | verified | partial | [DIR-003](https://app.asana.com/1/1198172217694356/task/1220328715145980) |
 | `directory.orgunits.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
 | `directory.orgunits.get` | directory | `get` | read | direct | verified | partial | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
 | `directory.orgunits.list` | directory | `list` | read | direct | verified | partial | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
 | `directory.orgunits.update` | directory | `update` | write | direct | partial | partial | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
-| `directory.popimap.deprovision` | directory | `deprovision` | destructive | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.printermodels.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.printers.create` | directory | `create` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.printers.delete` | directory | `delete` | destructive | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.printers.get` | directory | `get` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.printers.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.printers.update` | directory | `update` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.privileges.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.profile.execute` | directory | `execute` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.profile.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
+| `directory.popimap.deprovision` | directory | `deprovision` | destructive | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.printermodels.list` | directory | `list` | read | unknown | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
+| `directory.printers.create` | directory | `create` | write | unknown | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
+| `directory.printers.delete` | directory | `delete` | destructive | unknown | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
+| `directory.printers.get` | directory | `get` | read | unknown | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
+| `directory.printers.list` | directory | `list` | read | unknown | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
+| `directory.printers.update` | directory | `update` | write | unknown | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
+| `directory.privileges.list` | directory | `list` | read | direct | implemented | partial | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
+| `directory.profile.execute` | directory | `execute` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.profile.list` | directory | `list` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.role_assignments.create` | directory | `create` | write | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
 | `directory.role_assignments.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
 | `directory.role_assignments.get` | directory | `get` | read | direct | verified | partial | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
@@ -522,21 +522,21 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | `directory.roles.get` | directory | `get` | read | direct | verified | partial | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
 | `directory.roles.list` | directory | `list` | read | direct | verified | partial | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
 | `directory.roles.update` | directory | `update` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.schemas.create` | directory | `create` | write | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.schemas.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.schemas.get` | directory | `get` | read | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.schemas.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.schemas.update` | directory | `update` | write | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.suspended.check` | directory | `check` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.tokens.get` | directory | `get` | read | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.tokens.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.tokens.remove` | directory | `remove` | destructive | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
+| `directory.schemas.create` | directory | `create` | write | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.schemas.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.schemas.get` | directory | `get` | read | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.schemas.list` | directory | `list` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.schemas.update` | directory | `update` | write | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.suspended.check` | directory | `check` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.tokens.get` | directory | `get` | read | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.tokens.list` | directory | `list` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.tokens.remove` | directory | `remove` | destructive | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.usercountsbyorgunit.list` | directory | `list` | read | unknown | missing | missing | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
-| `directory.userinvitation.cancel` | directory | `cancel` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.userinvitation.get` | directory | `get` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.userinvitation.send` | directory | `send` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.userinvitations.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.userlist.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
+| `directory.userinvitation.cancel` | directory | `cancel` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.userinvitation.get` | directory | `get` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.userinvitation.send` | directory | `send` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.userinvitations.list` | directory | `list` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.userlist.list` | directory | `list` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users.aliases.add` | directory | `add` | write | direct | implemented | partial | [DIR-001](https://app.asana.com/1/1198172217694356/task/1221501287232710) |
 | `directory.users.aliases.list` | directory | `list` | read | direct | implemented | partial | [DIR-001](https://app.asana.com/1/1198172217694356/task/1221501287232710) |
 | `directory.users.aliases.remove` | directory | `remove` | destructive | direct | implemented | partial | [DIR-001](https://app.asana.com/1/1198172217694356/task/1221501287232710) |
@@ -545,21 +545,21 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | `directory.users.get` | directory | `get` | read | direct | verified | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users.list` | directory | `list` | read | direct | verified | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users.move_orgunit` | directory | `move_orgunit` | write | direct | verified | partial | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1220083367651765) |
-| `directory.users.photos.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.users.photos.get` | directory | `get` | read | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.users.photos.update` | directory | `update` | write | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
+| `directory.users.photos.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.users.photos.get` | directory | `get` | read | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.users.photos.update` | directory | `update` | write | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users.reactivate` | directory | `reactivate` | write | direct | verified | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users.restore` | directory | `restore` | write | direct | implemented | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users.suspend` | directory | `suspend` | write | direct | verified | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users.update` | directory | `update` | write | direct | partial | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users_force_signout_and_turn_off_2_step_verification.signout` | directory | `signout` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.users_force_signout_and_turn_off_2_step_verification.turnoff2sv` | directory | `turnoff2sv` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
-| `directory.verification_codes.delete` | directory | `delete` | destructive | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.verification_codes.generate` | directory | `generate` | write | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.verification_codes.invalidate` | directory | `invalidate` | destructive | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.verification_codes.list` | directory | `list` | read | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.verification_codes.update` | directory | `update` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
-| `directory.waitformailbox.execute` | directory | `execute` | write | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
+| `directory.verification_codes.delete` | directory | `delete` | destructive | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.verification_codes.generate` | directory | `generate` | write | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.verification_codes.invalidate` | directory | `invalidate` | destructive | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.verification_codes.list` | directory | `list` | read | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.verification_codes.update` | directory | `update` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.waitformailbox.execute` | directory | `execute` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `drive.about.get` | drive | `get` | read | direct | missing | missing | [DRIVE-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346826249) |
 | `drive.classificationlabelpermission.create` | drive | `create` | write | unknown | missing | missing | [DRIVE-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346826249) |
 | `drive.classificationlabelpermission.delete` | drive | `delete` | destructive | unknown | missing | missing | [DRIVE-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346826249) |

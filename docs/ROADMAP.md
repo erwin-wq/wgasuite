@@ -22,6 +22,11 @@ commitments. The README is authoritative for current capabilities.
 - bounded, read-only selected-user direct group context with verified tenant ownership and roles
 - guarded Gmail mailbox delegate listing, creation and removal with owner impersonation and audit
 - customer-scoped Google Groups discovery and guarded direct internal-user membership changes
+- read-only Organizational Units hierarchy with guarded OU creation, description-only editing and
+  single-user OU moves (DIR-003)
+- read-only domains/domain aliases, admin roles, role assignments with OU paths, privilege
+  catalogue and per-user direct/indirect assignments (DIR-004); domain, role and assignment writes
+  are deferred
 
 ## v0.2.0 — Directory integration foundation
 
@@ -96,8 +101,11 @@ The following themes remain directional and are not release commitments:
 - durable background jobs with retries, progress, cancellation and per-target results;
 - approval and separation-of-duty workflows;
 - ChromeOS, mobile and endpoint inventory and administration;
-- broader Gmail settings/message workflows, Drive, organizational-unit, admin-role and license
-  administration;
+- broader Gmail settings/message workflows, Drive and license administration;
+- Organizational Unit rename, reparent and delete (deferred beyond the Administration gate; a
+  delete must refuse any OU not proven empty of users, child OUs and devices);
+- domain, domain-alias, admin-role and role-assignment writes (deferred; DIR-004 is a read-only
+  release);
 - expanded security posture, audit-event and remediation workflows;
 - just-in-time administration;
 - notifications, automation and scheduling;

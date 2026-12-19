@@ -247,6 +247,14 @@
     "wgasuite.gw0071.task": {
       "title": "GW-007.1 guarded group member role change",
       "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820063189399"
+    },
+    "wgasuite.dir004.task": {
+      "title": "DIR-004 domains, admin roles and delegated administration epic (DIR-004.8 read-only enrichments)",
+      "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+    },
+    "google.directory.privileges.list": {
+      "title": "Admin SDK Directory API privileges.list reference",
+      "url": "https://developers.google.com/workspace/admin/directory/reference/rest/v1/privileges/list"
     }
   },
   "inventory_counts": {
@@ -30725,9 +30733,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -30782,9 +30790,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -30839,9 +30847,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -30893,9 +30901,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -30953,9 +30961,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -31010,9 +31018,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -31072,9 +31080,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -31129,9 +31137,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -31187,9 +31195,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -31245,9 +31253,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -31302,9 +31310,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "DEV-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245"
       },
       "verification": {
         "automated_tests": false,
@@ -31359,9 +31367,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "DEV-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245"
       },
       "verification": {
         "automated_tests": false,
@@ -31416,9 +31424,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "DEV-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245"
       },
       "verification": {
         "automated_tests": false,
@@ -31473,9 +31481,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "DEV-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245"
       },
       "verification": {
         "automated_tests": false,
@@ -31530,9 +31538,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -31759,9 +31767,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -31816,9 +31824,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -31873,9 +31881,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -31931,9 +31939,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -31988,9 +31996,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -33777,9 +33785,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-002",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
       },
       "verification": {
         "automated_tests": false,
@@ -33832,9 +33840,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "CAL-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533731"
       },
       "verification": {
         "automated_tests": false,
@@ -33887,9 +33895,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "CAL-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533731"
       },
       "verification": {
         "automated_tests": false,
@@ -33942,9 +33950,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "CAL-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533731"
       },
       "verification": {
         "automated_tests": false,
@@ -33997,9 +34005,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "CAL-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533731"
       },
       "verification": {
         "automated_tests": false,
@@ -34050,9 +34058,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -34103,9 +34111,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -34215,9 +34223,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -34272,9 +34280,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -34329,9 +34337,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -34386,9 +34394,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -34444,9 +34452,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -34501,9 +34509,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -34557,9 +34565,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "DEV-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245"
       },
       "verification": {
         "automated_tests": false,
@@ -34613,9 +34621,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "DEV-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245"
       },
       "verification": {
         "automated_tests": false,
@@ -34669,9 +34677,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "DEV-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245"
       },
       "verification": {
         "automated_tests": false,
@@ -34725,9 +34733,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -34782,9 +34790,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -34840,9 +34848,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -34898,9 +34906,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -34956,9 +34964,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -35014,9 +35022,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -35072,9 +35080,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -35130,9 +35138,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "SVC-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977"
       },
       "verification": {
         "automated_tests": false,
@@ -35186,9 +35194,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-003",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737"
       },
       "verification": {
         "automated_tests": false,
@@ -35673,9 +35681,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -35728,9 +35736,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "DEV-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245"
       },
       "verification": {
         "automated_tests": false,
@@ -35783,9 +35791,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "DEV-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245"
       },
       "verification": {
         "automated_tests": false,
@@ -35838,9 +35846,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "DEV-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245"
       },
       "verification": {
         "automated_tests": false,
@@ -35892,9 +35900,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "DEV-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245"
       },
       "verification": {
         "automated_tests": false,
@@ -35947,9 +35955,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "DEV-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245"
       },
       "verification": {
         "automated_tests": false,
@@ -36002,9 +36010,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
-        "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "epic": "DEV-001",
+        "release": "later",
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245"
       },
       "verification": {
         "automated_tests": false,
@@ -36033,11 +36041,14 @@
       },
       "google": {
         "api": "Admin SDK Directory API",
-        "methods": [],
-        "scopes": [],
-        "auth_context": "Requires capability-specific administrator or delegated-user authorization",
-        "feasibility": "unknown",
-        "limitation": "The pinned upstream evidence proves the administrative result but does not uniquely establish one current REST method/scope combination. Confirm it in PAR-003 before implementation."
+        "methods": [
+          "privileges.list"
+        ],
+        "scopes": [
+          "https://www.googleapis.com/auth/admin.directory.rolemanagement.readonly"
+        ],
+        "auth_context": "WGASuite service-account DWD with the existing read-only role-management scope set",
+        "feasibility": "direct"
       },
       "execution": {
         "single": true,
@@ -36051,11 +36062,16 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_admin_roles.py",
+          "frontend/src/features/google-workspace/AdminPrivilegeCatalog.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir004.task"
+        ],
+        "limitations": "On-demand, tenant-scoped read of Google's privilege catalogue for the verified customer with the existing admin.directory.rolemanagement.readonly scope, one no-retry call, bounded depth and size, fail-closed normalization. Shows readable service names and OU-scopability; also labels role-detail privileges with service names. No CSV/export. Mocked automated evidence only (DIR-004.8); live acceptance not performed."
       },
       "roadmap": {
         "epic": "DIR-004",
@@ -36063,13 +36079,17 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir004.task"
+        ]
       },
       "evidence_refs": [
         "upstream.gam7.grammar",
-        "google.directory.reference"
+        "google.directory.reference",
+        "google.directory.privileges.list",
+        "wgasuite.dir004.task"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },
@@ -36115,9 +36135,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -36172,9 +36192,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -36353,9 +36373,10 @@
         "evidence_refs": [
           "wgasuite.source",
           "wgasuite.tests",
-          "wgasuite.dir0044.task"
+          "wgasuite.dir0044.task",
+          "wgasuite.dir004.task"
         ],
-        "limitations": "Tenant-scoped single-assignment lookup and its relationship to the authoritative role inventory were independently verified against the live Google Directory API. WGASuite does not resolve opaque principals, calculate effective permissions, expand indirect assignments, or support bulk/CSV behavior."
+        "limitations": "Tenant-scoped single-assignment lookup and its relationship to the authoritative role inventory were independently verified against the live Google Directory API. WGASuite does not resolve opaque principals, calculate effective permissions, expand indirect assignments, or support bulk/CSV behavior. DIR-004.8 adds OU-path rendering for OU-scoped assignments from one read-only orgunits.list per request (unknown IDs stay visible as \"Unknown OU (id)\", lookup failures as unavailable); this enrichment is mock-tested only and not live verified."
       },
       "roadmap": {
         "epic": "DIR-004",
@@ -36373,7 +36394,8 @@
       "evidence_refs": [
         "upstream.psgsuite.source",
         "google.directory.reference",
-        "google.directory.roleassignments.get"
+        "google.directory.roleassignments.get",
+        "wgasuite.dir004.task"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },
@@ -36425,9 +36447,10 @@
           "wgasuite.source",
           "wgasuite.tests",
           "wgasuite.dir0043.task",
-          "wgasuite.dir0046.task"
+          "wgasuite.dir0046.task",
+          "wgasuite.dir004.task"
         ],
-        "limitations": "Direct tenant-scoped assignments, single-assignment detail, and the on-demand immutable-user query were independently verified against the live Google Directory API. The live per-user query returned direct assignments and no indirect assignments; group-derived classification remains mock-tested until observed live. WGASuite does not calculate effective permissions, reconstruct group membership paths, or support upstream bulk/CSV behavior."
+        "limitations": "Direct tenant-scoped assignments, single-assignment detail, and the on-demand immutable-user query were independently verified against the live Google Directory API. The live per-user query returned direct assignments and no indirect assignments; group-derived classification remains mock-tested until observed live. WGASuite does not calculate effective permissions, reconstruct group membership paths, or support upstream bulk/CSV behavior. DIR-004.8 adds OU-path rendering for OU-scoped assignments from one read-only orgunits.list per request (unknown IDs stay visible as \"Unknown OU (id)\", lookup failures as unavailable); this enrichment is mock-tested only and not live verified."
       },
       "roadmap": {
         "epic": "DIR-004",
@@ -36446,7 +36469,8 @@
       "evidence_refs": [
         "upstream.gam7.grammar",
         "google.directory.reference",
-        "upstream.psgsuite.source"
+        "upstream.psgsuite.source",
+        "wgasuite.dir004.task"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },
@@ -36823,9 +36847,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -36886,9 +36910,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -36949,9 +36973,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -37005,9 +37029,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -37069,9 +37093,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -37126,9 +37150,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -37182,9 +37206,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -37242,9 +37266,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -37303,9 +37327,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -37412,9 +37436,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -37466,9 +37490,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -37520,9 +37544,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -37575,9 +37599,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -37632,9 +37656,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -38269,9 +38293,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -38332,9 +38356,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -38394,9 +38418,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -38878,9 +38902,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -38934,9 +38958,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -38990,9 +39014,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -39052,9 +39076,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -39110,9 +39134,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,
@@ -39167,9 +39191,9 @@
         "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
       },
       "roadmap": {
-        "epic": "DIR-004",
+        "epic": "DIR-001",
         "release": "v0.3 Directory & Identity",
-        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716"
+        "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
         "automated_tests": false,

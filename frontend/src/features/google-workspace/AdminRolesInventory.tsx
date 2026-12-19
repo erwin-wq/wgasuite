@@ -26,9 +26,12 @@ import type {
   GoogleWorkspaceAdminRoleDetail,
   GoogleWorkspaceAdminRoleInventory,
   GoogleWorkspaceAdminPrincipal,
+  GoogleWorkspacePrivilegeCatalog,
   GoogleWorkspaceRoleAssignment,
   GoogleWorkspaceRoleAssignmentDetail
 } from "../../types";
+import { AdminPrivilegeCatalog } from "./AdminPrivilegeCatalog";
+import { orgUnitScopeLabel } from "./adminRoleScope";
 import { DIRECTORY_ROLE_MANAGEMENT_READONLY_SCOPE } from "./scopes";
 
 interface AdminRolesInventoryProps {
@@ -115,6 +118,16 @@ export function AdminRolesInventory({
   const assignmentDetailSequence = useRef(0);
   const assignmentDetailController = useRef<AbortController | null>(null);
   const principalCache = useRef(new Map<string, GoogleWorkspaceAdminPrincipal>());
+  const [privilegeCatalog, setPrivilegeCatalog] = useState<GoogleWorkspacePrivilegeCatalog | null>(null);
+  const serviceNames = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const privilege of privilegeCatalog?.privileges ?? []) {
+      if (privilege.service_name && !names.has(privilege.service_id)) {
+        names.set(privilege.service_id, privilege.service_name);
+      }
+    }
+    return names;
+  }, [privilegeCatalog]);
   const connectorReady = connectorConfig?.status === "connected";
 
   const load = useCallback(async () => {
@@ -387,14 +400,15 @@ export function AdminRolesInventory({
             <>
               <p>{roleDetail.role.description ?? "No description provided."}</p>
               <div className="admin-role-detail-grid"><div><span>Role type</span>{roleBadge(roleDetail.role)}</div><div><span>Privilege entries</span><strong>{roleDetail.role.privileges.length}</strong></div><div><span>Direct assignments</span><strong>{selectedAssignments.length}</strong></div></div>
-              <section aria-labelledby="role-privileges-heading"><h4 id="role-privileges-heading">Privilege details</h4>{roleDetail.role.privileges.length ? <ul className="admin-role-privileges">{roleDetail.role.privileges.map((privilege) => <li key={`${privilege.service_id}:${privilege.privilege_name}`}><span>{privilege.privilege_name}</span><code>{privilege.service_id}</code></li>)}</ul> : <p>No privilege entries were returned.</p>}</section>
+              <section aria-labelledby="role-privileges-heading"><h4 id="role-privileges-heading">Privilege details</h4>{roleDetail.role.privileges.length ? <ul className="admin-role-privileges">{roleDetail.role.privileges.map((privilege) => <li key={`${privilege.service_id}:${privilege.privilege_name}`}><span>{privilege.privilege_name}</span>{serviceNames.get(privilege.service_id) ? <span className="admin-privilege-service">{serviceNames.get(privilege.service_id)}</span> : <code>{privilege.service_id}</code>}</li>)}</ul> : <p>No privilege entries were returned.</p>}</section>
             </>
           ) : null}
           <section aria-labelledby="direct-assignments-heading">
             <h4 id="direct-assignments-heading">Direct assignments</h4>
             {selectedAssignments.length ? <ul className="admin-role-assignments">{selectedAssignments.map((assignment) => {
               const resolved = resolvedPrincipals.get(principalKey(assignment));
-              return <li key={assignment.assignment_id}><div><Badge variant="neutral">{assignment.assignee_type}</Badge>{assignmentScope(assignment)}</div>{resolved?.outcome === "verified" ? <span className="admin-principal-summary"><strong>{resolved.display_name ?? resolved.primary_email}</strong>{resolved.display_name && resolved.primary_email ? <small>{resolved.primary_email}</small> : null}</span> : <code>{assignment.assigned_to}</code>}<Button variant="secondary" size="sm" aria-pressed={assignment.assignment_id === selectedAssignmentId} onClick={() => selectAssignment(assignment.assignment_id)}>{assignment.assignment_id === selectedAssignmentId ? "Selected assignment" : "View assignment"}</Button></li>;
+              const ouLabel = orgUnitScopeLabel(assignment);
+              return <li key={assignment.assignment_id}><div><Badge variant="neutral">{assignment.assignee_type}</Badge>{assignmentScope(assignment)}{ouLabel ? <span className="admin-assignment-ou">{ouLabel}</span> : null}</div>{resolved?.outcome === "verified" ? <span className="admin-principal-summary"><strong>{resolved.display_name ?? resolved.primary_email}</strong>{resolved.display_name && resolved.primary_email ? <small>{resolved.primary_email}</small> : null}</span> : <code>{assignment.assigned_to}</code>}<Button variant="secondary" size="sm" aria-pressed={assignment.assignment_id === selectedAssignmentId} onClick={() => selectAssignment(assignment.assignment_id)}>{assignment.assignment_id === selectedAssignmentId ? "Selected assignment" : "View assignment"}</Button></li>;
             })}</ul> : <p>No direct assignments were returned for this role.</p>}
           </section>
         </aside>
@@ -419,7 +433,7 @@ export function AdminRolesInventory({
                 <div><dt>Account status</dt><dd>{principal?.account_status ? <Badge variant={principal.account_status === "ACTIVE" ? "success" : "warning"}>{principal.account_status}</Badge> : "Not available"}</dd></div>
                 <div><dt>Assigned principal ID</dt><dd><code>{assignmentDetail.assignment.assigned_to}</code></dd></div>
                 <div><dt>Referenced role</dt><dd>{selectedRole?.name ?? "Role not present in current inventory"} <code>{assignmentDetail.assignment.role_id}</code></dd></div>
-                <div><dt>Organizational unit ID</dt><dd>{assignmentDetail.assignment.org_unit_id ? <code>{assignmentDetail.assignment.org_unit_id}</code> : "Not OU-scoped"}</dd></div>
+                <div><dt>Organizational unit</dt><dd>{assignmentDetail.assignment.scope_type === "ORG_UNIT" ? <>{orgUnitScopeLabel(assignmentDetail.assignment)}{assignmentDetail.assignment.org_unit_id && assignmentDetail.assignment.org_unit_resolution === "resolved" ? <small>ID <code>{assignmentDetail.assignment.org_unit_id}</code></small> : null}</> : "Not OU-scoped"}</dd></div>
                 <div><dt>Condition</dt><dd>{assignmentDetail.assignment.condition ?? "No condition returned"}</dd></div>
                 <div><dt>Expiration</dt><dd>{assignmentDetail.assignment.expires_at ? formatExpiration(assignmentDetail.assignment.expires_at) : "No expiration returned"}</dd></div>
               </dl>
@@ -427,6 +441,7 @@ export function AdminRolesInventory({
           ) : null}
         </aside>
       ) : null}
+      {inventory ? <AdminPrivilegeCatalog organizationId={organizationId} onLoaded={setPrivilegeCatalog} /> : null}
     </section>
   );
 }

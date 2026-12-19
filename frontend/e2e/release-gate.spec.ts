@@ -1192,6 +1192,49 @@ test("Admin roles expose direct assignments without implying effective access", 
   expect(api.rejectedWrites).toEqual([]);
 });
 
+test("admin-role OU paths and the privilege catalogue are accessible, responsive and read-only", async ({ page }) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await page.goto("/directory/admin-roles");
+  await page.getByRole("button", { name: "View details for Help Desk" }).click();
+  await expect(page.getByRole("heading", { name: "Help Desk", level: 3 })).toBeVisible();
+  await expect(page.locator(".admin-role-assignments").getByText("/Engineering", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "View assignment" }).click();
+  await expect(page.getByRole("heading", { name: "Direct assignment", exact: true })).toBeVisible();
+  await expect(page.locator(".admin-assignment-metadata").getByText("/Engineering")).toBeVisible();
+  await expect(page.locator(".admin-assignment-metadata").getByText("id:engineering")).toBeVisible();
+  await expectHealthyPage(page);
+  let accessibility = await new AxeBuilder({ page })
+    .include(".admin-roles-inventory")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+
+  expect(api.calls.some((call) => call.path.endsWith("/admin-privileges/list"))).toBe(false);
+  await page.getByRole("button", { name: "Load catalogue" }).click();
+  const catalogue = page.getByRole("table", { name: "Privilege catalogue" });
+  await expect(catalogue).toBeVisible();
+  await expect(catalogue.getByText("USERS_UPDATE")).toBeVisible();
+  await expect(catalogue.getByText("Customer-wide only")).toBeVisible();
+  await expect(page.locator(".admin-role-privileges").getByText("Users", { exact: true })).toBeVisible();
+  await page.getByRole("searchbox", { name: "Search privileges" }).fill("groups");
+  await expect(catalogue.getByText("USERS_UPDATE")).toHaveCount(0);
+  await expect(catalogue.getByText("GROUPS_ALL")).toBeVisible();
+  await expect.poll(() => api.calls.filter((call) => call.path.endsWith("/admin-privileges/list")).length).toBe(1);
+  await expectHealthyPage(page);
+  accessibility = await new AxeBuilder({ page })
+    .include(".admin-roles-inventory")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
 test("role guards fall back safely without loading protected platform data", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop", "One desktop flow is sufficient for role-guard coverage.");
   await authenticate(page);

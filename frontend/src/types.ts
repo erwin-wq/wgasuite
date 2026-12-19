@@ -861,6 +861,24 @@ export interface GoogleWorkspaceRoleAssignment {
   condition: string | null;
   expires_at: string | null;
   expired: boolean;
+  org_unit_path?: string | null;
+  org_unit_resolution?: "not_applicable" | "resolved" | "unknown" | "unavailable";
+}
+
+export interface GoogleWorkspacePrivilege {
+  service_id: string;
+  service_name: string | null;
+  privilege_name: string;
+  is_ou_scopable: boolean;
+  parent_privilege_name: string | null;
+  depth: number;
+}
+
+export interface GoogleWorkspacePrivilegeCatalog {
+  privileges: GoogleWorkspacePrivilege[];
+  privilege_count: number;
+  service_count: number;
+  read_only: true;
 }
 
 export interface GoogleWorkspaceAdminRoleInventory {

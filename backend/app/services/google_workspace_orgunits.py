@@ -66,6 +66,12 @@ def is_workspace_guests_organizational_unit_or_descendant(
     )
 
 
+def normalize_orgunit_id(value: str) -> str:
+    """Compare OU IDs without Google's optional ``id:`` prefix."""
+
+    return value[3:] if value.startswith("id:") else value
+
+
 @dataclass(frozen=True)
 class OrganizationalUnitTreeNode(OrganizationalUnit):
     children: tuple[OrganizationalUnitTreeNode, ...]
@@ -103,6 +109,50 @@ class GoogleWorkspaceOrganizationalUnits:
         request_timeout_seconds: float | None = None,
     ) -> OrganizationalUnitHierarchy:
         customer_id = self._verified_customer_id(actor, organization_id)
+        return self._list_hierarchy_for_customer(
+            actor=actor,
+            organization_id=organization_id,
+            customer_id=customer_id,
+            request_timeout_seconds=request_timeout_seconds,
+        )
+
+    def list_path_index(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        customer_id: str,
+        request_timeout_seconds: float | None = None,
+    ) -> dict[str, str]:
+        """Return immutable OU ID (without ``id:`` prefix) to path for an already verified customer.
+
+        The caller must pass a customer ID it has independently verified for this organization.
+        One bounded, no-retry ``orgunits.list`` call is made; the hierarchy is validated exactly as
+        for the OU inventory.
+        """
+
+        hierarchy = self._list_hierarchy_for_customer(
+            actor=actor,
+            organization_id=organization_id,
+            customer_id=customer_id,
+            request_timeout_seconds=request_timeout_seconds,
+        )
+        index: dict[str, str] = {}
+        stack = list(hierarchy.roots)
+        while stack:
+            node = stack.pop()
+            index[normalize_orgunit_id(node.id)] = node.path
+            stack.extend(node.children)
+        return index
+
+    def _list_hierarchy_for_customer(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        customer_id: str,
+        request_timeout_seconds: float | None,
+    ) -> OrganizationalUnitHierarchy:
         client: Any | None = None
         try:
             arguments: dict[str, Any] = {

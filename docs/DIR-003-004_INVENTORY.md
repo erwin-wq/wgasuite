@@ -302,7 +302,7 @@ No new Asana task should be created until the owner reviews the split below.
 ### Explicitly deferred (owner to confirm)
 
 - OU rename, reparent, delete (DIR-003.7–.9) — ordered for when scheduled;
-- ChromeOS device OU moves and device counts (device epic);
+- ChromeOS device OU moves and device counts (device epic DEV-001, owner decision 5);
 - domain/domain-alias add and remove; primary-domain change; customer profile update;
 - role assignment grant/revoke; custom role lifecycle; super-admin promotion;
 - effective-permission calculation and group-path expansion;
@@ -317,6 +317,8 @@ separately identified target and explicit per-operation authorization.
 
 ### DIR-003.4 closure (existing task)
 
+- **Status (2026-12-19):** restore route decided (owner decision 1): the coordinator executes the
+  restore outside this repository; API clearing of an OU description is documented as unsupported.
 - **Priority:** P0, gate.
 - **Scope:** no new write path. Choose restore route (decision 1), verify read-only, update
   PROJECT_LOG/parity text, close.
@@ -326,7 +328,9 @@ separately identified target and explicit per-operation authorization.
 
 ### DIR-003.5 — OU write hardening (retrofit)
 
-- **Priority:** P0, recommended gate item; small.
+- **Status (2026-12-19):** approved as a release-gate item (owner decision 2); in progress on a
+  separate branch.
+- **Priority:** P0, gate item; small.
 - **Scope:** add `connector_config_revision` to OU creation, OU description and user-OU-move
   confirmations (additive migration) and reject on mismatch at execute/reconcile; reject empty
   description in preview with a typed "clearing not supported" error until live-proven; optional
@@ -351,6 +355,7 @@ separately identified target and explicit per-operation authorization.
 
 ### DIR-003.7 — Guarded OU rename
 
+- **Status:** deferred beyond the gate (owner decision 3, 2026-12-19); possibly in scope later.
 - **Priority:** P2 (deferred unless owner pulls in).
 - **Scope:** one non-root, non-Guests OU; `orgunits.patch {name}` only.
 - **Security:** sibling collision, new-path length, bind id/name/path/parent + child-set digest,
@@ -361,6 +366,7 @@ separately identified target and explicit per-operation authorization.
 
 ### DIR-003.8 — Guarded OU reparent
 
+- **Status:** deferred beyond the gate (owner decision 3, 2026-12-19); possibly in scope later.
 - **Priority:** P2/P3; higher risk than rename.
 - **Scope:** `orgunits.patch {parentOrgUnitId}` for one OU subtree.
 - **Security:** cycle prevention, Guests both directions, impact preview (subtree users, OU-scoped
@@ -372,17 +378,24 @@ separately identified target and explicit per-operation authorization.
 ### DIR-003.9 — Guarded deletion of an empty OU
 
 - **Priority:** P3; destructive/irreversible, last.
-- **Scope:** leaf OU with zero users, zero children and zero OU-scoped role assignments;
-  device emptiness either proven (requires device read scope) or explicitly delegated to Google's
-  rejection (decision 4).
+- **Status:** deferred beyond the gate (owner decision 3, 2026-12-19); possibly in scope later.
+- **Scope:** leaf OU with zero users, zero children and zero OU-scoped role assignments.
+- **Mandatory emptiness check (owner decision 4, 2026-12-19):** the preview and the execute step
+  must each prove, read-only, that the OU contains no users (direct, incl. suspended/archived), no
+  child OUs and no ChromeOS devices. Device proof requires the ChromeOS read scope
+  (`admin.directory.device.chromeos.readonly`, new DWD grant). Without a complete proof — missing
+  scope, incomplete page budget, read error — the delete is **refused**; it is never left to
+  Google's own rejection.
 - **Security:** root/Guests protection, typed path acknowledgement, reauthentication, privilege
   preflight, one no-retry `orgunits.delete`, read-only reconciliation reporting "observed absent"
   without causation claims; audit retains immutable ID/path for recovery reference.
-- **Acceptance:** live deletion only of a purpose-created empty OU after two explicit approvals
-  (create, delete).
+- **Acceptance:** mocked tests prove refusal for each non-empty dimension (users, child OUs,
+  devices) and for an unprovable device state; live deletion only of a purpose-created empty OU
+  after two explicit approvals (create, delete).
 
 ### DIR-004.7 — Reconciliation and parity re-homing (documentation)
 
+- **Status (2026-12-19):** done in this branch; see "DIR-004.7 reconciliation" below.
 - **Priority:** P0, gate.
 - **Scope:** write `docs/DIR-004_…` reconciliation (six read increments, evidence PRs #45–#56),
   record DIR-004.6-A as conditional/non-blocking, list deferred writes, propose parity re-homing of
@@ -394,10 +407,10 @@ separately identified target and explicit per-operation authorization.
 ### DIR-004.8 — Read-only enrichments
 
 - **Priority:** P1.
-- **Scope:** `privileges.list` catalogue with readable names; OU-scoped assignments rendered with OU
-  path (orgunit.readonly join); optional allowlisted `customers.get` tenant profile (requires new
-  `admin.directory.customer.readonly` DWD grant — decision 6).
-- **Security:** read-only scopes only; PII allowlist for customer contact fields.
+- **Scope (owner decision 6, 2026-12-19):** `privileges.list` catalogue with readable names and
+  OU-scoped assignments rendered with the OU path (orgunit.readonly join). `customers.get` is
+  **excluded**: no new DWD scope.
+- **Security:** existing read-only scopes only.
 - **Acceptance:** live read-only comparisons as in DIR-004.3/.4.
 
 ### Deferred write increments (only if owner schedules them)
@@ -445,6 +458,99 @@ separately identified target and explicit per-operation authorization.
 8. Approve re-homing the ~85 non-domain/role parity rows currently tagged DIR-004 via PAR-003.
 9. Any live acceptance target (QA OUs, test domains, test admin assignments) must be approved per
    increment; this document grants no such authorization.
+
+## Owner decisions (2026-12-19)
+
+The owner answered the nine questions above on 2026-12-19. These decisions supersede the
+recommendations where they differ.
+
+1. **DIR-003.4 restore route:** the coordinator executes the restore of `/WGASuite-Create-QA`
+   separately (outside this repository change). Clearing an OU description through the Directory
+   API is documented as **unsupported** (both `""` and `null` were accepted without effect).
+2. **DIR-003.5** (connector-revision binding, fail-closed empty description, optional privilege
+   preflight) is **approved as a release-gate item**; it is in progress on a separate branch.
+3. **OU rename, reparent and delete** (DIR-003.7–.9) are **deferred beyond the gate**. They may come
+   into scope later ("maybe someday"); nothing is scheduled.
+4. **If OU delete (DIR-003.9) is ever built, it must contain a built-in emptiness check**: refuse
+   unless the OU is proven empty — no users, no child OUs and no devices. The device proof needs the
+   ChromeOS read scope; without that proof the delete is refused, not left to Google's rejection.
+5. **ChromeOS device OU moves** belong to the device epic (**DEV-001**), not DIR-003.
+6. **DIR-004.8** includes only the privileges catalogue and OU-path enrichment of OU-scoped role
+   assignments. **No `customers.get`** and no new DWD scope.
+7. **DIR-004 may close as a read-only release.** All domain, domain-alias, role, role-assignment and
+   customer writes are deferred (DIR-004.9–.12 and custom-role lifecycle stay unscheduled).
+   DIR-004.6-A remains a conditional, non-blocking follow-up and must never be satisfied with a
+   manufactured assignment.
+8. **Re-home the non-domain/role parity rows** tagged DIR-004 to their proper epics (done in
+   DIR-004.7, see below).
+9. **Live acceptance targets** are approved per increment. Nothing live is authorized now; all
+   DIR-004.7/.8 evidence is automated and mocked.
+
+### Updated increment list
+
+| Increment | Status after the decisions |
+| --- | --- |
+| DIR-003.4 | Coordinator executes the restore; API clearing documented as unsupported. |
+| DIR-003.5 | Gate item, in progress (separate branch). |
+| DIR-003.6 | Recommended next, not gate-blocking. |
+| DIR-003.7 rename / DIR-003.8 reparent | Deferred beyond the gate; maybe later. |
+| DIR-003.9 delete | Deferred beyond the gate; if built, mandatory emptiness proof (users, child OUs, devices via ChromeOS read scope) or refusal. |
+| ChromeOS device OU moves / device counts | Moved to DEV-001. |
+| DIR-004.7 | Done (this reconciliation). |
+| DIR-004.8 | Privileges catalogue + OU-path rendering only; no `customers.get`. Implemented and mock-tested (see `docs/DIR-0048_RECOVERY.md`); live read-only acceptance pending per-increment approval. |
+| DIR-004.6-A | Conditional, non-blocking follow-up. |
+| DIR-004.9–.12, custom roles, customer update | Deferred; DIR-004 closes as a read-only release. |
+
+## DIR-004.7 reconciliation
+
+### DIR-004 delivered scope (read-only release)
+
+| Increment | Result |
+| --- | --- |
+| DIR-004.1 | Domains and domain aliases inventory — implemented, live verified. |
+| DIR-004.2 | Domain / domain-alias detail — implemented, live verified. |
+| DIR-004.3 | Roles and direct role assignments inventory — implemented, live verified. |
+| DIR-004.4 | Role and assignment detail — implemented, live verified. |
+| DIR-004.5 | Assignment principal resolution — implemented, live verified. |
+| DIR-004.6 | Per-user direct and indirect assignments — direct and empty-indirect live verified; non-empty group-derived mock-only (owner-approved partial acceptance). |
+| DIR-004.6-A | Conditional, non-blocking; open. |
+| DIR-004.7 | This reconciliation and parity re-homing. |
+| DIR-004.8 | Privileges catalogue and OU-path rendering (read-only, existing scopes) — implemented, mock-tested; live acceptance pending. |
+
+Deferred (not part of the DIR-004 release): domain/alias add and removal, primary-domain change,
+customer profile read/update, role-assignment grant/revoke, custom-role lifecycle, super-admin
+promotion, effective-permission calculation and bulk operations.
+
+### Parity re-homing
+
+77 of the 101 parity rows tagged DIR-004 were not domain, role, privilege or tenant/customer
+capabilities. Only their `roadmap` assignment (epic, release and task link of the target epic) was
+changed; status, parity, evidence and verification were left untouched (all 77 rows were and remain
+`missing`). Rationale follows the PAR-003 approach: a capability belongs to the epic that owns the
+administered object, not to the epic that happened to host the Directory API family.
+
+| Target epic | Rows | Objects |
+| --- | ---: | --- |
+| DIR-001 (users) | 40 | generic `aliases` (5; owner of the alias lifecycle, user aliases already in DIR-001), `addresses`, `noinfo` (`whatis`), `asps` (3), `verification_codes` (5), `tokens` (3), `schemas` (5, custom user attributes), `users.photos` (3), `suspended`, `userlist`, `count`, `waitformailbox`, `popimap` (deprovision), `gsuseroffboarding`, `gsusercache`, `userinvitation` (3), `userinvitations`, `isinvitable`, `profile` (2) |
+| SVC-001 (other services) | 18 | Looker/Data Studio assets and permissions (10), Keep notes (`note` 3, `noteacl` 2, `noteattachments`, `notes`), `businessprofileaccounts` |
+| DEV-001 (devices) | 13 | `chromeosdevices` (4), `mobiledevices` (3), Chrome-managed `printers` (5), `printermodels` |
+| CAL-001 (calendar) | 4 | `gsresource` (calendar resources) |
+| DIR-002 (groups) | 1 | `grouptree` |
+| DIR-003 (OUs) | 1 | `orgtree` |
+
+Remaining in DIR-004 (24 rows): `domains` (5), `domain_aliases` (4), `roles` (5),
+`role_assignments` (4), `privileges` (1), `customers` (2), `customerid`, `instance` and
+`gcporgid` (tenant context). The roadmap release split changed from 139/570 to 104 (v0.3 Directory
+& Identity) / 605 (later). The catalog still holds 709 rows and the validator passes.
+
+### Documentation reconciled
+
+- `AGENTS.md` no longer states that real Google Admin SDK integration is absent (discrepancy 2).
+- `docs/ROADMAP.md` lists the delivered OU and domain/role reads and moves the deferred OU
+  rename/reparent/delete and domain/role writes to explicit deferred themes (discrepancy 3).
+- Discrepancies 1 and 4 (OU write paths, `directory.orgunits.update` row and
+  `docs/MUTATION_SAFETY.md`) are handled by DIR-003.5 on its own branch.
+- Discrepancy 6: no Google support case is recorded; decision 1 replaces that path.
 
 ## Authoritative references
 

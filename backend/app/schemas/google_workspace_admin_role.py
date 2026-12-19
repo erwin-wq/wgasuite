@@ -38,6 +38,10 @@ class GoogleWorkspaceRoleAssignmentRead(BaseModel):
     condition: str | None
     expires_at: datetime | None = None
     expired: bool = False
+    org_unit_path: str | None = None
+    org_unit_resolution: Literal["not_applicable", "resolved", "unknown", "unavailable"] = (
+        "not_applicable"
+    )
 
 
 class GoogleWorkspaceAdminRoleInventoryRead(BaseModel):
@@ -109,4 +113,20 @@ class GoogleWorkspaceUserRoleAssignmentInventoryRead(BaseModel):
     unknown_count: int
     google_reported_indirect_included: bool = True
     effective_permissions_included: bool = False
+    read_only: bool = True
+
+
+class GoogleWorkspacePrivilegeRead(BaseModel):
+    service_id: str
+    service_name: str | None = None
+    privilege_name: str
+    is_ou_scopable: bool
+    parent_privilege_name: str | None = None
+    depth: int
+
+
+class GoogleWorkspacePrivilegeCatalogRead(BaseModel):
+    privileges: list[GoogleWorkspacePrivilegeRead]
+    privilege_count: int
+    service_count: int
     read_only: bool = True

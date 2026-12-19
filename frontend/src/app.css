@@ -7965,3 +7965,41 @@ h4 {
     gap: var(--space-1);
   }
 }
+
+.admin-assignment-ou {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.admin-privilege-service {
+  color: var(--color-text-secondary);
+}
+
+.admin-privilege-name {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.admin-privilege-name code {
+  overflow-wrap: anywhere;
+}
+
+.admin-privilege-name small {
+  color: var(--color-text-secondary);
+}
+
+.admin-privilege-catalog__idle,
+.admin-privilege-catalog__summary {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+}
+
+.admin-privilege-catalog__idle svg {
+  color: var(--color-text-tertiary);
+  flex: none;
+  height: var(--icon-size-md);
+  width: var(--icon-size-md);
+}

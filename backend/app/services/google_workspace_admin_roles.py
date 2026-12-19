@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
@@ -21,6 +21,10 @@ from app.connectors.google_workspace_errors import (
     map_google_api_error,
 )
 from app.models import ConnectorConfig, User
+from app.services.google_workspace_orgunits import (
+    GoogleWorkspaceOrganizationalUnits,
+    normalize_orgunit_id,
+)
 from app.services.google_workspace_user_lookup import (
     GoogleWorkspaceUserLookup,
     GoogleWorkspaceUserLookupResult,
@@ -51,6 +55,23 @@ GROUP_FIELDS = "id,email,name"
 GROUP_LIST_FIELDS = "groups(id,email,name),nextPageToken"
 USER_ID_LIST_FIELDS = "users(id),nextPageToken"
 GROUP_ID_LIST_FIELDS = "groups(id),nextPageToken"
+PRIVILEGE_FIELDS = "items(serviceId,serviceName,privilegeName,isOuScopable,childPrivileges)"
+MAX_PRIVILEGE_DEPTH = 8
+# Tenant-context failures from the OU lookup must never be downgraded to an "unavailable" OU path.
+ORG_UNIT_PATH_CONTEXT_ERRORS = frozenset(
+    {
+        GoogleWorkspaceErrorCode.RECOVERY_LOCKDOWN,
+        GoogleWorkspaceErrorCode.CUSTOMER_INACTIVE,
+        GoogleWorkspaceErrorCode.TENANT_LIFECYCLE_BLOCKED,
+        GoogleWorkspaceErrorCode.TENANT_IDENTITY_UNVERIFIED,
+        GoogleWorkspaceErrorCode.TENANT_IDENTITY_DUPLICATE,
+        GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED,
+        GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED,
+        GoogleWorkspaceErrorCode.ORGANIZATION_NOT_FOUND,
+        GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH,
+    }
+)
+OrgUnitResolution = Literal["not_applicable", "resolved", "unknown", "unavailable"]
 
 
 @dataclass(frozen=True)
@@ -81,6 +102,24 @@ class WorkspaceRoleAssignment:
     condition: str | None
     expires_at: datetime | None = None
     etag: str | None = None
+    org_unit_path: str | None = None
+    org_unit_resolution: OrgUnitResolution = "not_applicable"
+
+
+@dataclass(frozen=True)
+class WorkspacePrivilegeCatalogEntry:
+    service_id: str
+    service_name: str | None
+    privilege_name: str
+    is_ou_scopable: bool
+    parent_privilege_name: str | None
+    depth: int
+
+
+@dataclass(frozen=True)
+class WorkspacePrivilegeCatalog:
+    privileges: tuple[WorkspacePrivilegeCatalogEntry, ...]
+    service_count: int
 
 
 @dataclass(frozen=True)
@@ -128,10 +167,14 @@ class GoogleWorkspaceAdminRoles:
         db: Session,
         client_factory: GoogleWorkspaceClientFactory,
         user_lookup: GoogleWorkspaceUserLookup,
+        orgunits: GoogleWorkspaceOrganizationalUnits | None = None,
     ) -> None:
         self.db = db
         self.client_factory = client_factory
         self.user_lookup = user_lookup
+        self.orgunits = orgunits or GoogleWorkspaceOrganizationalUnits(
+            db, client_factory, user_lookup
+        )
 
     @classmethod
     def from_settings(cls, db: Session) -> GoogleWorkspaceAdminRoles:
@@ -166,13 +209,162 @@ class GoogleWorkspaceAdminRoles:
                 ASSIGNMENT_FIELDS,
                 max_results=200,
             )
-            return self._normalize(raw_roles, raw_assignments)
+            inventory = self._normalize(raw_roles, raw_assignments)
         except GoogleWorkspaceError:
             raise
         except Exception as error:
             raise map_google_api_error(error) from None
         finally:
             self._close_client(client)
+        return replace(
+            inventory,
+            assignments=self._with_org_unit_paths(
+                actor=actor,
+                organization_id=organization_id,
+                customer_id=customer_id,
+                assignments=inventory.assignments,
+                request_timeout_seconds=request_timeout_seconds,
+            ),
+        )
+
+    def list_privileges(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        request_timeout_seconds: float | None = None,
+    ) -> WorkspacePrivilegeCatalog:
+        """Read Google's privilege catalogue for one verified customer (read-only scope)."""
+        customer_id = self._verified_customer_id(actor, organization_id)
+        client: Any | None = None
+        try:
+            client = self._role_client(actor, organization_id, request_timeout_seconds)
+            response = (
+                client.privileges()
+                .list(customer=customer_id, fields=PRIVILEGE_FIELDS)
+                .execute(num_retries=0)
+            )
+            return self._privilege_catalog(response)
+        except GoogleWorkspaceError:
+            raise
+        except Exception as error:
+            raise map_google_api_error(error) from None
+        finally:
+            self._close_client(client)
+
+    def _with_org_unit_paths(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        customer_id: str,
+        assignments: tuple[WorkspaceRoleAssignment, ...],
+        request_timeout_seconds: float | None,
+    ) -> tuple[WorkspaceRoleAssignment, ...]:
+        """Resolve OU-scoped assignments to paths with at most one OU list per request."""
+        if not any(item.scope_type == "ORG_UNIT" for item in assignments):
+            return assignments
+        index: dict[str, str] | None
+        try:
+            index = self.orgunits.list_path_index(
+                actor=actor,
+                organization_id=organization_id,
+                customer_id=customer_id,
+                request_timeout_seconds=request_timeout_seconds,
+            )
+        except GoogleWorkspaceError as error:
+            if error.code in ORG_UNIT_PATH_CONTEXT_ERRORS:
+                raise
+            index = None
+        enriched: list[WorkspaceRoleAssignment] = []
+        for item in assignments:
+            if item.scope_type != "ORG_UNIT" or item.org_unit_id is None:
+                enriched.append(item)
+                continue
+            if index is None:
+                enriched.append(replace(item, org_unit_resolution="unavailable"))
+                continue
+            path = index.get(normalize_orgunit_id(item.org_unit_id))
+            enriched.append(
+                replace(
+                    item,
+                    org_unit_path=path,
+                    org_unit_resolution="resolved" if path is not None else "unknown",
+                )
+            )
+        return tuple(enriched)
+
+    @classmethod
+    def _privilege_catalog(cls, response: Any) -> WorkspacePrivilegeCatalog:
+        if not isinstance(response, dict):
+            cls._invalid_response()
+        items = response.get("items", [])
+        if items is None:
+            items = []
+        if not isinstance(items, list):
+            cls._invalid_response()
+        entries: list[WorkspacePrivilegeCatalogEntry] = []
+        seen: set[tuple[str, str, str | None]] = set()
+
+        def sort_key(value: Any) -> tuple[str, str]:
+            if not isinstance(value, dict):
+                cls._invalid_response()
+            name = value.get("privilegeName")
+            service = value.get("serviceName") or value.get("serviceId")
+            return (
+                service.casefold() if isinstance(service, str) else "",
+                name.casefold() if isinstance(name, str) else "",
+            )
+
+        def visit(
+            values: list[Any],
+            *,
+            depth: int,
+            parent: WorkspacePrivilegeCatalogEntry | None,
+        ) -> None:
+            if depth > MAX_PRIVILEGE_DEPTH:
+                cls._invalid_response()
+            for value in sorted(values, key=sort_key):
+                if not isinstance(value, dict):
+                    cls._invalid_response()
+                raw_service_id = value.get("serviceId")
+                if raw_service_id is None and parent is not None:
+                    service_id = parent.service_id
+                else:
+                    service_id = cls._text(raw_service_id)
+                service_name = cls._optional_text(value.get("serviceName"))
+                if service_name is None and parent is not None and service_id == parent.service_id:
+                    service_name = parent.service_name
+                entry = WorkspacePrivilegeCatalogEntry(
+                    service_id=service_id,
+                    service_name=service_name,
+                    privilege_name=cls._text(value.get("privilegeName")),
+                    is_ou_scopable=cls._bool(value.get("isOuScopable", False)),
+                    parent_privilege_name=parent.privilege_name if parent else None,
+                    depth=depth,
+                )
+                key = (entry.service_id, entry.privilege_name, entry.parent_privilege_name)
+                if key in seen:
+                    cls._invalid_response()
+                seen.add(key)
+                entries.append(entry)
+                if len(entries) > MAX_RECORDS:
+                    raise GoogleWorkspaceError(
+                        GoogleWorkspaceErrorCode.GOOGLE_OPERATION_BUDGET_EXCEEDED
+                    )
+                children = value.get("childPrivileges", [])
+                if children is None:
+                    children = []
+                if not isinstance(children, list):
+                    cls._invalid_response()
+                if children:
+                    visit(children, depth=depth + 1, parent=entry)
+
+        visit(items, depth=0, parent=None)
+        return WorkspacePrivilegeCatalog(
+            privileges=tuple(entries),
+            service_count=len({entry.service_id for entry in entries}),
+        )
 
     def list_user_assignments(
         self,
@@ -242,18 +434,27 @@ class GoogleWorkspaceAdminRoles:
                         principal=principal,
                     )
                 )
-            return WorkspaceUserRoleAssignmentInventory(
-                user=user,
-                assignments=tuple(
-                    sorted(assignments, key=lambda item: item.assignment.assignment_id)
-                ),
-            )
         except GoogleWorkspaceError:
             raise
         except Exception as error:
             raise map_google_api_error(error) from None
         finally:
             self._close_client(client)
+        ordered = sorted(assignments, key=lambda item: item.assignment.assignment_id)
+        enriched = self._with_org_unit_paths(
+            actor=actor,
+            organization_id=organization_id,
+            customer_id=customer_id,
+            assignments=tuple(item.assignment for item in ordered),
+            request_timeout_seconds=request_timeout_seconds,
+        )
+        return WorkspaceUserRoleAssignmentInventory(
+            user=user,
+            assignments=tuple(
+                replace(item, assignment=assignment)
+                for item, assignment in zip(ordered, enriched, strict=True)
+            ),
+        )
 
     def _classify_user_assignment(
         self,
@@ -366,13 +567,20 @@ class GoogleWorkspaceAdminRoles:
     ) -> WorkspaceRoleAssignment:
         requested_id = self._resource_id(assignment_id)
         customer_id = self._verified_customer_id(actor, organization_id)
-        return self._get_assignment(
+        assignment = self._get_assignment(
             actor=actor,
             organization_id=organization_id,
             customer_id=customer_id,
             assignment_id=requested_id,
             request_timeout_seconds=request_timeout_seconds,
         )
+        return self._with_org_unit_paths(
+            actor=actor,
+            organization_id=organization_id,
+            customer_id=customer_id,
+            assignments=(assignment,),
+            request_timeout_seconds=request_timeout_seconds,
+        )[0]
 
     def get_assignment_principal(
         self,
@@ -416,6 +624,13 @@ class GoogleWorkspaceAdminRoles:
                 assignment.assigned_to,
                 request_timeout_seconds,
             )
+        assignment = self._with_org_unit_paths(
+            actor=actor,
+            organization_id=organization_id,
+            customer_id=customer_id,
+            assignments=(assignment,),
+            request_timeout_seconds=request_timeout_seconds,
+        )[0]
         return assignment, principal
 
     def _get_assignment(

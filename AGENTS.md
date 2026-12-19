@@ -32,9 +32,12 @@ Repository guidance for coding agents contributing to WGASuite.
 
 ## Google Workspace integration
 
-- Real Google Admin SDK/API integration is not implemented.
-- Keep connector and scan behavior mock-only unless a change explicitly introduces a reviewed,
-  least-privilege integration and secure credential design.
+- Real, tenant-scoped Google Admin SDK Directory API (and Gmail delegation) integration exists for
+  the reviewed workflows listed in `README.md`, using service-account Domain-Wide Delegation with
+  operation-specific, least-privilege scope sets. Workspace security checks/scans remain mock-only.
+- Add a new Google API call or scope only as a reviewed, least-privilege change that follows
+  `docs/MUTATION_SAFETY.md` for writes. Tests use mocked Google clients; live Google operations
+  require explicit, per-operation authorization.
 - Never store Google credentials or OAuth tokens in source control or ordinary connector metadata.
 
 ## Validation

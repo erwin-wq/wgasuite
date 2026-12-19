@@ -64,20 +64,21 @@ The catalog contains 709 canonical capabilities:
 
 | WGASuite status | Count |
 |---|---:|
-| verified | 22 |
+| verified | 24 |
 | partial | 3 |
-| implemented | 0 |
+| implemented | 11 |
 | mocked | 0 |
-| missing | 684 |
+| missing | 671 |
 
-All 25 non-missing capabilities have partial, rather than equivalent, parity
+All 38 non-missing capabilities have partial, rather than equivalent, parity
 because WGASuite intentionally lacks upstream bulk selectors/CSV behavior or
 supports a narrower guarded operation. There are 317 read, 281 write and 111
-destructive capabilities. The roadmap maps 139 capabilities to v0.3 Directory
-& Identity and 570 to later existing epics.
+destructive capabilities. The roadmap maps 104 capabilities to v0.3 Directory
+& Identity and 605 to later existing epics (after the DIR-004.7 re-homing of
+77 non-domain/role rows; see `docs/DIR-003-004_INVENTORY.md`).
 
-The API mapping is deliberately conservative: 202 capabilities have direct
-method/scope evidence and 507 are explicitly `unknown`. The latter are not
+The API mapping is deliberately conservative: 203 capabilities have direct
+method/scope evidence and 506 are explicitly `unknown`. The latter are not
 silently treated as feasible; PAR-003 must confirm their current Google API,
 least-privilege scope and authentication context before implementation.
 

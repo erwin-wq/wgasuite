@@ -136,6 +136,15 @@ unknown provenance. WGASuite does not reconstruct group membership paths or calc
 administrator permissions. The standard connection test does not prove access to these
 operation-scoped grants.
 
+DIR-004.8 adds two read-only enrichments without any new scope. The on-demand privilege
+catalogue calls `privileges.list` for the verified customer with the same
+`admin.directory.rolemanagement.readonly` grant (one call, `num_retries=0`, bounded depth and
+size). OU-scoped assignments are rendered with the OU path from one `orgunits.list` per request
+using the existing `admin.directory.orgunit.readonly` grant; an ID that is not in the tenant's OU
+list is shown as "Unknown OU (id)" and a failed OU lookup is shown as unavailable instead of
+hiding the assignment. Tenant-context failures (recovery lockdown, lifecycle block, access
+denied) are never downgraded.
+
 For Google Groups, add both Directory scopes below while preserving the user and Gmail scopes:
 
 ```text

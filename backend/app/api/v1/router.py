@@ -67,6 +67,8 @@ from app.schemas.google_workspace_admin_role import (
     GoogleWorkspaceAdminRoleDetailRead,
     GoogleWorkspaceAdminRoleInventoryRead,
     GoogleWorkspaceAdminRoleRead,
+    GoogleWorkspacePrivilegeCatalogRead,
+    GoogleWorkspacePrivilegeRead,
     GoogleWorkspaceRoleAssignmentDetailRead,
     GoogleWorkspaceRoleAssignmentPrincipalRead,
     GoogleWorkspaceRoleAssignmentRead,
@@ -2698,7 +2700,22 @@ def role_assignment_read(assignment: Any) -> GoogleWorkspaceRoleAssignmentRead:
         expired=bool(
             assignment.expires_at is not None and assignment.expires_at <= datetime.now(UTC)
         ),
+        org_unit_path=assignment.org_unit_path,
+        org_unit_resolution=assignment.org_unit_resolution,
     )
+
+
+def org_unit_resolution_counts(assignments: Any) -> dict[str, int]:
+    """Count-only OU path resolution metadata for audits; never IDs or paths."""
+    counts = {"resolved": 0, "unknown": 0, "unavailable": 0}
+    for assignment in assignments:
+        if assignment.org_unit_resolution in counts:
+            counts[assignment.org_unit_resolution] += 1
+    return {
+        "org_unit_paths_resolved": counts["resolved"],
+        "org_unit_paths_unknown": counts["unknown"],
+        "org_unit_paths_unavailable": counts["unavailable"],
+    }
 
 
 def admin_role_detail_failure(
@@ -2788,6 +2805,7 @@ def list_google_workspace_admin_roles(
             "direct_assignments_only": True,
             "effective_permissions_included": False,
             "read_only": True,
+            **org_unit_resolution_counts(result.assignments),
         },
     )
     return GoogleWorkspaceAdminRoleInventoryRead(
@@ -2864,6 +2882,7 @@ def list_google_workspace_user_admin_role_assignments(
             "unknown_count": unknown_count,
             "google_reported_indirect_requested": True,
             "effective_permissions_included": False,
+            **org_unit_resolution_counts(item.assignment for item in result.assignments),
         },
     )
     user_principal = GoogleWorkspaceAdminRoles.user_principal(result.user)
@@ -2895,6 +2914,69 @@ def list_google_workspace_user_admin_role_assignments(
         direct_count=direct_count,
         group_derived_count=indirect_count,
         unknown_count=unknown_count,
+    )
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/admin-privileges/list",
+    response_model=GoogleWorkspacePrivilegeCatalogRead,
+    tags=["google-workspace"],
+)
+def list_google_workspace_admin_privileges(
+    organization_id: UUID,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GoogleWorkspacePrivilegeCatalogRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.admin_privilege_catalog.listed"
+    try:
+        require_customer_connector_operation_access(current_user, organization.customer_id)
+    except HTTPException:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_admin_privilege_catalog",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome="rejected",
+            reason="organization_access_denied",
+            metadata={"read_only": True},
+        )
+        raise
+    try:
+        catalog = GoogleWorkspaceAdminRoles.from_settings(db).list_privileges(
+            actor=current_user,
+            organization_id=organization.id,
+        )
+    except GoogleWorkspaceError as error:
+        raise admin_role_detail_failure(
+            db=db,
+            current_user=current_user,
+            organization=organization,
+            action=action,
+            object_type="google_workspace_admin_privilege_catalog",
+            error=error,
+        ) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_admin_privilege_catalog",
+        object_id=organization.id,
+        customer_id=organization.customer_id,
+        metadata={
+            "read_only": True,
+            "privilege_count": len(catalog.privileges),
+            "service_count": catalog.service_count,
+        },
+    )
+    return GoogleWorkspacePrivilegeCatalogRead(
+        privileges=[
+            GoogleWorkspacePrivilegeRead(**entry.__dict__) for entry in catalog.privileges
+        ],
+        privilege_count=len(catalog.privileges),
+        service_count=catalog.service_count,
     )
 
 
@@ -2993,6 +3075,7 @@ def get_google_workspace_role_assignment(
             "condition_present": assignment.condition is not None,
             "expiration_present": assignment.expires_at is not None,
             "expired": read.expired,
+            "org_unit_resolution": assignment.org_unit_resolution,
         },
     )
     return GoogleWorkspaceRoleAssignmentDetailRead(assignment=read)
@@ -3047,6 +3130,7 @@ def resolve_google_workspace_role_assignment_principal(
             "account_status": principal.account_status,
             "reason": principal.reason,
             "effective_permissions_included": False,
+            "org_unit_resolution": assignment.org_unit_resolution,
         },
     )
     return GoogleWorkspaceRoleAssignmentPrincipalRead(

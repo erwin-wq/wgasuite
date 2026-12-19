@@ -9,6 +9,7 @@ import type {
   GoogleWorkspaceUserRoleAssignment,
   GoogleWorkspaceUserRoleAssignmentInventory
 } from "../../types";
+import { orgUnitScopeLabel } from "./adminRoleScope";
 import { googleWorkspaceUserLookupError } from "./googleWorkspaceUserPresentation";
 
 interface UserAdminRoleAssignmentsProps {
@@ -25,9 +26,7 @@ function provenanceLabel(value: GoogleWorkspaceUserRoleAssignment["provenance"])
 function assignmentScope(item: GoogleWorkspaceUserRoleAssignment): string {
   if (item.assignment.scope_type === "CUSTOMER") return "Entire customer";
   if (item.assignment.scope_type === "ORG_UNIT") {
-    return item.assignment.org_unit_id
-      ? `Organizational unit ${item.assignment.org_unit_id}`
-      : "Organizational unit";
+    return `Organizational unit ${orgUnitScopeLabel(item.assignment) ?? ""}`.trim();
   }
   return "Unknown scope";
 }
