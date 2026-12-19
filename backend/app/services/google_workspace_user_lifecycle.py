@@ -6,7 +6,8 @@ holds the invariant-preserving primitives both need so they cannot drift apart:
 
 * WGASuite password reauthentication grants bound to actor, exact bearer session, tenant,
   connector id + configuration revision, immutable target and one operation/purpose;
-* verified delegated-administrator privilege evaluation from Google role evidence;
+* verified delegated-administrator privilege evaluation from Google role evidence (re-exported
+  from the shared ``google_workspace_privilege_preflight`` module, DIR-003.5);
 * canonical JSON digests for intent and state fingerprints.
 """
 
@@ -14,7 +15,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -33,12 +33,14 @@ from app.models import (
     User,
     WorkspaceTenantReauthenticationGrant,
 )
-from app.services.google_workspace_admin_roles import WorkspaceUserRoleAssignmentInventory
 from app.services.google_workspace_mutation_safety import (
     CONFIRMATION_LIFETIME,
     aware_utc,
     confirmation_token_digest,
     issue_confirmation,
+)
+from app.services.google_workspace_privilege_preflight import (
+    granted_customer_privileges as granted_customer_privileges,
 )
 
 DELETE_REAUTH_PURPOSE = "google_workspace_user_delete"
@@ -128,24 +130,6 @@ def tenant_connector(db: Session, organization_id: UUID) -> ConnectorConfig:
     if connector is None or not connector.admin_subject_email:
         raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED)
     return connector
-
-
-def granted_customer_privileges(
-    inventory: WorkspaceUserRoleAssignmentInventory, required: Iterable[str]
-) -> tuple[set[str], bool]:
-    """Return verified customer-scoped privileges and whether a super-admin role is assigned."""
-
-    required_set = set(required)
-    granted: set[str] = set()
-    super_admin_role = False
-    for assignment in inventory.assignments:
-        if assignment.assignment.scope_type != "CUSTOMER" or assignment.role is None:
-            continue
-        if assignment.role.is_super_admin_role:
-            super_admin_role = True
-            granted.update(required_set)
-        granted.update(privilege.privilege_name for privilege in assignment.role.privileges)
-    return granted, super_admin_role
 
 
 def issue_reauthentication_grant(
