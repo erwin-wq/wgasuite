@@ -693,6 +693,8 @@ def test_user_lookup_prunes_unavailable_products_after_their_first_sku(
             ("101038", "1010380001"): http_error(403, "forbidden"),
             # A 400 on a later SKU of an available product only means "not assigned".
             ("Google-Vault", "Google-Vault-Former-Employee"): http_error(400, "invalid"),
+            # A 403 on a later SKU may be a permission problem: unchecked, never "not assigned".
+            ("101043", "1010430003"): http_error(403, "forbidden"),
             ("Google-Vault", "Google-Vault"): {
                 "productId": "Google-Vault",
                 "skuId": "Google-Vault",
@@ -702,7 +704,10 @@ def test_user_lookup_prunes_unavailable_products_after_their_first_sku(
     )
     service, factory, _, organization_id, actor = licensing_service(db_session, resource)
     result = user_lookup(
-        service, organization_id, actor, product_ids=["101033", "101038", "Google-Vault"]
+        service,
+        organization_id,
+        actor,
+        product_ids=["101033", "101038", "Google-Vault", "101043"],
     )
 
     assert result.unavailable_product_ids == ("101033", "101038")
@@ -714,10 +719,13 @@ def test_user_lookup_prunes_unavailable_products_after_their_first_sku(
         ("101033", "1010330003"),
         ("101038", "1010380001"),
     ]
-    assert [len(batch.items) for batch in factory.client.batches] == [3, 1]
-    assert result.google_request_count == 4
+    assert [len(batch.items) for batch in factory.client.batches] == [4, 3]
+    assert result.google_request_count == 7
+    # 101043 has an unchecked SKU, so only the other three products count as checked.
     assert result.checked_product_count == 3
-    assert result.incomplete is False
+    assert result.unavailable_product_ids == ("101033", "101038")
+    assert result.incomplete is True
+    assert result.unchecked_sku_count == 1
 
 
 @pytest.mark.parametrize(

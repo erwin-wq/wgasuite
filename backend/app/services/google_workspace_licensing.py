@@ -554,8 +554,9 @@ class GoogleWorkspaceLicensing:
         """Classify one batched get the same way ``_execute`` classifies a single request.
 
         404 means the user lacks the SKU. 400/403 (without a scope/quota reason) on a product's
-        first SKU means the tenant lacks the product; on a later SKU of an available product it
-        only means that SKU is not assignable here, so it is reported as not assigned. Per-item
+        first SKU means the tenant lacks the product. On a later SKU of an available product a 400
+        means that SKU is not assignable here (not assigned); a 403 leaves the SKU unchecked so a
+        permission problem is never reported as "not assigned". Per-item
         rate limits, 5xx and timeouts leave that SKU unchecked (incomplete) instead of failing the
         whole lookup; scope, API-enablement and other errors fail closed.
         """
@@ -568,8 +569,12 @@ class GoogleWorkspaceLicensing:
         if status_code == 404:
             return _NOT_ASSIGNED
         mapped = map_google_api_error(exception)
-        if status_code == 400 or mapped.code == GoogleWorkspaceErrorCode.GOOGLE_FORBIDDEN:
+        if status_code == 400:
             return _GetOutcome("unavailable") if first_sku else _NOT_ASSIGNED
+        if mapped.code == GoogleWorkspaceErrorCode.GOOGLE_FORBIDDEN:
+            # A 403 on a later SKU of an available product may be a permission problem; never
+            # report it as "not assigned".
+            return _GetOutcome("unavailable") if first_sku else _UNCHECKED
         if mapped.code in TRANSIENT_ITEM_ERRORS:
             return _UNCHECKED
         raise self._licensing_error(mapped)

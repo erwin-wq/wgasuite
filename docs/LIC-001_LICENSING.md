@@ -105,7 +105,7 @@ primary email) and fails closed on a mismatch.
 | Product the tenant does not have: 404 or 400 on the first page | Product `not_available` (`unavailable_reason=not_found`), not a failure |
 | 403 without a scope/quota reason | Product `not_available` (`unavailable_reason=forbidden`); the UI warns when every product is forbidden (likely missing license-management privilege of the delegated admin) |
 | Per-user `get` returns 404 | User does not hold that SKU |
-| Per-user `get` returns 400/403 (no scope/quota reason) | On a product's first SKU: product listed as unavailable and its other SKUs are not requested. On a later SKU of an available product: that SKU is reported as not assigned |
+| Per-user `get` returns 400/403 (no scope/quota reason) | On a product's first SKU: product listed as unavailable and its other SKUs are not requested. On a later SKU of an available product: 400 → that SKU is reported as not assigned; 403 → that SKU is left unchecked (`incomplete=true`), so a permission problem is never shown as "not assigned" |
 | Per-user batch item returns 429, 403 rate-limit reason, 5xx or times out | That SKU is left unchecked (`incomplete=true`, counted in `unchecked_sku_count`); the other items still count. Not retried |
 | Per-user batch item returns another error (scope, API not enabled, 401 after the library's single credential-refresh resend, 409, …) | The whole lookup fails closed with the mapped code |
 | Per-user batch request itself fails (HTTP status, timeout, network, malformed multipart) or an item has no response | The whole lookup fails (`google_api_error` for a missing item) |

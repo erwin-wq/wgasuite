@@ -344,11 +344,11 @@ The **Licenses** tool (LIC-001.1) reads Google's Enterprise License Manager API 
 no read-only licensing scope, so WGASuite enforces read-only use in code: it only calls
 `licenseAssignments.listForProduct` (tenant summary, aggregate counts only) and
 `licenseAssignments.get` (one verified user, by immutable ID, sent as batch requests), without
-retries, bounded page,
-request and time budgets, and an explicit incomplete state. Products the tenant does not have are
+retries, with bounded page, request and time budgets and an explicit incomplete state. Products the tenant does not have are
 shown as not available; a missing DWD grant is shown as a scope message. Nothing is persisted.
 License assignment, reassignment and removal are designed in
-[LIC-001 licensing](docs/LIC-001_LICENSING.md) but not implemented. Mock-tested only.
+[LIC-001 licensing](docs/LIC-001_LICENSING.md) but not implemented. Live read-only verified on
+2026-12-19 (tenant summary and per-user lookup); no license writes were issued.
 
 See [Google Workspace connector](docs/GOOGLE_WORKSPACE_CONNECTOR.md) for setup, scope,
 security and live-verification instructions, and [mutation safety](docs/MUTATION_SAFETY.md) for the
