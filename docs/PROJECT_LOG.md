@@ -19,6 +19,27 @@ data model; WGASuite is the current product name.
 - Audit metadata carries counts and status only; the response stays `no-store`. Mock-tested
   (backend unit and endpoint tests, vitest, Playwright axe); live check pending.
 
+## 2026-12-19 — Faster per-user license lookup (LIC-001.1 follow-up)
+
+- The per-user lookup now sends its `licenseAssignments.get` calls as License Manager batch
+  requests in two phases (first SKU per product, then the remaining SKUs of available products):
+  2 HTTP round trips instead of 70 for the full catalogue. Quota use, budgets, customer
+  verification, assignment verification, audit and response shape are unchanged.
+- Per-item 429/5xx/timeouts now leave only that SKU unchecked (explicit incomplete state) instead
+  of failing the whole lookup; scope, API-enablement and unknown errors still fail closed. Nothing
+  is retried. A thread pool and customer-wide listing were rejected (see
+  `docs/LIC-001_LICENSING.md`). Mock-tested, including the real googleapiclient batch path against
+  an offline HTTP stub; live timing still to be confirmed.
+
+## 2026-12-19 — Unique token id for access tokens
+
+- Access tokens now carry a random `jti`. Previously two logins of the same user within the same
+  second produced identical tokens and therefore the same session binding, so parallel sessions
+  could share high-impact reauthentication grants and guarded-mutation confirmations.
+- Decoding requires a `jti`. With an 8-hour token lifetime, tokens issued before this change are
+  simply rejected and users log in again; no transition window. There is still no server-side
+  logout/revocation list; a future one can key on `jti`.
+
 ## 2026-12-19 — Live read-only acceptance of LIC-001.1 and DIR-003.6
 
 - The owner added `https://www.googleapis.com/auth/apps.licensing` to the DWD client and enabled the

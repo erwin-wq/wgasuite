@@ -6,6 +6,19 @@
 - Gebruik `.env` lokaal en commit alleen `.env.example`.
 - De voorbeeldwaarden zijn development placeholders en moeten per omgeving worden vervangen.
 
+## Sessies en access tokens
+
+- Access tokens zijn HS256-tokens met `sub`, `exp` (standaard `AUTH_TOKEN_EXPIRES_MINUTES=480`,
+  8 uur) en een cryptografisch willekeurige `jti` (`secrets.token_urlsafe(16)`). Daardoor zijn twee
+  logins van dezelfde gebruiker in dezelfde seconde altijd verschillende tokens met een eigen
+  session binding; reauthenticatie-grants en guarded-mutation-bevestigingen zijn nooit tussen
+  parallelle sessies deelbaar.
+- Tokens zonder geldige `jti` (minimaal 16 tekens) worden geweigerd. Tokens van vóór deze wijziging
+  verlopen dus direct; gebruikers loggen opnieuw in. Gezien de levensduur van maximaal 8 uur is
+  geen overgangsperiode nodig.
+- Er is geen server-side logout- of revocatielijst: een token blijft geldig tot `exp`. Een
+  toekomstige revocatie kan op `jti` sleutelen.
+
 ## Connectoren
 
 - De Google Workspace connector ondersteunt een echte, read-only Directory API-connection test,
