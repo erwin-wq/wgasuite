@@ -1599,3 +1599,60 @@ export interface FindingCreate {
   mitigation: string | null;
   dread_score: DreadScoreCreate;
 }
+
+// LIC-001.2 guarded single-user license changes.
+export type GoogleWorkspaceLicenseChangeOperation =
+  | "license_assign"
+  | "license_reassign"
+  | "license_remove";
+
+export interface GoogleWorkspaceLicenseChangeIntent {
+  operation: GoogleWorkspaceLicenseChangeOperation;
+  product_id: string;
+  sku_id: string;
+  new_sku_id: string | null;
+}
+
+export interface GoogleWorkspaceLicenseWritableProduct {
+  product_id: string;
+  product_name: string;
+  skus: { sku_id: string; sku_name: string }[];
+}
+
+export interface GoogleWorkspaceLicenseWritableCatalogue {
+  products: GoogleWorkspaceLicenseWritableProduct[];
+}
+
+export interface GoogleWorkspaceLicenseChangePreview extends GoogleWorkspaceLicenseChangeIntent {
+  target_google_id: string;
+  primary_email: string;
+  full_name: string | null;
+  product_name: string;
+  sku_name: string;
+  new_sku_name: string | null;
+  current_sku_ids: string[];
+  requires_reauthentication: boolean;
+  typed_confirmation: string | null;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+  impact_warnings: string[];
+}
+
+export interface GoogleWorkspaceLicenseChangeResult extends GoogleWorkspaceLicenseChangeIntent {
+  target_google_id: string;
+  primary_email: string;
+  outcome: "assigned" | "reassigned" | "removed";
+  message: string;
+}
+
+export interface GoogleWorkspaceLicenseChangeReconciliationResult
+  extends GoogleWorkspaceLicenseChangeIntent {
+  status: "observed_applied_unattributed" | "observed_not_applied" | "unknown";
+  target_google_id: string;
+  attempts: number;
+  correlation_id: string;
+  previous_status: "unknown" | "executing";
+  resolved_by_original_actor: boolean;
+  message: string;
+}

@@ -375,7 +375,7 @@ export function UserLookup({
 
                   <UserGroupMemberships organizationId={organizationId} user={result} onOpenGroup={onOpenGroup} />
                   <UserAdminRoleAssignments organizationId={organizationId} user={result} />
-                  <UserLicenses organizationId={organizationId} user={result} />
+                  <UserLicenses organizationId={organizationId} user={result} canMutate={canManageDelegates} />
                 </div>
 
                 <aside className="user-administration-actions" aria-labelledby="user-actions-heading">

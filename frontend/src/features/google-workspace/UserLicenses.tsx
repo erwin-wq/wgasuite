@@ -6,13 +6,17 @@ import { Button } from "../../components/ui/Button";
 import { Alert, ErrorState, Skeleton } from "../../components/ui/Feedback";
 import type { GoogleWorkspaceUser, GoogleWorkspaceUserLicenseInventory } from "../../types";
 import { licensingErrorMessage } from "./licensingPresentation";
+import { UserLicenseChanges } from "./UserLicenseChanges";
 
 interface UserLicensesProps {
   organizationId: string;
   user: GoogleWorkspaceUser;
+  /** Customer administrators get the guarded LIC-001.2 assign / change / remove actions. */
+  canMutate?: boolean;
 }
 
-export function UserLicenses({ organizationId, user }: UserLicensesProps) {
+export function UserLicenses({ organizationId, user, canMutate = false }: UserLicensesProps) {
+  const [changeMessage, setChangeMessage] = useState<string | null>(null);
   const [inventory, setInventory] = useState<GoogleWorkspaceUserLicenseInventory | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,6 +54,7 @@ export function UserLicenses({ organizationId, user }: UserLicensesProps) {
     setInventory(null);
     setError(null);
     setLoading(false);
+    setChangeMessage(null);
     return () => controller.current?.abort();
   }, [organizationId, user.id]);
 
@@ -124,6 +129,16 @@ export function UserLicenses({ organizationId, user }: UserLicensesProps) {
               ))}
             </ul>
           )}
+          {changeMessage ? <Alert variant="success">{changeMessage}</Alert> : null}
+          <UserLicenseChanges
+            organizationId={organizationId}
+            user={user}
+            assignments={inventory.assignments}
+            canMutate={canMutate}
+            onChanged={(message) => {
+              void load().then(() => setChangeMessage(message));
+            }}
+          />
           {inventory.unavailable_product_ids.length > 0 ? (
             <p className="user-admin-role-assignments__uncertainty">
               <AlertCircle aria-hidden="true" />
