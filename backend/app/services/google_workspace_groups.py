@@ -32,6 +32,7 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    acquire_mutation_claim_lock,
     aware_utc,
     confirmation_blocks_new_preview,
     confirmation_is_expired,
@@ -280,6 +281,11 @@ class GoogleWorkspaceGroupsService:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_MEMBER_ALREADY_EXISTS)
         if operation == "remove":
             self._validate_removal(existing)
+        # Same membership lock as role changes, so the cross-operation check below and the
+        # confirmation write are serialized with a concurrent role-change preview or execution.
+        acquire_mutation_claim_lock(
+            self.db, organization_id, f"group-member:{group.id}:{member.id}"
+        )
         grant = issue_confirmation()
         statement = select(GoogleWorkspaceGroupMembershipConfirmation).where(
             GoogleWorkspaceGroupMembershipConfirmation.organization_id == organization_id,
@@ -408,6 +414,21 @@ class GoogleWorkspaceGroupsService:
                 confirmation.status = "rejected"
                 self.db.commit()
                 raise
+        # Re-check, under the membership lock and in the transaction that consumes the
+        # confirmation, that no role change for this membership started since the preview.
+        acquire_mutation_claim_lock(
+            self.db, organization_id, f"group-member:{group.id}:{member.id}"
+        )
+        if group_member_mutation_in_flight(
+            self.db,
+            organization_id=organization_id,
+            group_google_id=group.id,
+            member_google_id=member.id,
+            exclude_operation=operation,
+        ):
+            confirmation.status = "rejected"
+            self.db.commit()
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED)
         if not consume_confirmation(
             self.db,
             GoogleWorkspaceGroupMembershipConfirmation,

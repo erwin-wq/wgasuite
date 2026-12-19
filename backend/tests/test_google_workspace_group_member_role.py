@@ -812,3 +812,254 @@ def test_validation_errors_do_not_reflect_password_input(
 
     assert response.status_code == 422
     assert marker not in response.text
+
+
+# --------------------------------------------------------------- post-release hardening
+
+
+def ledger_row(
+    setup: Setup,
+    *,
+    operation: str = "role_change",
+    member_google_id: str = "owner-1",
+    member_email: str = "owner@primary.example",
+    status: str = "succeeded",
+    expected_role: str | None = "OWNER",
+    target_role: str | None = "MEMBER",
+    consumed_minutes_ago: float = 0.5,
+) -> GoogleWorkspaceGroupMembershipConfirmation:
+    now = datetime.now(UTC)
+    values: dict[str, Any] = {}
+    if operation == "role_change":
+        values = {
+            "customer_id": UUID(int=1),
+            "connector_config_id": setup.connector.id,
+            "connector_config_revision": setup.connector.connection_config_revision,
+            "google_customer_id": "customer-google-1",
+            "expected_role": expected_role,
+            "target_role": target_role,
+            "state_fingerprint": "b" * 64,
+            "session_binding_digest": SESSION,
+        }
+    row = GoogleWorkspaceGroupMembershipConfirmation(
+        organization_id=setup.organization_id,
+        actor_user_id=setup.actor.id,
+        operation=operation,
+        group_google_id="group-1",
+        group_primary_email="team@primary.example",
+        member_google_id=member_google_id,
+        member_primary_email=member_email,
+        token_digest=(operation[0] + member_google_id[0]) * 32,
+        status=status,
+        expires_at=now + timedelta(minutes=5),
+        consumed_at=now - timedelta(minutes=consumed_minutes_ago),
+        **values,
+    )
+    setup.service.db.add(row)
+    setup.service.db.commit()
+    return row
+
+
+def role_row(
+    db: Session, member_google_id: str = "user-1"
+) -> GoogleWorkspaceGroupMembershipConfirmation:
+    row = db.scalar(
+        select(GoogleWorkspaceGroupMembershipConfirmation).where(
+            GoogleWorkspaceGroupMembershipConfirmation.operation == "role_change",
+            GoogleWorkspaceGroupMembershipConfirmation.member_google_id == member_google_id,
+        )
+    )
+    assert row is not None
+    return row
+
+
+@pytest.mark.parametrize("ledger_status", ["executing", "unknown", "succeeded", "reconciled"])
+def test_owner_demotion_uses_local_ledger_when_directory_listing_lags(
+    db_session: Session, ledger_status: str
+) -> None:
+    owner = member_response(role="OWNER")
+    setup = setup_service(
+        db_session,
+        [
+            *resolution(owner, other_owner()),
+            *resolution(owner, other_owner()),
+            # Google still lists the other owner as OWNER although WGASuite demoted it.
+            *resolution(owner, other_owner()),
+        ],
+    )
+    previewed = preview(setup, "MEMBER", reauthenticate(setup, "MEMBER"))
+    ledger_row(setup, status=ledger_status)
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        execute(setup, previewed.confirmation_token, "MEMBER", typed=PERSON)
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.GROUP_ROLE_LAST_OWNER_PROTECTED
+    assert role_row(db_session).status == "rejected"
+    assert write_calls(setup) == []
+
+
+@pytest.mark.parametrize(
+    ("ledger_status", "consumed_minutes_ago", "expected_role", "target_role"),
+    [
+        ("succeeded", 30, "OWNER", "MEMBER"),  # settled: the Directory listing is authoritative
+        ("failed", 0.5, "OWNER", "MEMBER"),  # definitive failure: nothing was demoted
+        ("succeeded", 0.5, "MEMBER", "OWNER"),  # promotion, not a demotion
+    ],
+)
+def test_owner_demotion_ignores_settled_failed_or_non_demotion_ledger_rows(
+    db_session: Session,
+    ledger_status: str,
+    consumed_minutes_ago: float,
+    expected_role: str,
+    target_role: str,
+) -> None:
+    owner = member_response(role="OWNER")
+    write = FakeDirectoryClient(member_response(role="MEMBER"))
+    setup = setup_service(
+        db_session,
+        [
+            *resolution(owner, other_owner()),
+            *resolution(owner, other_owner()),
+            *resolution(owner, other_owner()),
+            write,
+        ],
+    )
+    previewed = preview(setup, "MEMBER", reauthenticate(setup, "MEMBER"))
+    ledger_row(
+        setup,
+        status=ledger_status,
+        consumed_minutes_ago=consumed_minutes_ago,
+        expected_role=expected_role,
+        target_role=target_role,
+    )
+
+    result = execute(setup, previewed.confirmation_token, "MEMBER", typed=PERSON)
+
+    assert result.role == "MEMBER"
+    assert len(write_calls(setup)) == 1
+
+
+def test_non_owner_role_change_is_not_blocked_by_owner_demotion_ledger(
+    db_session: Session,
+) -> None:
+    write = FakeDirectoryClient(member_response(role="MANAGER"))
+    setup = setup_service(
+        db_session,
+        [
+            *resolution(member_response(), other_owner()),
+            *resolution(member_response(), other_owner()),
+            write,
+        ],
+    )
+    previewed = preview(setup, "MANAGER")
+    ledger_row(setup, status="unknown")
+
+    assert execute(setup, previewed.confirmation_token, "MANAGER").role == "MANAGER"
+    assert len(write_calls(setup)) == 1
+
+
+@pytest.mark.parametrize("operation", ["add", "remove"])
+def test_role_execute_rejects_when_add_or_remove_started_after_preview(
+    db_session: Session, operation: str
+) -> None:
+    setup = setup_service(
+        db_session, [*resolution(member_response()), *resolution(member_response())]
+    )
+    previewed = preview(setup, "MANAGER")
+    ledger_row(
+        setup,
+        operation=operation,
+        member_google_id="user-1",
+        member_email=PERSON,
+        status="unknown",
+    )
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        execute(setup, previewed.confirmation_token, "MANAGER")
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED
+    assert role_row(db_session).status == "rejected"
+    assert write_calls(setup) == []
+
+
+def test_remove_execute_rejects_when_role_change_started_after_preview(
+    db_session: Session,
+) -> None:
+    """A timed-out X -> OWNER change must stop a later remove that trusts a lagging list."""
+
+    setup = setup_service(
+        db_session, [*resolution(member_response()), *resolution(member_response())]
+    )
+    groups = setup.service.groups
+    previewed = groups.preview_change(
+        actor=setup.actor,
+        organization_id=setup.organization_id,
+        operation="remove",
+        group_email="team@primary.example",
+        member_email=PERSON,
+    )
+    ledger_row(
+        setup,
+        member_google_id="user-1",
+        member_email=PERSON,
+        status="unknown",
+        expected_role="MEMBER",
+        target_role="OWNER",
+    )
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        groups.execute_change(
+            actor=setup.actor,
+            organization_id=setup.organization_id,
+            operation="remove",
+            confirmation_token=previewed.confirmation_token,
+        )
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED
+    remove_row = db_session.scalar(
+        select(GoogleWorkspaceGroupMembershipConfirmation).where(
+            GoogleWorkspaceGroupMembershipConfirmation.operation == "remove"
+        )
+    )
+    assert remove_row is not None
+    assert remove_row.status == "rejected"
+    assert write_calls(setup) == []
+
+
+def test_reconcile_authorizes_before_returning_reconciled_state(db_session: Session) -> None:
+    write = FakeDirectoryClient(TimeoutError("private timeout"))
+    setup = setup_service(
+        db_session,
+        [
+            *resolution(member_response()),
+            *resolution(member_response()),
+            write,
+            group_resolution_client(),
+            members(member_response(role="MANAGER")),
+        ],
+    )
+    previewed = preview(setup, "MANAGER")
+    with pytest.raises(GroupMemberRoleAmbiguousError):
+        execute(setup, previewed.confirmation_token, "MANAGER")
+    reconcile_kwargs = {
+        "actor": setup.actor,
+        "organization_id": setup.organization_id,
+        "confirmation_token": previewed.confirmation_token,
+        "target_role": "MANAGER",
+    }
+    assert setup.service.reconcile(**reconcile_kwargs).status == "verified"
+    assert only_confirmation(db_session).status == "reconciled"
+
+    setup.service.settings.google_workspace_recovery_lockdown = True
+    with pytest.raises(GoogleWorkspaceError) as locked:
+        setup.service.reconcile(**reconcile_kwargs)
+    assert locked.value.code == GoogleWorkspaceErrorCode.RECOVERY_LOCKDOWN
+
+    setup.service.settings.google_workspace_recovery_lockdown = False
+    with patch(
+        "app.services.google_workspace_group_member_role.user_can_admin_customer",
+        return_value=False,
+    ):
+        with pytest.raises(GoogleWorkspaceError) as denied:
+            setup.service.reconcile(**reconcile_kwargs)
+    assert denied.value.code == GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED

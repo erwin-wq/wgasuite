@@ -50,6 +50,7 @@ from app.services.google_workspace_groups import (
     group_member_mutation_in_flight,
 )
 from app.services.google_workspace_mutation_safety import (
+    CONFIRMATION_LIFETIME,
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
@@ -74,6 +75,11 @@ ROLES: frozenset[str] = frozenset({"MEMBER", "MANAGER", "OWNER"})
 OPERATION = "role_change"
 REAUTH_PURPOSE = "google_workspace_group_owner_role"
 MEMBER_PATCH_FIELDS = "id,email,role,type"
+# An owner demotion that WGASuite started (executing/unknown) or completed (succeeded/reconciled)
+# this recently still counts against the group's direct owners, even when a lagging Directory
+# listing shows the member as OWNER. After this window the Directory listing is authoritative.
+OWNER_DEMOTION_SETTLE_WINDOW = CONFIRMATION_LIFETIME
+OWNER_DEMOTION_LEDGER_STATUSES = ("executing", "unknown", "succeeded", "reconciled")
 
 
 def is_owner_change(current_role: str, target_role: str) -> bool:
@@ -155,6 +161,7 @@ class _ResolvedMembership:
     member: GoogleWorkspaceUserLookupResult
     membership: GoogleWorkspaceGroupMember | None
     direct_owner_count: int
+    direct_owner_ids: frozenset[str] = frozenset()
 
 
 class GoogleWorkspaceGroupMemberRoleService:
@@ -398,6 +405,9 @@ class GoogleWorkspaceGroupMemberRoleService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GROUP_ROLE_TYPED_CONFIRMATION_INVALID
             )
+        # The advisory locks and the ledger checks run in the same transaction as the
+        # pending -> executing transition below; consume_confirmation's commit releases them.
+        self._claim_execution(confirmation, resolved, expected_role, role)
         if not consume_confirmation(
             self.db,
             GoogleWorkspaceGroupMembershipConfirmation,
@@ -456,6 +466,8 @@ class GoogleWorkspaceGroupMemberRoleService:
         )
         if confirmation is None or confirmation.target_role != role:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_NOT_AVAILABLE)
+        # Authorize before revealing any confirmation state, including the reconciled shortcut.
+        self._authorize_locally(actor, organization_id)
         if confirmation_is_expired(confirmation.expires_at):
             raise GroupMemberRoleReconciliationError(
                 GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_EXPIRED, confirmation.id, 0
@@ -466,7 +478,6 @@ class GoogleWorkspaceGroupMemberRoleService:
             raise GroupMemberRoleReconciliationError(
                 GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_NOT_AVAILABLE, confirmation.id, 0
             )
-        self._authorize_locally(actor, organization_id)
         group, member = self.groups._resolve_change_identities(
             actor,
             organization_id,
@@ -556,14 +567,15 @@ class GoogleWorkspaceGroupMemberRoleService:
         )
         members = self.groups._all_direct_members(actor, organization_id, group)
         membership = self.groups._find_member(members, member.id, member.primary_email)
-        owners = sum(1 for item in members if item.role == "OWNER")
+        owner_ids = [item.id for item in members if item.role == "OWNER"]
         return _ResolvedMembership(
             organization=organization,
             connector=connector,
             group=group,
             member=member,
             membership=membership,
-            direct_owner_count=owners,
+            direct_owner_count=len(owner_ids),
+            direct_owner_ids=frozenset(owner_ids),
         )
 
     def _eligible_current_role(
@@ -632,6 +644,65 @@ class GoogleWorkspaceGroupMemberRoleService:
             )
         grant.consumed_at = now
         return grant
+
+    def _claim_execution(
+        self,
+        confirmation: GoogleWorkspaceGroupMembershipConfirmation,
+        resolved: _ResolvedMembership,
+        expected_role: str,
+        target_role: GroupRole,
+    ) -> None:
+        """Serialize execution against other operations using the local ledger.
+
+        Lock order is always membership, then group owners, so concurrent executions cannot
+        deadlock. The Directory listing read before the lock may lag; the ledger rows committed
+        by earlier lock holders are visible to the queries below (READ COMMITTED).
+        """
+
+        organization_id = confirmation.organization_id
+        group_id, member_id = resolved.group.id, resolved.member.id
+        acquire_mutation_claim_lock(
+            self.db, organization_id, f"group-member:{group_id}:{member_id}"
+        )
+        if group_member_mutation_in_flight(
+            self.db,
+            organization_id=organization_id,
+            group_google_id=group_id,
+            member_google_id=member_id,
+            exclude_operation=OPERATION,
+        ):
+            self._status(confirmation.id, "rejected")
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED)
+        if expected_role != "OWNER" or target_role == "OWNER":
+            return
+        acquire_mutation_claim_lock(self.db, organization_id, f"group-owners:{group_id}")
+        recently_demoted = self._recent_owner_demotions(confirmation, group_id)
+        remaining = resolved.direct_owner_ids - recently_demoted - {member_id}
+        if not remaining:
+            self._status(confirmation.id, "rejected")
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_ROLE_LAST_OWNER_PROTECTED)
+
+    def _recent_owner_demotions(
+        self, confirmation: GoogleWorkspaceGroupMembershipConfirmation, group_id: str
+    ) -> set[str]:
+        """Members whose OWNER demotion WGASuite started or completed in the settle window."""
+
+        since = datetime.now(UTC) - OWNER_DEMOTION_SETTLE_WINDOW
+        model = GoogleWorkspaceGroupMembershipConfirmation
+        rows = self.db.execute(
+            select(model.member_google_id).where(
+                model.organization_id == confirmation.organization_id,
+                model.operation == OPERATION,
+                model.group_google_id == group_id,
+                model.id != confirmation.id,
+                model.expected_role == "OWNER",
+                model.target_role != "OWNER",
+                model.status.in_(OWNER_DEMOTION_LEDGER_STATUSES),
+                model.consumed_at.is_not(None),
+                model.consumed_at > since,
+            )
+        ).scalars()
+        return set(rows)
 
     def _validate_bound_state(
         self,
