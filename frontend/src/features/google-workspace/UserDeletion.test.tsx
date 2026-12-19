@@ -193,6 +193,65 @@ describe("UserDeletion", () => {
     expect(screen.getByRole("button", { name: "Close without retrying" })).toBeInTheDocument();
   });
 
+  it("allows a confirmed retry after a failed execution with a fresh, empty confirmation", async () => {
+    vi.mocked(executeGoogleWorkspaceUserDelete)
+      .mockRejectedValueOnce(new ApiError("rejected", 400, "google_api_error"))
+      .mockResolvedValueOnce({
+        operation: "user_delete",
+        target_google_id: target.id,
+        primary_email: target.primary_email,
+        outcome: "deleted",
+        message: "Google accepted the deletion request."
+      });
+    const user = userEvent.setup();
+    const { props } = renderDeletion();
+    await prepare(user);
+    await user.type(screen.getByLabelText(/Type “DELETE/), "DELETE casey@example.test");
+    await user.click(screen.getByRole("button", { name: "Delete account once" }));
+    expect(await screen.findByText("rejected")).toBeInTheDocument();
+    expect(screen.queryByText("One no-retry deletion")).not.toBeInTheDocument();
+
+    // Review a new deletion: reason and acknowledgement remain, the password is required again.
+    await user.type(screen.getByLabelText("Your WGASuite password"), "local-auth-secret-marker");
+    await user.click(screen.getByRole("button", { name: "Reauthenticate and review deletion" }));
+    await screen.findByText("One no-retry deletion");
+    const confirmation = screen.getByLabelText(/Type “DELETE/);
+    expect(confirmation).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Delete account once" })).toBeDisabled();
+    await user.type(confirmation, "DELETE casey@example.test");
+    await user.click(screen.getByRole("button", { name: "Delete account once" }));
+
+    await waitFor(() => expect(props.onDeleted).toHaveBeenCalledWith("Google accepted the deletion request."));
+    expect(executeGoogleWorkspaceUserDelete).toHaveBeenCalledTimes(2);
+    expect(previewGoogleWorkspaceUserDelete).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears the typed confirmation when an expired preview is discarded", async () => {
+    vi.mocked(previewGoogleWorkspaceUserDelete)
+      .mockResolvedValueOnce({ ...preview, expires_at: "2000-01-01T00:00:00Z" })
+      .mockResolvedValueOnce(preview);
+    const user = userEvent.setup();
+    renderDeletion();
+    await prepare(user);
+    await user.type(screen.getByLabelText(/Type “DELETE/), "DELETE casey@example.test");
+    await user.click(screen.getByRole("button", { name: "Delete account once" }));
+    expect(await screen.findByText(/protected preview expired/)).toBeInTheDocument();
+    expect(executeGoogleWorkspaceUserDelete).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText("Your WGASuite password"), "local-auth-secret-marker");
+    await user.click(screen.getByRole("button", { name: "Reauthenticate and review deletion" }));
+    await screen.findByText("One no-retry deletion");
+    expect(screen.getByLabelText(/Type “DELETE/)).toHaveValue("");
+  });
+
+  it("names the restore role requirements accurately", () => {
+    renderDeletion();
+    expect(
+      screen.getByText(/requires the WGASuite platform administrator role\s+and a Google super administrator/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/super-administrator workflow/)).not.toBeInTheDocument();
+  });
+
   it("shows a safe message when the state changed", async () => {
     vi.mocked(executeGoogleWorkspaceUserDelete).mockRejectedValue(
       new ApiError("changed", 409, "google_user_delete_state_changed")

@@ -550,6 +550,139 @@ test("user restore danger dialog is accessible, responsive and never executes wi
   expect(api.calls.some((call) => /\/users\/delete(\/|$)/.test(call.path))).toBe(false);
 });
 
+async function storedSessionToken(page: Page): Promise<string | null> {
+  return page.evaluate(() => localStorage.getItem("wgasuite.authToken"));
+}
+
+test("a rejected WGASuite password in the delete and restore dialogs keeps the session", async ({ page }) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    // The browser logs the deliberately rejected 401 responses as failed resources.
+    if (message.type() === "error" && !message.text().includes("401")) consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  const authorizationHeaders: Array<string | undefined> = [];
+  for (const [operation, code] of [
+    ["delete", "google_user_delete_reauthentication_failed"],
+    ["undelete", "google_user_undelete_reauthentication_failed"]
+  ] as const) {
+    let rejected = false;
+    await page.route(`**/google-workspace/users/${operation}/reauthenticate`, async (route) => {
+      authorizationHeaders.push(route.request().headers().authorization);
+      if (rejected) return route.fallback();
+      rejected = true;
+      return route.fulfill({
+        status: 401,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: { code, message: "Recent reauthentication failed." } })
+      });
+    });
+  }
+
+  await page.goto("/directory/users/lookup");
+  await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
+  await page.getByRole("button", { name: "Look up user" }).click();
+  await page.getByRole("button", { name: "Delete user" }).click();
+  const deleteDialog = page.getByRole("dialog", { name: "Delete Google Workspace user" });
+  await deleteDialog.getByLabel("Approved reason").selectOption("offboarding");
+  await deleteDialog.getByRole("checkbox", { name: /required data was transferred/ }).check();
+  await deleteDialog.getByLabel("Your WGASuite password").fill("wrong-local-password");
+  await deleteDialog.getByRole("button", { name: "Reauthenticate and review deletion" }).click();
+  await expect(deleteDialog.getByText("Your WGASuite password was not accepted. No deletion was prepared.")).toBeVisible();
+  expect(await storedSessionToken(page)).toBe("fictional-e2e-token");
+  await deleteDialog.getByLabel("Your WGASuite password").fill("fictional-local-auth-marker");
+  await deleteDialog.getByRole("button", { name: "Reauthenticate and review deletion" }).click();
+  await expect(deleteDialog.getByText("One no-retry deletion")).toBeVisible();
+  await deleteDialog.getByRole("button", { name: "Cancel" }).click();
+
+  await page.goto("/directory/users/deleted");
+  await page.getByRole("button", { name: "Restore former@northstar.example.invalid" }).click();
+  const restoreDialog = page.getByRole("dialog", { name: "Restore deleted Google Workspace user" });
+  const unitSelect = restoreDialog.getByLabel("Restore into organizational unit");
+  await expect(unitSelect).toBeEnabled();
+  await unitSelect.selectOption("id:engineering");
+  await restoreDialog.getByLabel("Approved reason").selectOption("deleted_in_error");
+  await restoreDialog.getByRole("checkbox", { name: /not necessarily all of its data/ }).check();
+  await restoreDialog.getByLabel("Your WGASuite password").fill("wrong-local-password");
+  await restoreDialog.getByRole("button", { name: "Reauthenticate and review restore" }).click();
+  await expect(restoreDialog.getByText("Your WGASuite password was not accepted. No restore was prepared.")).toBeVisible();
+  expect(await storedSessionToken(page)).toBe("fictional-e2e-token");
+  await restoreDialog.getByLabel("Your WGASuite password").fill("fictional-local-auth-marker");
+  await restoreDialog.getByRole("button", { name: "Reauthenticate and review restore" }).click();
+  await expect(restoreDialog.getByText("One no-retry restore request")).toBeVisible();
+  await restoreDialog.getByRole("button", { name: "Cancel" }).click();
+
+  await expect(page.getByRole("heading", { level: 1, name: "Deleted users" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Inloggen" })).toHaveCount(0);
+  expect(authorizationHeaders).toEqual(Array(4).fill("Bearer fictional-e2e-token"));
+  await expectHealthyPage(page);
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+  expect(api.calls.some((call) => /\/users\/(delete|undelete)$/.test(call.path))).toBe(false);
+});
+
+test("a failed deletion can be reviewed again and confirmed with a fresh typed confirmation", async ({ page }) => {
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  const executions: Array<Record<string, unknown>> = [];
+  await page.route("**/google-workspace/users/delete", async (route) => {
+    executions.push(route.request().postDataJSON() ?? {});
+    if (executions.length === 1) {
+      return route.fulfill({
+        status: 409,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: { code: "google_api_error", message: "Google rejected the deletion." } })
+      });
+    }
+    return route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        operation: "user_delete",
+        target_google_id: "user-fictional",
+        primary_email: "alex@northstar.example.invalid",
+        outcome: "deleted",
+        message: "Google accepted the deletion request."
+      })
+    });
+  });
+
+  await page.goto("/directory/users/lookup");
+  await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
+  await page.getByRole("button", { name: "Look up user" }).click();
+  await page.getByRole("button", { name: "Delete user" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete Google Workspace user" });
+  await dialog.getByLabel("Approved reason").selectOption("offboarding");
+  await dialog.getByRole("checkbox", { name: /required data was transferred/ }).check();
+  const review = async () => {
+    await dialog.getByLabel("Your WGASuite password").fill("fictional-local-auth-marker");
+    await dialog.getByRole("button", { name: "Reauthenticate and review deletion" }).click();
+    await expect(dialog.getByText("One no-retry deletion")).toBeVisible();
+  };
+  const typed = dialog.getByLabel(/Type “DELETE alex@northstar\.example\.invalid”/);
+  const confirm = dialog.getByRole("button", { name: "Delete account once" });
+
+  await review();
+  await typed.fill("DELETE alex@northstar.example.invalid");
+  await confirm.click();
+  await expect(dialog.getByText("Google rejected the deletion.")).toBeVisible();
+
+  await review();
+  await expect(typed).toHaveValue("");
+  await expect(confirm).toBeDisabled();
+  await typed.fill("DELETE alex@northstar.example.invalid");
+  await confirm.click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Deletion accepted")).toBeVisible();
+  expect(executions).toHaveLength(2);
+  expect(executions.every((payload) => payload.typed_confirmation === "DELETE alex@northstar.example.invalid")).toBe(true);
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect(page.getByText("Deletion accepted")).toHaveCount(0);
+  await expectHealthyPage(page);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
 test("customer administrators see deleted users but no restore action", async ({ page }) => {
   await authenticate(page);
   const api = await installApiHarness(page, { role: "customer_admin" });
@@ -561,6 +694,17 @@ test("customer administrators see deleted users but no restore action", async ({
   await expectHealthyPage(page);
   expect(api.calls.some((call) => /\/users\/undelete/.test(call.path))).toBe(false);
 });
+
+for (const role of ["customer_user"] as const) {
+  test(`${role} cannot open the customer-admin Deleted users page`, async ({ page }) => {
+    await authenticate(page);
+    const api = await installApiHarness(page, { role });
+    await page.goto("/directory/users/deleted");
+    await expect(page.getByRole("heading", { name: "Access unavailable" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /Deleted users/ })).toHaveCount(0);
+    expect(api.calls.some((call) => /\/users\/deleted\/list$/.test(call.path))).toBe(false);
+  });
+}
 
 test("user alias add and remove previews are accessible, responsive and remain read-only", async ({ page }, testInfo) => {
   const consoleErrors: string[] = [];

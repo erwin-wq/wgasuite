@@ -124,4 +124,48 @@ describe("App URL routing", () => {
     expect(await screen.findByRole("heading", { level: 1, name: "Workspace overview" })).toBeVisible();
     expect(screen.queryByText("Access unavailable")).not.toBeInTheDocument();
   });
+  for (const role of ["customer_user", "platform_support"] as const) {
+    it(`hides the customer-admin Deleted users route from ${role}`, async () => {
+      api.getCurrentUser.mockResolvedValue({
+        id: "user-3",
+        email: "limited@example.test",
+        full_name: "Limited Operator",
+        role,
+        is_active: true,
+        created_at: "2026-11-14T08:00:00Z",
+        customer_memberships: role === "customer_user"
+          ? [{ customer_id: "customer-1", customer_name: "Example Customer", role: "customer_user", is_active: true }]
+          : []
+      });
+
+      render(<MemoryRouter initialEntries={["/directory/users/deleted"]}><App /></MemoryRouter>);
+
+      expect(await screen.findByRole("heading", { name: "Access unavailable" })).toBeVisible();
+      expect(screen.queryByRole("link", { name: /Deleted users/ })).not.toBeInTheDocument();
+      // The operator-level user directory stays available to the same role.
+      expect(screen.getAllByRole("link", { name: /^Users$/ }).length).toBeGreaterThan(0);
+    });
+  }
+
+  it("shows the Deleted users route to an active customer administrator", async () => {
+    api.getCurrentUser.mockResolvedValue({
+      id: "user-4",
+      email: "customer-admin@example.test",
+      full_name: "Customer Admin",
+      role: "customer_user",
+      is_active: true,
+      created_at: "2026-11-14T08:00:00Z",
+      customer_memberships: [{
+        customer_id: "customer-1",
+        customer_name: "Example Customer",
+        role: "customer_admin",
+        is_active: true
+      }]
+    });
+
+    render(<MemoryRouter initialEntries={["/directory/users/deleted"]}><App /></MemoryRouter>);
+
+    expect(await screen.findByRole("heading", { level: 1, name: "Deleted users" })).toBeVisible();
+    expect(screen.getAllByRole("link", { name: /Deleted users/ }).length).toBeGreaterThan(0);
+  });
 });

@@ -721,10 +721,12 @@ function App() {
       if (routeId === "organizations") return canViewAdministration;
       const route = appRoutes[routeId];
       if (route.access === "tenant-operator") return canOperateConnector;
+      if (route.access === "tenant-admin") return canManageConnectorCredentials;
       if (route.access === "tenant") return canReadSelectedCustomer;
       return true;
     },
     [
+      canManageConnectorCredentials,
       canOperateConnector,
       canReadSelectedCustomer,
       canViewAdministration,
@@ -753,27 +755,32 @@ function App() {
     setTenantEpoch((current) => current + 1);
   }
 
-  function canAccessOrganization(organization: Organization, requireOperation: boolean) {
-    if (currentUser?.role === "platform_admin" || currentUser?.role === "platform_support") {
-      return true;
-    }
+  function canAccessOrganization(
+    organization: Organization,
+    level: "read" | "operate" | "admin"
+  ) {
+    if (currentUser?.role === "platform_admin") return true;
+    if (currentUser?.role === "platform_support") return level !== "admin";
     return currentUser?.customer_memberships.some(
       (membership) =>
         membership.customer_id === organization.customer_id &&
         membership.is_active &&
-        (!requireOperation ||
+        (level === "read" ||
           membership.role === "customer_admin" ||
-          membership.role === "customer_user")
+          (level === "operate" && membership.role === "customer_user"))
     ) ?? false;
   }
 
   function requiresSafeFallback(organization: Organization | undefined) {
     if (!organization) return currentRoute.access !== "authenticated";
     if (currentRoute.access === "tenant-operator") {
-      return !canAccessOrganization(organization, true);
+      return !canAccessOrganization(organization, "operate");
+    }
+    if (currentRoute.access === "tenant-admin") {
+      return !canAccessOrganization(organization, "admin");
     }
     if (currentRoute.access === "tenant") {
-      return !canAccessOrganization(organization, false);
+      return !canAccessOrganization(organization, "read");
     }
     return false;
   }
@@ -1626,7 +1633,7 @@ function App() {
                   organizationId={selectedOrganizationId}
                   organizationName={selectedOrganization?.name ?? null}
                   connectorConfig={googleWorkspaceConnectorConfig}
-                  canSearch={canOperateConnector}
+                  canSearch={canManageConnectorCredentials}
                   renderRowAction={canRestoreDeletedUsers ? (deletedUser, actions) => (
                     <UserRestore
                       organizationId={selectedOrganizationId}

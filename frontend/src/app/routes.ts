@@ -33,7 +33,15 @@ export type AppRouteId =
   | "platform";
 
 export type NavigationGroup = "workspace" | "directory" | "gmail" | "settings" | "administration";
-export type RouteAccess = "authenticated" | "tenant" | "tenant-operator" | "administration" | "platform";
+// "tenant-admin" mirrors the backend's customer-administrator requirement (platform_admin or an
+// active customer_admin membership); "tenant-operator" also admits customer users and support.
+export type RouteAccess =
+  | "authenticated"
+  | "tenant"
+  | "tenant-operator"
+  | "tenant-admin"
+  | "administration"
+  | "platform";
 
 export interface AppRouteDefinition {
   id: AppRouteId;
@@ -90,7 +98,7 @@ export const appRoutes = {
     breadcrumb: ["Directory", "Users", "Deleted"],
     group: "directory",
     icon: UserRoundX,
-    access: "tenant-operator"
+    access: "tenant-admin"
   },
   groups: {
     id: "groups",

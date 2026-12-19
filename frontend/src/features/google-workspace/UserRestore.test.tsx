@@ -247,6 +247,60 @@ describe("UserRestore", () => {
     expect(screen.getByRole("button", { name: "Close without retrying" })).toBeInTheDocument();
   });
 
+  it("allows a confirmed retry after a failed restore with a fresh, empty confirmation", async () => {
+    vi.mocked(executeGoogleWorkspaceUserUndelete)
+      .mockRejectedValueOnce(new ApiError("rejected", 400, "google_api_error"))
+      .mockResolvedValueOnce({
+        operation: "user_undelete",
+        target_google_id: deleted.id,
+        primary_email: deleted.primary_email,
+        org_unit_path: "/Returners",
+        outcome: "restore_accepted",
+        message: "Google accepted the restore request for the account.",
+        former_administrator: "none"
+      });
+    const user = userEvent.setup();
+    const { props } = renderRestore();
+    await prepare(user);
+    await user.type(screen.getByLabelText(/Type “RESTORE/), "RESTORE casey@example.test");
+    await user.click(screen.getByRole("button", { name: "Restore account once" }));
+    expect(await screen.findByText("rejected")).toBeInTheDocument();
+    expect(screen.queryByText("One no-retry restore request")).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Your WGASuite password"), "local-auth-secret-marker");
+    await user.click(screen.getByRole("button", { name: "Reauthenticate and review restore" }));
+    await screen.findByText("One no-retry restore request");
+    const confirmation = screen.getByLabelText(/Type “RESTORE/);
+    expect(confirmation).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Restore account once" })).toBeDisabled();
+    await user.type(confirmation, "RESTORE casey@example.test");
+    await user.click(screen.getByRole("button", { name: "Restore account once" }));
+
+    await waitFor(() =>
+      expect(props.onRestored).toHaveBeenCalledWith("Google accepted the restore request for the account.")
+    );
+    expect(executeGoogleWorkspaceUserUndelete).toHaveBeenCalledTimes(2);
+    expect(previewGoogleWorkspaceUserUndelete).toHaveBeenCalledTimes(2);
+  });
+
+  it("clears the typed restore confirmation when an expired preview is discarded", async () => {
+    vi.mocked(previewGoogleWorkspaceUserUndelete)
+      .mockResolvedValueOnce({ ...preview, expires_at: "2000-01-01T00:00:00Z" })
+      .mockResolvedValueOnce(preview);
+    const user = userEvent.setup();
+    renderRestore();
+    await prepare(user);
+    await user.type(screen.getByLabelText(/Type “RESTORE/), "RESTORE casey@example.test");
+    await user.click(screen.getByRole("button", { name: "Restore account once" }));
+    expect(await screen.findByText(/protected preview expired/)).toBeInTheDocument();
+    expect(executeGoogleWorkspaceUserUndelete).not.toHaveBeenCalled();
+
+    await user.type(screen.getByLabelText("Your WGASuite password"), "local-auth-secret-marker");
+    await user.click(screen.getByRole("button", { name: "Reauthenticate and review restore" }));
+    await screen.findByText("One no-retry restore request");
+    expect(screen.getByLabelText(/Type “RESTORE/)).toHaveValue("");
+  });
+
   it("explains the super-administrator requirement", async () => {
     vi.mocked(reauthenticateGoogleWorkspaceUserUndelete).mockRejectedValue(
       new ApiError("forbidden", 403, "google_user_undelete_super_admin_required")

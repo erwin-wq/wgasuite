@@ -162,6 +162,12 @@ export function UserRestore({ organizationId, user, canMutate, onRestored }: Use
     inFlight.current = false;
   }
 
+  function discardPreview() {
+    // A typed confirmation belongs to exactly one preview; never carry it to the next one.
+    setPreview(null);
+    setTypedConfirmation("");
+  }
+
   useEffect(() => {
     requestGeneration.current += 1;
     controller.current?.abort();
@@ -237,7 +243,10 @@ export function UserRestore({ organizationId, user, canMutate, onRestored }: Use
         },
         nextController.signal
       );
-      if (requestGeneration.current === generation) setPreview(result);
+      if (requestGeneration.current === generation) {
+        setTypedConfirmation("");
+        setPreview(result);
+      }
     } catch (requestError) {
       if (!nextController.signal.aborted && requestGeneration.current === generation) {
         setError(restoreError(requestError));
@@ -254,7 +263,7 @@ export function UserRestore({ organizationId, user, canMutate, onRestored }: Use
     if (!preview || !reason || busy || inFlight.current) return;
     if (typedConfirmation !== preview.typed_confirmation) return;
     if (Date.parse(preview.expires_at) <= Date.now()) {
-      setPreview(null);
+      discardPreview();
       setError("The protected preview expired. Close this dialog and review a new restore.");
       return;
     }
@@ -301,14 +310,16 @@ export function UserRestore({ organizationId, user, canMutate, onRestored }: Use
         } catch (reconciliationError) {
           if (requestGeneration.current === generation) {
             setError(restoreError(reconciliationError));
-            setPreview(null);
+            discardPreview();
           }
         }
       } else {
         setError(restoreError(requestError));
-        setPreview(null);
+        discardPreview();
       }
     } finally {
+      // Release the same-tick lock even after a failure so a new review can be confirmed.
+      inFlight.current = false;
       if (requestGeneration.current === generation) {
         setBusy(false);
         controller.current = null;

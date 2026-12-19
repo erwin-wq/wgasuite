@@ -188,6 +188,7 @@ export function UserLookup({
     setQuery("");
     setResult(null);
     setError(null);
+    setNotice(null);
     setIsLoading(false);
     searchInput.current?.focus();
   }
@@ -197,6 +198,7 @@ export function UserLookup({
     const normalizedQuery = query.trim().toLowerCase();
     if (!EMAIL_PATTERN.test(normalizedQuery)) {
       setResult(null);
+      setNotice(null);
       setError("Enter a valid full email address.");
       return;
     }
@@ -256,7 +258,7 @@ export function UserLookup({
                 {isLoading ? null : <Search aria-hidden="true" />}
                 {isLoading ? "Searching" : "Look up user"}
               </Button>
-              <Button type="button" variant="secondary" onClick={clearLookup} disabled={!query && !result && !error}>
+              <Button type="button" variant="secondary" onClick={clearLookup} disabled={!query && !result && !error && !notice}>
                 <X aria-hidden="true" /> Clear
               </Button>
             </div>

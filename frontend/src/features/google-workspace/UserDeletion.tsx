@@ -115,6 +115,12 @@ export function UserDeletion({ organizationId, user, canMutate, onDeleted }: Use
     inFlight.current = false;
   }
 
+  function discardPreview() {
+    // A typed confirmation belongs to exactly one preview; never carry it to the next one.
+    setPreview(null);
+    setTypedConfirmation("");
+  }
+
   useEffect(() => {
     requestGeneration.current += 1;
     controller.current?.abort();
@@ -163,7 +169,10 @@ export function UserDeletion({ organizationId, user, canMutate, onDeleted }: Use
         },
         nextController.signal
       );
-      if (requestGeneration.current === generation) setPreview(result);
+      if (requestGeneration.current === generation) {
+        setTypedConfirmation("");
+        setPreview(result);
+      }
     } catch (requestError) {
       if (!nextController.signal.aborted && requestGeneration.current === generation) {
         setError(deletionError(requestError));
@@ -180,7 +189,7 @@ export function UserDeletion({ organizationId, user, canMutate, onDeleted }: Use
     if (!preview || !reason || busy || inFlight.current) return;
     if (typedConfirmation !== preview.typed_confirmation) return;
     if (Date.parse(preview.expires_at) <= Date.now()) {
-      setPreview(null);
+      discardPreview();
       setError("The protected preview expired. Close this dialog and review a new deletion.");
       return;
     }
@@ -223,14 +232,16 @@ export function UserDeletion({ organizationId, user, canMutate, onDeleted }: Use
         } catch (reconciliationError) {
           if (requestGeneration.current === generation) {
             setError(deletionError(reconciliationError));
-            setPreview(null);
+            discardPreview();
           }
         }
       } else {
         setError(deletionError(requestError));
-        setPreview(null);
+        discardPreview();
       }
     } finally {
+      // Release the same-tick lock even after a failure so a new review can be confirmed.
+      inFlight.current = false;
       if (requestGeneration.current === generation) {
         setBusy(false);
         controller.current = null;
@@ -244,8 +255,9 @@ export function UserDeletion({ organizationId, user, canMutate, onDeleted }: Use
     <section className="user-lifecycle-danger" aria-labelledby="user-delete-heading">
       <h5 id="user-delete-heading">Danger zone</h5>
       <p className="user-lifecycle-note">
-        Deletion is separate from suspension and requires its own approval. Restoring is a separate,
-        super-administrator workflow on the Deleted users page.
+        Deletion is separate from suspension and requires its own approval. Restoring is a separate
+        workflow on the Deleted users page that requires the WGASuite platform administrator role
+        and a Google super administrator.
       </p>
       <Button
         ref={trigger}

@@ -802,6 +802,8 @@ export function reauthenticateGoogleWorkspaceUserDelete(
     {
       method: "POST",
       body: JSON.stringify({ target_google_id: targetGoogleId, password }),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
       signal
     }
   );
@@ -819,7 +821,13 @@ export function previewGoogleWorkspaceUserDelete(
 ): Promise<GoogleWorkspaceUserDeletePreview> {
   return request<GoogleWorkspaceUserDeletePreview>(
     `/api/v1/organizations/${organizationId}/google-workspace/users/delete/preview`,
-    { method: "POST", body: JSON.stringify(payload), signal }
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
   );
 }
 
@@ -865,6 +873,8 @@ export function reauthenticateGoogleWorkspaceUserUndelete(
     {
       method: "POST",
       body: JSON.stringify({ ...target, password }),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
       signal
     }
   );
@@ -884,7 +894,13 @@ export function previewGoogleWorkspaceUserUndelete(
 ): Promise<GoogleWorkspaceUserUndeletePreview> {
   return request<GoogleWorkspaceUserUndeletePreview>(
     `/api/v1/organizations/${organizationId}/google-workspace/users/undelete/preview`,
-    { method: "POST", body: JSON.stringify(payload), signal }
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
   );
 }
 
