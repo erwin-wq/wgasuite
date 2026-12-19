@@ -38,6 +38,11 @@ DELETED_USER_FIELDS = (
     "isAdmin,isDelegatedAdmin),nextPageToken"
 )
 MAX_EXACT_MATCHES = 10
+# Fallback when Google does not honour ``query`` together with ``showDeleted``: page through the
+# customer's deleted-user listing and match by immutable ID. Bounded so a single lookup never
+# turns into an unbounded crawl; hitting the cap fails closed instead of reporting "not deleted".
+FALLBACK_PAGE_SIZE = 500
+MAX_FALLBACK_PAGES = 10
 
 
 @dataclass(frozen=True)
@@ -111,10 +116,14 @@ class GoogleWorkspaceDeletedUsers:
         request_timeout_seconds: float | None = None,
         now: datetime | None = None,
     ) -> GoogleWorkspaceDeletedUser | None:
-        """Resolve one deleted user by immutable ID, narrowed by its last primary address.
+        """Resolve one deleted user by immutable ID.
 
-        The address only narrows Google's deleted-user query; the immutable ID decides the
-        match. ``None`` means the account is not in Google's deleted-user inventory.
+        The last primary address first narrows Google's deleted-user query. The immutable ID
+        decides the match: if the narrowed query does not return the ID (Google may ignore
+        ``query`` with ``showDeleted``, or cap results), WGASuite pages through the customer's
+        deleted listing for at most ``MAX_FALLBACK_PAGES`` pages. ``None`` means the account is
+        not in Google's deleted-user inventory; an exhausted page cap raises
+        ``GOOGLE_DELETED_USER_LOOKUP_INCOMPLETE`` rather than reporting "not deleted".
         """
 
         email = primary_email.strip().casefold()
@@ -136,6 +145,38 @@ class GoogleWorkspaceDeletedUsers:
             request_timeout_seconds=request_timeout_seconds,
         )
         users, _ = self._to_users(response, google_customer_id, now=now)
+        match = self._match_by_id(users, user_id, email)
+        if match is not None:
+            return match
+        page_token: str | None = None
+        for _page in range(MAX_FALLBACK_PAGES):
+            arguments = {
+                "customer": google_customer_id,
+                "showDeleted": "true",
+                "maxResults": FALLBACK_PAGE_SIZE,
+                "fields": DELETED_USER_FIELDS,
+            }
+            if page_token:
+                arguments["pageToken"] = page_token
+            response = self._list(
+                actor,
+                organization_id,
+                arguments,
+                paging=False,
+                request_timeout_seconds=request_timeout_seconds,
+            )
+            users, page_token = self._to_users(response, google_customer_id, now=now)
+            match = self._match_by_id(users, user_id, email)
+            if match is not None:
+                return match
+            if page_token is None:
+                return None
+        raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_DELETED_USER_LOOKUP_INCOMPLETE)
+
+    @staticmethod
+    def _match_by_id(
+        users: list[GoogleWorkspaceDeletedUser], user_id: str, email: str
+    ) -> GoogleWorkspaceDeletedUser | None:
         matches = [user for user in users if user.id == user_id]
         if len(matches) > 1:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH)
@@ -219,7 +260,12 @@ class GoogleWorkspaceDeletedUsers:
         primary_email = value.get("primaryEmail")
         if not isinstance(google_id, str) or not google_id or not isinstance(primary_email, str):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_API_ERROR)
-        if value.get("customerId") != customer_id:
+        # Every listing is requested with ``customer=<verified customer ID>`` through the tenant's
+        # own delegated credentials, so Google already scopes the records to that customer. A
+        # record that omits ``customerId`` is therefore accepted; one that reports a *different*
+        # customer is still a tenant mismatch and fails the whole response closed.
+        reported_customer = value.get("customerId")
+        if reported_customer is not None and reported_customer != customer_id:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH)
         name = value.get("name") if isinstance(value.get("name"), dict) else {}
         deletion_time = cls._optional_datetime(value.get("deletionTime"))

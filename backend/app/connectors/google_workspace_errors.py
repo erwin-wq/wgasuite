@@ -185,6 +185,14 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GOOGLE_USER_UNDELETE_RECONCILIATION_NOT_AVAILABLE = (
         "google_user_undelete_reconciliation_not_available"
     )
+    GOOGLE_USER_UNDELETE_DELETE_UNRESOLVED = "google_user_undelete_delete_unresolved"
+    GOOGLE_DELETED_USER_LOOKUP_INCOMPLETE = "google_deleted_user_lookup_incomplete"
+    GOOGLE_USER_MUTATION_RESOLUTION_NOT_AVAILABLE = (
+        "google_user_mutation_resolution_not_available"
+    )
+    GOOGLE_USER_MUTATION_RESOLUTION_PLATFORM_ADMIN_REQUIRED = (
+        "google_user_mutation_resolution_platform_admin_required"
+    )
     GMAIL_API_UNAVAILABLE = "gmail_api_unavailable"
     GMAIL_SCOPE_MISSING = "gmail_scope_missing"
     GMAIL_MAILBOX_NOT_CONFIGURED = "gmail_mailbox_not_configured"
@@ -576,6 +584,22 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_RECONCILIATION_NOT_AVAILABLE: (
         "This user restore is not eligible for the requested read-only reconciliation."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_DELETE_UNRESOLVED: (
+        "A WGASuite deletion of this account is still pending, executing or has an unknown "
+        "outcome. Finish or reconcile that deletion before restoring the account."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_DELETED_USER_LOOKUP_INCOMPLETE: (
+        "Google's deleted-user inventory is larger than WGASuite's bounded lookup can page "
+        "through, so the account could not be resolved safely. No change was made."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_MUTATION_RESOLUTION_NOT_AVAILABLE: (
+        "No unresolved delete, restore or password confirmation with this correlation ID exists "
+        "for this tenant, or it is still inside its execution lease."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_MUTATION_RESOLUTION_PLATFORM_ADMIN_REQUIRED: (
+        "Only a WGASuite platform administrator can resolve another administrator's unresolved "
+        "user change."
     ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_INPUT_INVALID: (
         "The requested user profile change contains an unsupported or invalid value."

@@ -15,7 +15,9 @@ from app.connectors.google_workspace_credentials import DIRECTORY_USER_READONLY_
 from app.connectors.google_workspace_errors import GoogleWorkspaceError, GoogleWorkspaceErrorCode
 from app.models import AuditEvent
 from app.services.google_workspace_deleted_users import (
+    FALLBACK_PAGE_SIZE,
     GOOGLE_RESTORE_WINDOW,
+    MAX_FALLBACK_PAGES,
     GoogleWorkspaceDeletedUser,
     GoogleWorkspaceDeletedUserInventory,
     GoogleWorkspaceDeletedUsers,
@@ -213,7 +215,8 @@ def test_exact_deleted_user_resolution_is_decided_by_immutable_id(db_session: Se
     other = deleted_record(id="deleted-other")
     inventory, factory = service(
         db_session,
-        [{"users": [other, deleted_record()]}, {"users": [other]}],
+        # Second lookup: the narrowed query misses the ID, so one fallback page is read.
+        [{"users": [other, deleted_record()]}, {"users": [other]}, {"users": [other]}],
     )
 
     found = inventory.find_deleted_user(
@@ -237,6 +240,103 @@ def test_exact_deleted_user_resolution_is_decided_by_immutable_id(db_session: Se
     assert missing is None
     assert factory.used[0].calls[0]["kwargs"]["query"] == "email='former@example.com'"
     assert factory.used[0].calls[0]["kwargs"]["showDeleted"] == "true"
+    fallback = factory.used[2].calls[0]["kwargs"]
+    assert "query" not in fallback
+    assert fallback["maxResults"] == FALLBACK_PAGE_SIZE
+    assert fallback["showDeleted"] == "true"
+    assert fallback["customer"] == "C-google-1"
+
+
+def test_lookup_pages_the_deleted_listing_when_google_ignores_the_query(
+    db_session: Session,
+) -> None:
+    """More than ten deleted users and an ignored query must not produce a false "not deleted"."""
+
+    connector, actor = create_connector(db_session)
+    others = [deleted_record(id=f"deleted-other-{index}") for index in range(10)]
+    inventory, factory = service(
+        db_session,
+        [
+            {"users": others},  # query ignored: the first ten unrelated deleted users
+            {"users": others, "nextPageToken": "page-2"},
+            {"users": [deleted_record(customerId=None)]},  # tenant-scoped, customerId omitted
+        ],
+    )
+
+    found = inventory.find_deleted_user(
+        actor=actor,
+        organization_id=connector.organization_id,
+        google_customer_id="C-google-1",
+        user_id="deleted-1",
+        primary_email="former@example.com",
+        now=NOW,
+    )
+
+    assert found is not None and found.id == "deleted-1"
+    assert factory.used[2].calls[0]["kwargs"]["pageToken"] == "page-2"
+    assert all(
+        call["execute_kwargs"] == {"num_retries": 0}
+        for client in factory.used
+        for call in client.calls
+    )
+    assert all(client.closed for client in factory.used)
+
+
+def test_lookup_fails_closed_when_the_fallback_page_cap_is_reached(db_session: Session) -> None:
+    connector, actor = create_connector(db_session)
+    other = deleted_record(id="deleted-other")
+    inventory, factory = service(
+        db_session,
+        [{"users": []}]
+        + [{"users": [other], "nextPageToken": f"p{index}"} for index in range(MAX_FALLBACK_PAGES)],
+    )
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        inventory.find_deleted_user(
+            actor=actor,
+            organization_id=connector.organization_id,
+            google_customer_id="C-google-1",
+            user_id="deleted-1",
+            primary_email="former@example.com",
+        )
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_DELETED_USER_LOOKUP_INCOMPLETE
+    assert len(factory.used) == 1 + MAX_FALLBACK_PAGES
+
+
+def test_fallback_lookup_still_rejects_a_record_of_another_customer(
+    db_session: Session,
+) -> None:
+    connector, actor = create_connector(db_session)
+    inventory, _ = service(
+        db_session, [{"users": []}, {"users": [deleted_record(customerId="C-other")]}]
+    )
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        inventory.find_deleted_user(
+            actor=actor,
+            organization_id=connector.organization_id,
+            google_customer_id="C-google-1",
+            user_id="deleted-1",
+            primary_email="former@example.com",
+        )
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH
+
+
+def test_inventory_accepts_a_tenant_scoped_record_without_customer_id(
+    db_session: Session,
+) -> None:
+    connector, actor = create_connector(db_session)
+    record = deleted_record()
+    del record["customerId"]
+    inventory, _ = service(db_session, [{"users": [record, deleted_record(id="deleted-2")]}])
+
+    result = inventory.list_deleted_users(
+        actor=actor, organization_id=connector.organization_id, page_size=25, page_token=None
+    )
+
+    assert [user.id for user in result.users] == ["deleted-1", "deleted-2"]
 
 
 def test_duplicate_immutable_id_in_deleted_inventory_fails_closed(db_session: Session) -> None:
