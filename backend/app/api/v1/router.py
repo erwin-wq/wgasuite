@@ -342,6 +342,7 @@ from app.services.google_workspace_user_orgunit import (
     GoogleWorkspaceUserOrgUnitService,
     UserOrgUnitMutationAmbiguousError,
     UserOrgUnitReconciliationError,
+    move_admin_coverage_audit_metadata,
 )
 from app.services.google_workspace_user_password import (
     GoogleWorkspaceUserPasswordService,
@@ -6240,6 +6241,7 @@ def preview_google_workspace_user_orgunit_move(
             {
                 "source_org_unit_path": result.source_org_unit_path,
                 "destination_org_unit_path": result.destination_org_unit_path,
+                **move_admin_coverage_audit_metadata(result.admin_coverage),
             }
         ),
     )
