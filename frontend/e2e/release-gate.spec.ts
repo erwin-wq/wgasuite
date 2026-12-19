@@ -1372,4 +1372,67 @@ test("license removal requires reauthentication and typed confirmation and is ac
   expect(api.rejectedWrites).toEqual([]);
   expect(api.calls.some((call) => call.path.endsWith("/licenses/changes/execute"))).toBe(false);
   expect(api.calls.filter((call) => call.path.endsWith("/licenses/changes/reauthenticate")).length).toBe(1);
+
+test("user OU move preview shows the admin coverage change accessibly without executing", async ({ page }, testInfo) => {
+  test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover the move preview.");
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await page.route("**/google-workspace/users/orgunit/preview", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      headers: { "cache-control": "no-store" },
+      body: JSON.stringify({
+        organization_id: "org-fictional",
+        customer_id: "customer-fictional",
+        target_google_id: "user-fictional",
+        target_primary_email: "alex@northstar.example.invalid",
+        source_org_unit_path: "/Engineering",
+        destination_org_unit_id: "id:root",
+        destination_org_unit_path: "/",
+        confirmation_token: "fictional-confirmation-token-0123456789abcdef",
+        expires_at: new Date(Date.now() + 300_000).toISOString(),
+        effect: "Applicable Google Workspace services and policies may change.",
+        admin_coverage: {
+          status: "complete",
+          unavailable_reason: null,
+          gained: [],
+          lost: [{
+            assignment_id: "fictional-assignment-2",
+            role_id: "fictional-role-2",
+            role_name: "Fictional Engineering Help Desk",
+            is_super_admin_role: false,
+            assignee_type: "GROUP",
+            assigned_to: "fictional-group-id",
+            org_unit_id: "engineering",
+            org_unit_path: "/Engineering"
+          }],
+          unchanged: [],
+          customer_scope_assignment_count: 2
+        }
+      })
+    });
+  });
+
+  await page.goto("/directory/users/lookup");
+  await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
+  await page.getByRole("button", { name: "Look up user" }).click();
+  await page.getByRole("button", { name: "Move to Organizational Unit" }).click();
+  const dialog = page.getByRole("dialog", { name: /Move alex@northstar/ });
+  await dialog.getByRole("treeitem", { name: /Northstar Workspace/ }).click();
+  await dialog.getByRole("button", { name: "Review move" }).click();
+  const coverage = dialog.getByRole("region", { name: "Admin coverage change" });
+  await expect(coverage.getByRole("heading", { name: "Lose administrative scope (1)" })).toBeVisible();
+  await expect(coverage.getByText("Fictional Engineering Help Desk")).toBeVisible();
+  await expect(coverage.getByText("Customer-wide assignments (unchanged by a move): 2.", { exact: false })).toBeVisible();
+  const accessibility = await new AxeBuilder({ page })
+    .include(".ou-move-dialog")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+  expect(api.calls.some((call) => call.path.endsWith("/users/orgunit"))).toBe(false);
 });

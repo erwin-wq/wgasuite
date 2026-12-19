@@ -21,6 +21,41 @@ data model; WGASuite is the current product name.
 - Mock-tested only (backend, PostgreSQL constraints/concurrency, vitest, Playwright/axe). No live
   license write was performed; live acceptance is planned on a dedicated synthetic test user only.
 
+## 2026-12-19 — DIR-003.6 follow-up: admin-coverage change in the user OU move preview
+
+- The guarded single-user OU move preview now shows which OU-scoped admin role assignments gain,
+  lose or keep scope over the user (current OU chain versus destination chain), with role name,
+  assignee type/ID and scope path, plus the customer-wide count. It reuses the DIR-003.6 hierarchy
+  and role-inventory reads with existing read-only scopes; no new scope.
+- Decision: the coverage is informational and **not** part of the confirmation bindings. Role
+  assignments change independently of WGASuite and are not written by the move; binding them would
+  only let unrelated role churn or a failing role read block a move. Any failure of the read
+  (missing role-management scope, Google error) yields "Admin coverage unavailable" with the error
+  code; the preview and confirmation still work.
+- Audit metadata carries counts and status only; the response stays `no-store`. Mock-tested
+  (backend unit and endpoint tests, vitest, Playwright axe); live check pending.
+
+## 2026-12-19 — Faster per-user license lookup (LIC-001.1 follow-up)
+
+- The per-user lookup now sends its `licenseAssignments.get` calls as License Manager batch
+  requests in two phases (first SKU per product, then the remaining SKUs of available products):
+  2 HTTP round trips instead of 70 for the full catalogue. Quota use, budgets, customer
+  verification, assignment verification, audit and response shape are unchanged.
+- Per-item 429/5xx/timeouts now leave only that SKU unchecked (explicit incomplete state) instead
+  of failing the whole lookup; scope, API-enablement and unknown errors still fail closed. Nothing
+  is retried. A thread pool and customer-wide listing were rejected (see
+  `docs/LIC-001_LICENSING.md`). Mock-tested, including the real googleapiclient batch path against
+  an offline HTTP stub; live timing still to be confirmed.
+
+## 2026-12-19 — Unique token id for access tokens
+
+- Access tokens now carry a random `jti`. Previously two logins of the same user within the same
+  second produced identical tokens and therefore the same session binding, so parallel sessions
+  could share high-impact reauthentication grants and guarded-mutation confirmations.
+- Decoding requires a `jti`. With an 8-hour token lifetime, tokens issued before this change are
+  simply rejected and users log in again; no transition window. There is still no server-side
+  logout/revocation list; a future one can key on `jti`.
+
 ## 2026-12-19 — Live read-only acceptance of LIC-001.1 and DIR-003.6
 
 - The owner added `https://www.googleapis.com/auth/apps.licensing` to the DWD client and enabled the

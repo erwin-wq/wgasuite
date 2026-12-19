@@ -328,4 +328,58 @@ describe("UserOrgUnitMove", () => {
     expect(screen.queryByRole("button", { name: /confirm move/i })).not.toBeInTheDocument();
     expect(executeGoogleWorkspaceUserOrgUnitMove).not.toHaveBeenCalled();
   });
+
+  it("shows the admin coverage change in the preview without blocking confirmation", async () => {
+    vi.mocked(previewGoogleWorkspaceUserOrgUnitMove).mockResolvedValue({
+      organization_id: "organization-1",
+      customer_id: "customer-1",
+      target_google_id: "user-1",
+      target_primary_email: "person@example.test",
+      source_org_unit_path: "/",
+      destination_org_unit_id: "id:engineering",
+      destination_org_unit_path: "/Engineering",
+      confirmation_token: "confirmation-token-12345678901234567890",
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      effect: "Applicable services and policies may change.",
+      admin_coverage: {
+        status: "complete",
+        unavailable_reason: null,
+        gained: [
+          {
+            assignment_id: "301",
+            role_id: "12",
+            role_name: "Help Desk Admin",
+            is_super_admin_role: false,
+            assignee_type: "USER",
+            assigned_to: "100000000000000000301",
+            org_unit_id: "engineering",
+            org_unit_path: "/Engineering"
+          }
+        ],
+        lost: [],
+        unchanged: [],
+        customer_scope_assignment_count: 1
+      }
+    });
+    render(
+      <UserOrgUnitMove
+        organizationId="organization-1"
+        connectorConfig={connector}
+        user={user}
+        canMutate
+        onRefresh={vi.fn()}
+      />
+    );
+    const operator = userEvent.setup();
+    await operator.click(screen.getByRole("button", { name: /move to organizational unit/i }));
+    await operator.click(await screen.findByRole("treeitem", { name: /engineering/i }));
+    await operator.click(screen.getByRole("button", { name: /review move/i }));
+
+    const coverage = await screen.findByRole("region", { name: "Admin coverage change" });
+    expect(coverage).toHaveTextContent("Help Desk Admin");
+    expect(coverage).toHaveTextContent("Gain administrative scope (1)");
+    expect(coverage).toHaveTextContent("Customer-wide assignments (unchanged by a move): 1.");
+    await operator.click(screen.getByRole("checkbox"));
+    expect(screen.getByRole("button", { name: /confirm move/i })).toBeEnabled();
+  });
 });

@@ -315,6 +315,28 @@ export interface GoogleWorkspaceUserOrgUnitMovePreview {
   confirmation_token: string;
   expires_at: string;
   effect: string;
+  /** DIR-003.6 follow-up: informational only; not part of the confirmation. */
+  admin_coverage?: GoogleWorkspaceUserOrgUnitMoveAdminCoverage | null;
+}
+
+export interface GoogleWorkspaceUserOrgUnitMoveCoverageAssignment {
+  assignment_id: string;
+  role_id: string;
+  role_name: string | null;
+  is_super_admin_role: boolean;
+  assignee_type: string;
+  assigned_to: string;
+  org_unit_id: string;
+  org_unit_path: string;
+}
+
+export interface GoogleWorkspaceUserOrgUnitMoveAdminCoverage {
+  status: "complete" | "unavailable";
+  unavailable_reason: string | null;
+  gained: GoogleWorkspaceUserOrgUnitMoveCoverageAssignment[];
+  lost: GoogleWorkspaceUserOrgUnitMoveCoverageAssignment[];
+  unchanged: GoogleWorkspaceUserOrgUnitMoveCoverageAssignment[];
+  customer_scope_assignment_count: number;
 }
 
 export interface GoogleWorkspaceUserOrgUnitMoveResult {

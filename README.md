@@ -349,15 +349,15 @@ The **Licenses** tool (LIC-001.1) reads Google's Enterprise License Manager API 
 `https://www.googleapis.com/auth/apps.licensing` scope, isolated in its own scope set. Google offers
 no read-only licensing scope, so WGASuite enforces read-only use in code: it only calls
 `licenseAssignments.listForProduct` (tenant summary, aggregate counts only) and
-`licenseAssignments.get` (one verified user, by immutable ID), with `num_retries=0`, bounded page,
-request and time budgets, and an explicit incomplete state. Products the tenant does not have are
+`licenseAssignments.get` (one verified user, by immutable ID, sent as batch requests), without
+retries, with bounded page, request and time budgets and an explicit incomplete state. Products the tenant does not have are
 shown as not available; a missing DWD grant is shown as a scope message. Nothing is persisted.
 Guarded single-user license assignment, reassignment within one product and removal (LIC-001.2)
 use a separate, customer-administrator-gated write client and the mutation-safety kernel: one
 `licenseAssignments.insert`, `patch` or `delete` per confirmation, `num_retries=0`, and only for
 reviewed per-user SKUs. Remove and reassign also need SKU-bound WGASuite reauthentication and a
 typed confirmation. Bulk, CSV, selectors and SKU synchronization are not implemented. See
-[LIC-001 licensing](docs/LIC-001_LICENSING.md). Mock-tested only.
+[LIC-001 licensing](docs/LIC-001_LICENSING.md). License reads were live read-only verified on 2026-12-19; the write flows are mock-tested only.
 
 See [Google Workspace connector](docs/GOOGLE_WORKSPACE_CONNECTOR.md) for setup, scope,
 security and live-verification instructions, and [mutation safety](docs/MUTATION_SAFETY.md) for the
