@@ -167,6 +167,12 @@ export function UserPasswordManagement({
     setCopied(false);
   }
 
+  // Typed confirmation is bound to one preview; never carry it into a replacement preview.
+  function discardPreview() {
+    setPreview(null);
+    setTypedConfirmation("");
+  }
+
   function clearAll() {
     setOperation(null);
     setReason("");
@@ -247,7 +253,10 @@ export function UserPasswordManagement({
         },
         nextController.signal
       );
-      if (requestGeneration.current === generation) setPreview(result);
+      if (requestGeneration.current === generation) {
+        setTypedConfirmation("");
+        setPreview(result);
+      }
     } catch (requestError) {
       if (!nextController.signal.aborted && requestGeneration.current === generation) {
         setError(passwordError(requestError));
@@ -264,7 +273,7 @@ export function UserPasswordManagement({
     if (!preview || !reason || busy || typedConfirmation !== preview.typed_confirmation) return;
     if (Date.parse(preview.expires_at) <= Date.now()) {
       clearSecrets();
-      setPreview(null);
+      discardPreview();
       setError("The protected preview expired. Close this dialog and review a new operation.");
       return;
     }
@@ -329,12 +338,12 @@ export function UserPasswordManagement({
         } catch (reconciliationError) {
           if (requestGeneration.current === generation) {
             setError(passwordError(reconciliationError));
-            setPreview(null);
+            discardPreview();
           }
         }
       } else {
         setError(passwordError(requestError));
-        setPreview(null);
+        discardPreview();
       }
     } finally {
       if (requestGeneration.current === generation) {

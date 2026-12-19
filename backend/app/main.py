@@ -1,12 +1,19 @@
-from fastapi import FastAPI, status
+from fastapi import FastAPI, Request, status
 from fastapi.encoders import jsonable_encoder
+from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, PlainTextResponse, Response
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1.router import api_router
 from app.api.v1.user_lifecycle import user_lifecycle_router
 from app.core.config import get_settings
+
+# Error responses can carry tenant identifiers, correlation IDs or reauthentication state.
+# Successful sensitive routes opt into no-store explicitly; every error response gets it here
+# because raised HTTPExceptions drop headers set on the route's Response object.
+NO_STORE_HEADERS = {"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"}
 
 
 def create_app() -> FastAPI:
@@ -41,7 +48,24 @@ def create_app() -> FastAPI:
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             content={"detail": jsonable_encoder(details)},
-            headers={"Cache-Control": "no-store, max-age=0", "Pragma": "no-cache"},
+            headers=NO_STORE_HEADERS,
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def no_store_http_exception_handler(
+        request: Request, error: StarletteHTTPException
+    ) -> Response:
+        response = await http_exception_handler(request, error)
+        response.headers.update(NO_STORE_HEADERS)
+        return response
+
+    @app.exception_handler(Exception)
+    async def no_store_server_error_handler(_request: Request, _error: Exception) -> Response:
+        # Same body and status as Starlette's default production 500 response.
+        return PlainTextResponse(
+            "Internal Server Error",
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            headers=NO_STORE_HEADERS,
         )
 
     @app.get("/health", tags=["system"])

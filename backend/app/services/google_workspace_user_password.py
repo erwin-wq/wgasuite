@@ -9,7 +9,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from googleapiclient.errors import HttpError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -410,6 +410,10 @@ class GoogleWorkspaceUserPasswordService:
         confirmation = self._unknown_confirmation(
             actor, organization_id, confirmation_token, reason, change_password_at_next_login
         )
+        # A row left in ``executing`` (for example after a worker crash mid-write) has an
+        # unknown outcome. Move it to ``unknown`` atomically so it can be acknowledged or
+        # reconciled instead of blocking every workflow for the target indefinitely.
+        self._mark_executing_unknown(confirmation.id)
         if confirmation.operation == "password_reset":
             return PasswordReconciliationResult(
                 operation="password_reset",
@@ -436,9 +440,22 @@ class GoogleWorkspaceUserPasswordService:
             )
             observed = self._current_flag(target)
             if observed == change_password_at_next_login:
-                mark_confirmation_reconciled(
+                if not mark_confirmation_reconciled(
                     self.db, GoogleWorkspaceUserUpdateConfirmation, confirmation.id
-                )
+                ):
+                    # Another request finalized or changed the row; do not claim a result.
+                    return PasswordReconciliationResult(
+                        operation="password_change_required",
+                        status="unknown",
+                        target_google_id=confirmation.target_google_id,
+                        observed_change_password_at_next_login=observed,
+                        attempts=attempts,
+                        correlation_id=str(confirmation.id),
+                        message=(
+                            "The confirmation is no longer awaiting reconciliation. "
+                            "Do not retry automatically."
+                        ),
+                    )
                 return PasswordReconciliationResult(
                     operation="password_change_required",
                     status="observed_unattributed",
@@ -652,6 +669,17 @@ class GoogleWorkspaceUserPasswordService:
                 GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_RECONCILIATION_NOT_AVAILABLE
             )
         return confirmation
+
+    def _mark_executing_unknown(self, confirmation_id: UUID) -> None:
+        self.db.execute(
+            update(GoogleWorkspaceUserUpdateConfirmation)
+            .where(
+                GoogleWorkspaceUserUpdateConfirmation.id == confirmation_id,
+                GoogleWorkspaceUserUpdateConfirmation.status == "executing",
+            )
+            .values(status="unknown")
+        )
+        self.db.commit()
 
     def _validate_bound_state(
         self,
