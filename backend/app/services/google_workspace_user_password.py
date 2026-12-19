@@ -42,6 +42,7 @@ from app.services.google_workspace_mutation_safety import (
     mark_confirmation_reconciled,
     set_confirmation_status,
 )
+from app.services.google_workspace_privilege_preflight import require_customer_privileges
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
 from app.services.google_workspace_user_update import GoogleWorkspaceUserUpdateService
 from app.services.passwords import verify_password
@@ -548,9 +549,6 @@ class GoogleWorkspaceUserPasswordService:
             organization_id=organization_id,
             email=connector.admin_subject_email,
         )
-        inventory = self.user_updates.admin_roles.list_user_assignments(
-            actor=actor, organization_id=organization_id, user_id=administrator.id
-        )
         required = {
             "USERS_FORCE_PASSWORD_CHANGE",
             "USERS_RETRIEVE",
@@ -558,17 +556,14 @@ class GoogleWorkspaceUserPasswordService:
         }
         if operation == "password_reset":
             required.add("USERS_RESET_PASSWORD")
-        granted: set[str] = set()
-        for assignment in inventory.assignments:
-            if assignment.assignment.scope_type != "CUSTOMER" or assignment.role is None:
-                continue
-            if assignment.role.is_super_admin_role:
-                granted.update(required)
-            granted.update(privilege.privilege_name for privilege in assignment.role.privileges)
-        if not required.issubset(granted):
-            raise GoogleWorkspaceError(
-                GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_PRIVILEGE_REQUIRED
-            )
+        require_customer_privileges(
+            self.user_updates.admin_roles,
+            actor=actor,
+            organization_id=organization_id,
+            administrator_id=administrator.id,
+            required=required,
+            error_code=GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_PRIVILEGE_REQUIRED,
+        )
         return organization, connector, target
 
     def _consume_reauthentication(

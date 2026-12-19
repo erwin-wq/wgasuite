@@ -26,13 +26,16 @@ from app.models import (
     Organization,
     User,
 )
+from app.services.google_workspace_admin_roles import GoogleWorkspaceAdminRoles
 from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    bound_connector_is_current,
     confirmation_blocks_new_preview,
     confirmation_is_expired,
     confirmation_token_digest,
+    connector_session_binding_matches,
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
@@ -46,6 +49,11 @@ from app.services.google_workspace_orgunits import (
     OrganizationalUnitHierarchy,
     OrganizationalUnitTreeNode,
     is_workspace_guests_organizational_unit_or_descendant,
+)
+from app.services.google_workspace_privilege_preflight import (
+    ORGUNIT_CREATE_PRIVILEGES,
+    UserRoleAssignmentReader,
+    require_customer_privileges,
 )
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookup
 
@@ -131,17 +139,26 @@ class GoogleWorkspaceOrgUnitCreationService:
         client_factory: GoogleWorkspaceClientFactory,
         user_lookup: GoogleWorkspaceUserLookup,
         orgunits: GoogleWorkspaceOrganizationalUnits,
+        admin_roles: UserRoleAssignmentReader | None = None,
     ) -> None:
         self.db = db
         self.client_factory = client_factory
         self.user_lookup = user_lookup
         self.orgunits = orgunits
+        # Without role evidence the privilege preflight fails closed.
+        self.admin_roles = admin_roles
 
     @classmethod
     def from_settings(cls, db: Session) -> GoogleWorkspaceOrgUnitCreationService:
         factory = GoogleWorkspaceClientFactory.from_settings(db)
         lookup = GoogleWorkspaceUserLookup(factory)
-        return cls(db, factory, lookup, GoogleWorkspaceOrganizationalUnits(db, factory, lookup))
+        return cls(
+            db,
+            factory,
+            lookup,
+            GoogleWorkspaceOrganizationalUnits(db, factory, lookup),
+            GoogleWorkspaceAdminRoles(db, factory, lookup),
+        )
 
     def preview_creation(
         self,
@@ -151,6 +168,7 @@ class GoogleWorkspaceOrgUnitCreationService:
         parent_org_unit_id: str,
         name: str,
         description: str | None,
+        session_binding: str,
     ) -> OrgUnitCreatePreview:
         normalized_name, normalized_description = self._validate_input(name, description)
         organization, connector, google_customer_id, parent, hierarchy = self._resolve(
@@ -175,6 +193,8 @@ class GoogleWorkspaceOrgUnitCreationService:
         values = {
             "customer_id": organization.customer_id,
             "connector_config_id": connector.id,
+            "connector_config_revision": connector.connection_config_revision,
+            "session_binding_digest": session_binding,
             "actor_user_id": actor.id,
             "google_customer_id": google_customer_id,
             "parent_org_unit_id": parent.id,
@@ -219,7 +239,12 @@ class GoogleWorkspaceOrgUnitCreationService:
         )
 
     def execute_creation(
-        self, *, actor: User, organization_id: UUID, confirmation_token: str
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        confirmation_token: str,
+        session_binding: str,
     ) -> OrgUnitCreateResult:
         digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
@@ -246,6 +271,9 @@ class GoogleWorkspaceOrgUnitCreationService:
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CREATE_CONFIRMATION_EXPIRED,
                 confirmation.expected_path,
             )
+        # Connector id/revision and bearer-session bindings are re-validated from the database
+        # before any Google client is constructed; legacy unbound rows are refused here.
+        self._require_local_bindings(confirmation, organization_id, session_binding)
         try:
             organization, connector, google_customer_id, parent, hierarchy = self._resolve(
                 actor, organization_id, confirmation.parent_org_unit_id
@@ -258,7 +286,14 @@ class GoogleWorkspaceOrgUnitCreationService:
             raise
         if (
             organization.customer_id != confirmation.customer_id
-            or connector.id != confirmation.connector_config_id
+            or not connector_session_binding_matches(
+                bound_connector_id=confirmation.connector_config_id,
+                bound_revision=confirmation.connector_config_revision,
+                bound_session=confirmation.session_binding_digest,
+                connector_id=connector.id,
+                connector_revision=connector.connection_config_revision,
+                session_binding=session_binding,
+            )
             or google_customer_id != confirmation.google_customer_id
             or parent.id != confirmation.parent_org_unit_id
             or parent.path != confirmation.parent_path
@@ -326,6 +361,34 @@ class GoogleWorkspaceOrgUnitCreationService:
         self.db.commit()
         return OrgUnitCreateResult(created, "created", f"{created.path} was created.")
 
+    def _require_local_bindings(
+        self,
+        confirmation: GoogleWorkspaceOrgUnitCreationConfirmation,
+        organization_id: UUID,
+        session_binding: str,
+    ) -> None:
+        connector = self.db.scalar(
+            select(ConnectorConfig).where(
+                ConnectorConfig.organization_id == organization_id,
+                ConnectorConfig.connector_type == "google_workspace",
+            )
+        )
+        if connector is None or not connector_session_binding_matches(
+            bound_connector_id=confirmation.connector_config_id,
+            bound_revision=confirmation.connector_config_revision,
+            bound_session=confirmation.session_binding_digest,
+            connector_id=connector.id,
+            connector_revision=connector.connection_config_revision,
+            session_binding=session_binding,
+        ):
+            set_confirmation_status(
+                self.db, GoogleWorkspaceOrgUnitCreationConfirmation, confirmation.id, "rejected"
+            )
+            raise OrgUnitCreateError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CREATE_STATE_CHANGED,
+                confirmation.expected_path,
+            )
+
     def _resolve(
         self, actor: User, organization_id: UUID, parent_id: str
     ) -> tuple[Organization, ConnectorConfig, str, OrganizationalUnit, OrganizationalUnitHierarchy]:
@@ -346,6 +409,14 @@ class GoogleWorkspaceOrgUnitCreationService:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED)
         admin = self.user_lookup.lookup(
             actor=actor, organization_id=organization_id, email=connector.admin_subject_email
+        )
+        require_customer_privileges(
+            self.admin_roles,
+            actor=actor,
+            organization_id=organization_id,
+            administrator_id=admin.id,
+            required=ORGUNIT_CREATE_PRIVILEGES,
+            error_code=GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_PRIVILEGE_REQUIRED,
         )
         parent = self.orgunits.get_organizational_unit(
             actor=actor, organization_id=organization_id, org_unit_id=parent_id
@@ -530,6 +601,15 @@ class GoogleWorkspaceOrgUnitCreationReconciliationService:
         ):
             raise OrgUnitCreateReconciliationError(
                 GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED,
+                confirmation.id,
+                0,
+                confirmation.expected_path,
+            )
+        if not bound_connector_is_current(
+            self.db, organization_id, confirmation.connector_config_id
+        ):
+            raise OrgUnitCreateReconciliationError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CREATE_RECONCILIATION_NOT_AVAILABLE,
                 confirmation.id,
                 0,
                 confirmation.expected_path,

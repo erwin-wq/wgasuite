@@ -52,6 +52,7 @@ from app.services.google_workspace_mutation_safety import (
     issue_confirmation,
     set_confirmation_status,
 )
+from app.services.google_workspace_privilege_preflight import require_customer_privileges
 from app.services.google_workspace_user_lifecycle import (
     DELETE_REAUTH_PURPOSE,
     authorize_locally,
@@ -59,7 +60,6 @@ from app.services.google_workspace_user_lifecycle import (
     confirmation_is_unresolved,
     consume_reauthentication_grant,
     finalize_unresolved_confirmation,
-    granted_customer_privileges,
     issue_reauthentication_grant,
 )
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
@@ -440,14 +440,14 @@ class GoogleWorkspaceUserDeleteService:
         administrator = self.user_updates.user_lookup.lookup(
             actor=actor, organization_id=organization_id, email=connector.admin_subject_email
         )
-        inventory = self.user_updates.admin_roles.list_user_assignments(
-            actor=actor, organization_id=organization_id, user_id=administrator.id
+        require_customer_privileges(
+            self.user_updates.admin_roles,
+            actor=actor,
+            organization_id=organization_id,
+            administrator_id=administrator.id,
+            required=REQUIRED_PRIVILEGES,
+            error_code=GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_PRIVILEGE_REQUIRED,
         )
-        granted, _ = granted_customer_privileges(inventory, REQUIRED_PRIVILEGES)
-        if not REQUIRED_PRIVILEGES.issubset(granted):
-            raise GoogleWorkspaceError(
-                GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_PRIVILEGE_REQUIRED
-            )
         return organization, connector, target
 
     def _pending_confirmation(

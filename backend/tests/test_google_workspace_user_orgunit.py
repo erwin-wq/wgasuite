@@ -29,6 +29,7 @@ from app.services.google_workspace_user_orgunit import (
     UserOrgUnitMovePreview,
     UserOrgUnitMutationAmbiguousError,
 )
+from tests.orgunit_write_fakes import SESSION, FakeAdminRoles
 from tests.test_customer_data_scoping import (
     add_membership,
     add_user,
@@ -176,6 +177,7 @@ def service(
         factory,  # type: ignore[arg-type]
         FakeLookup(lookup_result("admin@example.com", "admin-1", admin=True)),  # type: ignore[arg-type]
         orgunits,  # type: ignore[arg-type]
+        FakeAdminRoles(),
     )
     return result, factory, connector, actor, orgunits
 
@@ -197,12 +199,14 @@ def test_move_uses_immutable_id_minimal_payload_and_exactly_one_write(
     )
     preview = move.preview_move(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         user_id="user-1",
         destination_org_unit_id=target_unit.id,
     )
     result = move.execute_move(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         confirmation_token=preview.confirmation_token,
     )
@@ -236,6 +240,7 @@ def test_preview_hashes_confirmation_and_rejects_same_ou(db_session: Session) ->
     with pytest.raises(GoogleWorkspaceError) as same:
         move.preview_move(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             user_id="user-1",
             destination_org_unit_id="id:root",
@@ -245,6 +250,7 @@ def test_preview_hashes_confirmation_and_rejects_same_ou(db_session: Session) ->
     move, _, connector, actor, _ = service(db_session, user_response("/"))
     preview = move.preview_move(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         user_id="user-1",
         destination_org_unit_id="id:engineering",
@@ -263,6 +269,7 @@ def test_privileged_or_restricted_user_is_rejected(db_session: Session, field: s
     with pytest.raises(GoogleWorkspaceError) as rejected:
         move.preview_move(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             user_id="user-1",
             destination_org_unit_id="id:engineering",
@@ -294,6 +301,7 @@ def test_guest_or_unknown_guest_status_is_rejected_without_write(
     with pytest.raises(GoogleWorkspaceError) as rejected:
         move.preview_move(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             user_id="user-1",
             destination_org_unit_id="id:engineering",
@@ -321,6 +329,7 @@ def test_workspace_guests_destination_is_rejected_exactly_without_write(
     with pytest.raises(GoogleWorkspaceError) as rejected:
         move.preview_move(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             user_id="user-1",
             destination_org_unit_id=protected.id,
@@ -338,6 +347,7 @@ def test_similarly_named_ordinary_destination_remains_eligible(db_session: Sessi
 
     preview = move.preview_move(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         user_id="user-1",
         destination_org_unit_id=ordinary.id,
@@ -357,6 +367,7 @@ def test_stale_source_or_destination_rejects_without_write(
     )
     preview = move.preview_move(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         user_id="user-1",
         destination_org_unit_id="id:engineering",
@@ -366,6 +377,7 @@ def test_stale_source_or_destination_rejects_without_write(
     with pytest.raises(GoogleWorkspaceError) as stale:
         move.execute_move(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -381,6 +393,7 @@ def test_destination_becoming_workspace_guests_is_rejected_during_execution(
     )
     preview = move.preview_move(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         user_id="user-1",
         destination_org_unit_id="id:engineering",
@@ -397,6 +410,7 @@ def test_destination_becoming_workspace_guests_is_rejected_during_execution(
     with pytest.raises(GoogleWorkspaceError) as rejected:
         move.execute_move(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -414,6 +428,7 @@ def test_missing_or_deleted_destination_is_rejected_without_write(db_session: Se
     with pytest.raises(GoogleWorkspaceError) as rejected:
         move.preview_move(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             user_id="user-1",
             destination_org_unit_id="id:deleted",
@@ -429,6 +444,7 @@ def test_expired_and_replayed_confirmation_never_duplicate_write(db_session: Ses
     )
     preview = move.preview_move(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         user_id="user-1",
         destination_org_unit_id="id:engineering",
@@ -440,6 +456,7 @@ def test_expired_and_replayed_confirmation_never_duplicate_write(db_session: Ses
     with pytest.raises(GoogleWorkspaceError) as expired:
         move.execute_move(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -452,12 +469,14 @@ def test_consumed_confirmation_cannot_be_replayed(db_session: Session) -> None:
     )
     preview = move.preview_move(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         user_id="user-1",
         destination_org_unit_id="id:engineering",
     )
     move.execute_move(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         confirmation_token=preview.confirmation_token,
     )
@@ -465,6 +484,7 @@ def test_consumed_confirmation_cannot_be_replayed(db_session: Session) -> None:
     with pytest.raises(GoogleWorkspaceError) as replayed:
         move.execute_move(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -487,6 +507,7 @@ def test_cross_tenant_target_is_rejected_before_preview(db_session: Session) -> 
     with pytest.raises(GoogleWorkspaceError) as rejected:
         move.preview_move(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             user_id="user-1",
             destination_org_unit_id="id:engineering",
@@ -506,6 +527,7 @@ def test_timeout_is_ambiguous_and_reconciliation_is_read_only(db_session: Sessio
     )
     preview = move.preview_move(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         user_id="user-1",
         destination_org_unit_id="id:engineering",
@@ -513,6 +535,7 @@ def test_timeout_is_ambiguous_and_reconciliation_is_read_only(db_session: Sessio
     with pytest.raises(UserOrgUnitMutationAmbiguousError):
         move.execute_move(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -549,6 +572,7 @@ def test_write_errors_are_safe_and_never_retried(
     )
     preview = move.preview_move(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         user_id="user-1",
         destination_org_unit_id="id:engineering",
@@ -556,6 +580,7 @@ def test_write_errors_are_safe_and_never_retried(
     with pytest.raises(GoogleWorkspaceError) as result:
         move.execute_move(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -574,6 +599,7 @@ def test_missing_write_scope_is_reported_without_retry(db_session: Session) -> N
     )
     preview = move.preview_move(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         user_id="user-1",
         destination_org_unit_id="id:engineering",
@@ -582,6 +608,7 @@ def test_missing_write_scope_is_reported_without_retry(db_session: Session) -> N
     with pytest.raises(GoogleWorkspaceError) as rejected:
         move.execute_move(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )

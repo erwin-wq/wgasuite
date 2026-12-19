@@ -7,13 +7,13 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import sessionmaker
 
 from app.connectors.google_workspace_errors import GoogleWorkspaceError, GoogleWorkspaceErrorCode
 from app.db.base import Base
-from app.models import GoogleWorkspaceGroupMembershipConfirmation, User
+from app.models import ConnectorConfig, GoogleWorkspaceGroupMembershipConfirmation, User
 from app.services.google_workspace_group_member_role import (
     GoogleWorkspaceGroupMemberRoleService,
 )
@@ -292,6 +292,7 @@ def test_postgres_concurrent_role_change_and_remove_send_at_most_one_write() -> 
                 actor=current,
                 organization_id=organization_id,
                 operation="remove",
+                session_binding="session",
                 group_email="team@primary.example",
                 member_email="person@primary.example",
             ).confirmation_token
@@ -325,6 +326,7 @@ def test_postgres_concurrent_role_change_and_remove_send_at_most_one_write() -> 
                             actor=current,
                             organization_id=organization_id,
                             operation="remove",
+                            session_binding="session",
                             confirmation_token=remove_token,
                         )
                 except GoogleWorkspaceError as error:
@@ -347,6 +349,91 @@ def test_postgres_concurrent_role_change_and_remove_send_at_most_one_write() -> 
                 )
             )
         assert statuses == ["rejected", "unknown"]
+    finally:
+        Base.metadata.drop_all(engine)
+        engine.dispose()
+
+
+class _ReconfigureDuringListing(FakeDirectoryClient):
+    """Commits a connector revision bump from another connection during the execute listing."""
+
+    def __init__(self, session_local, organization_id) -> None:  # type: ignore[no-untyped-def]
+        super().__init__({"members": []})
+        self.session_local = session_local
+        self.organization_id = organization_id
+
+    def members(self):  # type: ignore[no-untyped-def]
+        with self.session_local() as other:
+            other.execute(
+                update(ConnectorConfig)
+                .where(ConnectorConfig.organization_id == self.organization_id)
+                .values(
+                    connection_config_revision=ConnectorConfig.connection_config_revision + 1
+                )
+            )
+            other.commit()
+        return super().members()
+
+
+def test_postgres_add_rejects_reconfiguration_committed_by_another_connection() -> None:
+    """CORE-003 binding: the pre-consume re-read sees another transaction's revision bump."""
+
+    assert POSTGRES_TEST_URL is not None
+    engine = create_engine(POSTGRES_TEST_URL, pool_pre_ping=True)
+    session_local = sessionmaker(bind=engine, expire_on_commit=False)
+    Base.metadata.create_all(engine)
+    try:
+        with session_local() as db:
+            connector, actor = _create_connector(db)
+            connector.admin_subject_email = "admin@example.com"
+            organization_id = connector.organization_id
+            actor_id = actor.id
+            db.commit()
+
+        write = FakeDirectoryClient(member_response())
+        with session_local() as db:
+            current = db.get(User, actor_id)
+            assert current is not None
+            service = _service(
+                db,
+                [
+                    group_resolution_client(),
+                    FakeDirectoryClient({"members": []}),
+                    group_resolution_client(),
+                    _ReconfigureDuringListing(session_local, organization_id),
+                    write,
+                ],
+            )
+            token = service.groups.preview_change(
+                actor=current,
+                organization_id=organization_id,
+                operation="add",
+                session_binding="session",
+                group_email="team@primary.example",
+                member_email="person@primary.example",
+            ).confirmation_token
+            with pytest.raises(GoogleWorkspaceError) as raised:
+                service.groups.execute_change(
+                    actor=current,
+                    organization_id=organization_id,
+                    operation="add",
+                    session_binding="session",
+                    confirmation_token=token,
+                )
+
+        assert raised.value.code == GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID
+        assert write.calls == []
+        with session_local() as db:
+            row = db.scalar(
+                select(GoogleWorkspaceGroupMembershipConfirmation).where(
+                    GoogleWorkspaceGroupMembershipConfirmation.organization_id
+                    == organization_id
+                )
+            )
+        assert row is not None
+        assert row.status == "rejected"
+        assert row.consumed_at is None
+        assert row.connector_config_revision == 1
     finally:
         Base.metadata.drop_all(engine)
         engine.dispose()

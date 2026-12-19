@@ -100,6 +100,9 @@ function errorMessage(error: unknown): string {
   ) {
     return "The user or destination changed, or the confirmation expired. Refresh and review again.";
   }
+  if (error.code === "google_orgunit_privilege_required") {
+    return "The delegated administrator's verified Google role does not include updating users. Assign the Users update privilege at customer scope, then try again.";
+  }
   if (error.code === "google_orgunit_unchanged") {
     return "Select a different Organizational Unit.";
   }

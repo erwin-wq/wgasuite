@@ -443,16 +443,28 @@ customer and OU identities, present the exact change, and issue a five-minute co
 secret is returned once while only its SHA-256 digest is persisted. Execution atomically consumes
 that confirmation and revalidates tenant, connector, immutable identities and the previewed state.
 
+Since DIR-003.5 the confirmation is also bound to the connector ID, its
+`connection_config_revision` and the exact bearer session. Execution re-checks these bindings from
+the database before any Google client is built; a connection change, another session or a legacy
+confirmation issued before revision `0032` is `rejected` with the family's state-changed error and
+no Google write. Both previews and executions also require verified customer-scoped privileges of
+the delegated administrator (creation: `ORGANIZATION_UNITS_CREATE`; description:
+`ORGANIZATION_UNITS_UPDATE`; both with `ORGANIZATION_UNITS_RETRIEVE`; a super-administrator role
+satisfies them) and fail closed with `google_orgunit_privilege_required`.
+
 Description updates also revalidate the target name, path, parent and current description, so a
 confirmation cannot overwrite a description changed after preview. Root and the Workspace Guests
-subtree are protected. Empty input explicitly clears a description; unchanged values and invalid
-control content are rejected. The sole Google write is:
+subtree are protected. Clearing a description is not supported: live tests showed Google accepting
+both `{"description": ""}` and `{"description": null}` without clearing the value, so an empty or
+whitespace-only description is refused at preview with
+`google_orgunit_description_clear_unsupported` before any Google request. Unchanged values and
+invalid control content are rejected. The sole Google write is:
 
 ```text
 Method:      orgunits.patch
 customerId:  verified customerId
 orgUnitPath: verified immutable orgUnitId
-Body:        {"description":"<validated value or empty string>"}
+Body:        {"description":"<validated non-empty value>"}
 Scope:       https://www.googleapis.com/auth/admin.directory.orgunit
 Retries:     0
 ```
@@ -843,11 +855,18 @@ recognized dynamic/special groups are read-only. If Google reports that a group 
 through Directory API, the operation returns `group_membership_unsupported` rather than trying a
 different API or broader scope.
 
-Both mutations require a five-minute, actor/organization/operation/group/user-bound confirmation.
-The server stores only a SHA-256 token digest, revalidates the canonical group, user and current
-direct relationship, then atomically consumes the confirmation before one write with
-`num_retries=0`. A timeout, network interruption or ambiguous Google 5xx never triggers another
-write. Reconciliation rebinds the original identities and performs at most four direct-member list
+Both mutations require a five-minute, actor/organization/operation/group/user-bound confirmation
+that is also bound to the WGASuite customer, the connector ID and `connection_config_revision`, the
+member's Google customer and the exact bearer session (keyed digest, never the token). The server
+stores only a SHA-256 token digest. Before any Google request it re-checks the connector, revision,
+customer and session bindings; a difference, or a legacy pending confirmation issued before these
+bindings existed, marks the confirmation `rejected` with `group_confirmation_invalid`. It then
+revalidates the canonical group, user, member customer and current direct relationship, re-reads
+the connector bindings under the membership lock and atomically consumes the confirmation before
+one write with `num_retries=0`. A timeout, network interruption or ambiguous Google 5xx never triggers another
+write. Reconciliation requires the bound connector ID and revision to be unchanged (the bearer session
+is not required, so a re-login can still observe an unknown outcome), rebinds the original
+identities and performs at most four direct-member list
 polls with the same 0/0.5/1/2-second backoff, five-second read timeout and 20-second overall ceiling.
 Presence verifies add state and absence verifies remove state; neither proves which request caused
 the observed state. The original failure audit remains separate from every reconciliation audit.

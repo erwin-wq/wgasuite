@@ -9,7 +9,6 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 from googleapiclient.errors import HttpError
-from googleapiclient.model import JsonModel
 from httplib2 import Response
 from pydantic import ValidationError
 from sqlalchemy import select
@@ -32,6 +31,7 @@ from app.services.google_workspace_orgunit_description import (
 )
 from app.services.google_workspace_orgunits import OrganizationalUnit
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
+from tests.orgunit_write_fakes import SESSION, FakeAdminRoles
 from tests.test_customer_data_scoping import (
     add_membership,
     add_user,
@@ -143,7 +143,7 @@ def service(
     orgunits = FakeOrgunits(target)
     factory = FakeFactory(FakeClient(write_response if write_response is not None else response()))
     result = GoogleWorkspaceOrgUnitDescriptionService(
-        db, factory, FakeLookup(), orgunits  # type: ignore[arg-type]
+        db, factory, FakeLookup(), orgunits, FakeAdminRoles()  # type: ignore[arg-type]
     )
     return result, factory, orgunits, connector, actor
 
@@ -154,12 +154,14 @@ def test_update_uses_immutable_id_minimal_body_and_exactly_one_nonretried_patch(
     description, factory, _, connector, actor = service(db_session)
     preview = description.preview_update(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         org_unit_id=TARGET.id,
         description="  Updated  ",
     )
     result = description.execute_update(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         confirmation_token=preview.confirmation_token,
     )
@@ -192,28 +194,26 @@ def test_update_uses_immutable_id_minimal_body_and_exactly_one_nonretried_patch(
     assert saved.token_digest != preview.confirmation_token
 
 
-def test_empty_description_clears_with_only_json_null_description_body(
-    db_session: Session,
+@pytest.mark.parametrize("value", ["", "   ", "\n\t  "])
+def test_empty_description_is_refused_at_preview_without_confirmation_or_write(
+    db_session: Session, value: str
 ) -> None:
-    description, factory, _, connector, actor = service(
-        db_session, write_response=response(None)
-    )
-    preview = description.preview_update(
-        actor=actor,
-        organization_id=connector.organization_id,
-        org_unit_id=TARGET.id,
-        description="   ",
-    )
-    assert preview.proposed_description is None
-    description.execute_update(
-        actor=actor,
-        organization_id=connector.organization_id,
-        confirmation_token=preview.confirmation_token,
-    )
-    body = factory.client.calls[0]["kwargs"]["body"]
-    assert body == {"description": None}
-    assert "description" in body
-    assert JsonModel().serialize(body) == '{"description": null}'
+    # DIR-003.4 live evidence: Google accepted {"description": ""} and {"description": null}
+    # without clearing the value, so a clear can only end as an unknown outcome. DIR-003.5
+    # refuses it before any Google request, confirmation or write.
+    description, factory, orgunits, connector, actor = service(db_session)
+    with pytest.raises(GoogleWorkspaceError) as error:
+        description.preview_update(
+            actor=actor,
+            session_binding=SESSION,
+            organization_id=connector.organization_id,
+            org_unit_id=TARGET.id,
+            description=value,
+        )
+    assert error.value.code == GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_CLEAR_UNSUPPORTED
+    assert db_session.scalar(select(GoogleWorkspaceOrgUnitDescriptionConfirmation)) is None
+    assert orgunits.calls == []
+    assert factory.calls == [] and factory.client.calls == []
 
 
 @pytest.mark.parametrize(
@@ -238,6 +238,7 @@ def test_noop_description_is_rejected_before_confirmation(
     with pytest.raises(GoogleWorkspaceError) as error:
         description.preview_update(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             org_unit_id=TARGET.id,
             description=value,
@@ -255,6 +256,7 @@ def test_invalid_description_is_rejected_before_google(
     with pytest.raises(GoogleWorkspaceError) as error:
         description.preview_update(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             org_unit_id=TARGET.id,
             description=value,
@@ -287,6 +289,7 @@ def test_root_and_workspace_guests_subtree_are_protected(
     with pytest.raises(GoogleWorkspaceError) as error:
         description.preview_update(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             org_unit_id=target.id,
             description="Updated",
@@ -309,6 +312,7 @@ def test_workspace_guests_name_false_positive_is_editable(db_session: Session) -
     description, _, _, connector, actor = service(db_session, target=target)
     preview = description.preview_update(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         org_unit_id=target.id,
         description="Updated",
@@ -329,6 +333,7 @@ def test_cross_tenant_actor_cannot_preview(db_session: Session) -> None:
     with pytest.raises(GoogleWorkspaceError) as error:
         description.preview_update(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             org_unit_id=TARGET.id,
             description="Updated",
@@ -350,6 +355,7 @@ def test_stale_description_or_path_rejects_without_write(
     description, factory, orgunits, connector, actor = service(db_session)
     preview = description.preview_update(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         org_unit_id=TARGET.id,
         description="Updated",
@@ -358,6 +364,7 @@ def test_stale_description_or_path_rejects_without_write(
     with pytest.raises(GoogleWorkspaceError) as error:
         description.execute_update(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -369,6 +376,7 @@ def test_confirmation_is_atomic_and_cannot_be_replayed(db_session: Session) -> N
     description, factory, _, connector, actor = service(db_session)
     preview = description.preview_update(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         org_unit_id=TARGET.id,
         description="Updated",
@@ -391,6 +399,7 @@ def test_confirmation_is_atomic_and_cannot_be_replayed(db_session: Session) -> N
     with pytest.raises(GoogleWorkspaceError) as error:
         description.execute_update(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -457,6 +466,7 @@ def test_google_errors_map_without_retry_or_duplicate_write(
     description, factory, _, connector, actor = service(db_session, write_response=write_error)
     preview = description.preview_update(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         org_unit_id=TARGET.id,
         description="Updated",
@@ -464,6 +474,7 @@ def test_google_errors_map_without_retry_or_duplicate_write(
     with pytest.raises(GoogleWorkspaceError) as error:
         description.execute_update(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -474,7 +485,7 @@ def test_google_errors_map_without_retry_or_duplicate_write(
     assert row is not None and row.status == confirmation_status
 
 
-def test_clear_response_with_original_description_stays_unknown_without_second_write(
+def test_unapplied_update_response_stays_unknown_without_second_write(
     db_session: Session,
 ) -> None:
     description, factory, _, connector, actor = service(
@@ -482,14 +493,16 @@ def test_clear_response_with_original_description_stays_unknown_without_second_w
     )
     preview = description.preview_update(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         org_unit_id=TARGET.id,
-        description="",
+        description="Updated",
     )
 
     with pytest.raises(OrgUnitDescriptionAmbiguousError) as error:
         description.execute_update(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -510,7 +523,7 @@ def test_clear_response_with_original_description_stays_unknown_without_second_w
     assert result.status == "unknown"
     assert row.status == "unknown"
     assert len(factory.client.calls) == 1
-    assert factory.client.calls[0]["kwargs"]["body"] == {"description": None}
+    assert factory.client.calls[0]["kwargs"]["body"] == {"description": "Updated"}
     assert factory.client.calls[0]["execute_kwargs"] == {"num_retries": 0}
 
 
@@ -521,6 +534,7 @@ def test_ambiguous_timeout_reconciles_read_only(db_session: Session) -> None:
     )
     preview = description.preview_update(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         org_unit_id=TARGET.id,
         description="Updated",
@@ -528,6 +542,7 @@ def test_ambiguous_timeout_reconciles_read_only(db_session: Session) -> None:
     with pytest.raises(OrgUnitDescriptionAmbiguousError):
         description.execute_update(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -550,6 +565,7 @@ def test_expired_confirmation_never_writes(db_session: Session) -> None:
     description, factory, _, connector, actor = service(db_session)
     preview = description.preview_update(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         org_unit_id=TARGET.id,
         description="Updated",
@@ -561,6 +577,7 @@ def test_expired_confirmation_never_writes(db_session: Session) -> None:
     with pytest.raises(GoogleWorkspaceError) as error:
         description.execute_update(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
