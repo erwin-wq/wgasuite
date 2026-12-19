@@ -2593,6 +2593,10 @@ ORGANIZATIONAL_UNIT_HTTP_STATUS = {
     ),
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CREATE_RECONCILIATION_EXPIRED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_UNCHANGED: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_CLEAR_UNSUPPORTED: (
+        status.HTTP_422_UNPROCESSABLE_CONTENT
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_PRIVILEGE_REQUIRED: status.HTTP_403_FORBIDDEN,
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_TARGET_PROTECTED: (
         status.HTTP_409_CONFLICT
     ),
@@ -3423,6 +3427,7 @@ def preview_google_workspace_organizational_unit_creation(
     payload: OrganizationalUnitCreatePreviewRequest,
     db: DbSession,
     current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
 ) -> OrganizationalUnitCreatePreviewRead:
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.orgunit.create_previewed"
@@ -3432,6 +3437,7 @@ def preview_google_workspace_organizational_unit_creation(
     try:
         result = GoogleWorkspaceOrgUnitCreationService.from_settings(db).preview_creation(
             actor=current_user,
+            session_binding=session_binding,
             organization_id=organization.id,
             parent_org_unit_id=payload.parent_org_unit_id,
             name=payload.name,
@@ -3452,6 +3458,7 @@ def preview_google_workspace_organizational_unit_creation(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_INVALID,
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_ALREADY_EXISTS,
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_PARENT_PROTECTED,
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_PRIVILEGE_REQUIRED,
             }
             else "failure",
             reason=error.code.value,
@@ -3484,6 +3491,7 @@ def create_google_workspace_organizational_unit(
     payload: OrganizationalUnitCreateRequest,
     db: DbSession,
     current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
 ) -> OrganizationalUnitCreateRead:
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.orgunit.created"
@@ -3493,6 +3501,7 @@ def create_google_workspace_organizational_unit(
     try:
         result = GoogleWorkspaceOrgUnitCreationService.from_settings(db).execute_creation(
             actor=current_user,
+            session_binding=session_binding,
             organization_id=organization.id,
             confirmation_token=payload.confirmation_token,
         )
@@ -3626,6 +3635,7 @@ def preview_google_workspace_organizational_unit_description(
     payload: OrganizationalUnitDescriptionPreviewRequest,
     db: DbSession,
     current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
 ) -> OrganizationalUnitDescriptionPreviewRead:
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.orgunit.description_update_previewed"
@@ -3635,6 +3645,7 @@ def preview_google_workspace_organizational_unit_description(
     try:
         result = GoogleWorkspaceOrgUnitDescriptionService.from_settings(db).preview_update(
             actor=current_user,
+            session_binding=session_binding,
             organization_id=organization.id,
             org_unit_id=payload.org_unit_id,
             description=payload.description,
@@ -3654,6 +3665,8 @@ def preview_google_workspace_organizational_unit_description(
                     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_INVALID,
                     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_UNCHANGED,
                     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_TARGET_PROTECTED,
+                    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_CLEAR_UNSUPPORTED,
+                    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_PRIVILEGE_REQUIRED,
                 }
                 else "failure"
             ),
@@ -3685,6 +3698,7 @@ def update_google_workspace_organizational_unit_description(
     payload: OrganizationalUnitDescriptionUpdateRequest,
     db: DbSession,
     current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
 ) -> OrganizationalUnitDescriptionUpdateRead:
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.orgunit.description_updated"
@@ -3694,6 +3708,7 @@ def update_google_workspace_organizational_unit_description(
     try:
         result = GoogleWorkspaceOrgUnitDescriptionService.from_settings(db).execute_update(
             actor=current_user,
+            session_binding=session_binding,
             organization_id=organization.id,
             confirmation_token=payload.confirmation_token,
         )
@@ -3933,6 +3948,7 @@ USER_STATUS_HTTP_STATUS = {
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CONFIRMATION_USED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_RECONCILIATION_NOT_AVAILABLE: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_RECONCILIATION_EXPIRED: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_PRIVILEGE_REQUIRED: status.HTTP_403_FORBIDDEN,
 }
 
 USER_CREATION_HTTP_STATUS = {
@@ -5693,6 +5709,7 @@ USER_STATUS_REJECTION_CODES = frozenset(
         GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CONFIRMATION_USED,
         GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_RECONCILIATION_NOT_AVAILABLE,
         GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_RECONCILIATION_EXPIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_PRIVILEGE_REQUIRED,
     }
 )
 
@@ -6035,6 +6052,7 @@ def preview_google_workspace_user_orgunit_move(
     payload: UserOrgUnitMovePreviewRequest,
     db: DbSession,
     current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
 ) -> UserOrgUnitMovePreviewRead:
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.orgunit_move_previewed"
@@ -6044,6 +6062,7 @@ def preview_google_workspace_user_orgunit_move(
     try:
         result = GoogleWorkspaceUserOrgUnitService.from_settings(db).preview_move(
             actor=current_user,
+            session_binding=session_binding,
             organization_id=organization.id,
             user_id=payload.user_id,
             destination_org_unit_id=payload.destination_org_unit_id,
@@ -6089,6 +6108,7 @@ def move_google_workspace_user_orgunit(
     payload: UserOrgUnitMoveRequest,
     db: DbSession,
     current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
 ) -> UserOrgUnitMoveRead:
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.orgunit_moved"
@@ -6098,6 +6118,7 @@ def move_google_workspace_user_orgunit(
     try:
         result = GoogleWorkspaceUserOrgUnitService.from_settings(db).execute_move(
             actor=current_user,
+            session_binding=session_binding,
             organization_id=organization.id,
             confirmation_token=payload.confirmation_token,
         )

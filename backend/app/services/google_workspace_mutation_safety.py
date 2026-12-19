@@ -100,6 +100,51 @@ def confirmation_blocks_new_preview(
     )
 
 
+def connector_session_binding_matches(
+    *,
+    bound_connector_id: UUID,
+    bound_revision: int | None,
+    bound_session: str | None,
+    connector_id: UUID,
+    connector_revision: int,
+    session_binding: str,
+) -> bool:
+    """Return whether a confirmation's connector and bearer-session bindings still hold.
+
+    A confirmation without a recorded revision or session binding (issued before the binding
+    existed) never matches, so a legacy approval can only be refused, never executed.
+    """
+
+    if bound_revision is None or not bound_session or not session_binding:
+        return False
+    return (
+        bound_connector_id == connector_id
+        and bound_revision == connector_revision
+        and secrets.compare_digest(bound_session, session_binding)
+    )
+
+
+def bound_connector_is_current(
+    db: Session, organization_id: UUID, connector_config_id: UUID
+) -> bool:
+    """Return whether the organization's Workspace connector is still the bound connector.
+
+    Read-only reconciliation only needs the same connector record (tenant identity is enforced
+    by the client factory and by each family's observation checks); a configuration revision
+    change must not strand an unknown outcome that can only be resolved by observation.
+    """
+
+    from app.models import ConnectorConfig  # Imported lazily to keep the kernel light.
+
+    current = db.scalar(
+        select(ConnectorConfig.id).where(
+            ConnectorConfig.organization_id == organization_id,
+            ConnectorConfig.connector_type == "google_workspace",
+        )
+    )
+    return current is not None and current == connector_config_id
+
+
 def confirmation_claim_is_active(
     status: str,
     expires_at: datetime,

@@ -30,15 +30,18 @@ from app.models import (
     Organization,
     User,
 )
+from app.services.google_workspace_admin_roles import GoogleWorkspaceAdminRoles
 from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
     acquire_mutation_claim_lock,
+    bound_connector_is_current,
     confirmation_blocks_new_preview,
     confirmation_is_expired,
     confirmation_token_digest,
     conflicting_user_mutation_exists,
+    connector_session_binding_matches,
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
@@ -49,6 +52,11 @@ from app.services.google_workspace_orgunits import (
     GoogleWorkspaceOrganizationalUnits,
     OrganizationalUnit,
     is_workspace_guests_organizational_unit,
+)
+from app.services.google_workspace_privilege_preflight import (
+    USER_ORGUNIT_MOVE_PRIVILEGES,
+    UserRoleAssignmentReader,
+    require_customer_privileges,
 )
 from app.services.google_workspace_user_lookup import (
     GoogleWorkspaceUserLookup,
@@ -147,17 +155,26 @@ class GoogleWorkspaceUserOrgUnitService:
         client_factory: GoogleWorkspaceClientFactory,
         user_lookup: GoogleWorkspaceUserLookup,
         orgunits: GoogleWorkspaceOrganizationalUnits,
+        admin_roles: UserRoleAssignmentReader | None = None,
     ) -> None:
         self.db = db
         self.client_factory = client_factory
         self.user_lookup = user_lookup
         self.orgunits = orgunits
+        # Without role evidence the privilege preflight fails closed.
+        self.admin_roles = admin_roles
 
     @classmethod
     def from_settings(cls, db: Session) -> GoogleWorkspaceUserOrgUnitService:
         factory = GoogleWorkspaceClientFactory.from_settings(db)
         lookup = GoogleWorkspaceUserLookup(factory)
-        return cls(db, factory, lookup, GoogleWorkspaceOrganizationalUnits(db, factory, lookup))
+        return cls(
+            db,
+            factory,
+            lookup,
+            GoogleWorkspaceOrganizationalUnits(db, factory, lookup),
+            GoogleWorkspaceAdminRoles(db, factory, lookup),
+        )
 
     def preview_move(
         self,
@@ -166,6 +183,7 @@ class GoogleWorkspaceUserOrgUnitService:
         organization_id: UUID,
         user_id: str,
         destination_org_unit_id: str,
+        session_binding: str,
     ) -> UserOrgUnitMovePreview:
         organization, connector, target, destination = self._resolve(
             actor, organization_id, user_id, destination_org_unit_id
@@ -199,6 +217,8 @@ class GoogleWorkspaceUserOrgUnitService:
         values = {
             "customer_id": organization.customer_id,
             "connector_config_id": connector.id,
+            "connector_config_revision": connector.connection_config_revision,
+            "session_binding_digest": session_binding,
             "actor_user_id": actor.id,
             "google_customer_id": target.customer_id,
             "target_primary_email": target.primary_email,
@@ -248,6 +268,7 @@ class GoogleWorkspaceUserOrgUnitService:
         actor: User,
         organization_id: UUID,
         confirmation_token: str,
+        session_binding: str,
     ) -> UserOrgUnitMoveResult:
         digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
@@ -274,6 +295,9 @@ class GoogleWorkspaceUserOrgUnitService:
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CONFIRMATION_EXPIRED,
                 confirmation.target_google_id,
             )
+        # Connector id/revision and bearer-session bindings are re-validated from the database
+        # before any Google client is constructed; legacy unbound rows are refused here.
+        self._require_local_bindings(confirmation, organization_id, session_binding)
         try:
             organization, connector, target, destination = self._resolve(
                 actor,
@@ -288,7 +312,14 @@ class GoogleWorkspaceUserOrgUnitService:
             raise
         if (
             organization.customer_id != confirmation.customer_id
-            or connector.id != confirmation.connector_config_id
+            or not connector_session_binding_matches(
+                bound_connector_id=confirmation.connector_config_id,
+                bound_revision=confirmation.connector_config_revision,
+                bound_session=confirmation.session_binding_digest,
+                connector_id=connector.id,
+                connector_revision=connector.connection_config_revision,
+                session_binding=session_binding,
+            )
             or target.customer_id != confirmation.google_customer_id
             or target.id != confirmation.target_google_id
             or target.primary_email.casefold() != confirmation.target_primary_email.casefold()
@@ -356,6 +387,34 @@ class GoogleWorkspaceUserOrgUnitService:
             message=f"{updated.primary_email} was moved to {destination.path}.",
         )
 
+    def _require_local_bindings(
+        self,
+        confirmation: GoogleWorkspaceUserOrgUnitConfirmation,
+        organization_id: UUID,
+        session_binding: str,
+    ) -> None:
+        connector = self.db.scalar(
+            select(ConnectorConfig).where(
+                ConnectorConfig.organization_id == organization_id,
+                ConnectorConfig.connector_type == "google_workspace",
+            )
+        )
+        if connector is None or not connector_session_binding_matches(
+            bound_connector_id=confirmation.connector_config_id,
+            bound_revision=confirmation.connector_config_revision,
+            bound_session=confirmation.session_binding_digest,
+            connector_id=connector.id,
+            connector_revision=connector.connection_config_revision,
+            session_binding=session_binding,
+        ):
+            set_confirmation_status(
+                self.db, GoogleWorkspaceUserOrgUnitConfirmation, confirmation.id, "rejected"
+            )
+            raise UserOrgUnitTargetError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_STATE_CHANGED,
+                confirmation.target_google_id,
+            )
+
     def _resolve(
         self, actor: User, organization_id: UUID, user_id: str, destination_id: str
     ) -> tuple[Organization, ConnectorConfig, GoogleWorkspaceUserLookupResult, OrganizationalUnit]:
@@ -378,6 +437,14 @@ class GoogleWorkspaceUserOrgUnitService:
             actor=actor,
             organization_id=organization_id,
             email=connector.admin_subject_email,
+        )
+        require_customer_privileges(
+            self.admin_roles,
+            actor=actor,
+            organization_id=organization_id,
+            administrator_id=admin.id,
+            required=USER_ORGUNIT_MOVE_PRIVILEGES,
+            error_code=GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_PRIVILEGE_REQUIRED,
         )
         target = self._read_user(actor, organization_id, user_id)
         if target.customer_id != admin.customer_id:
@@ -592,6 +659,15 @@ class GoogleWorkspaceUserOrgUnitReconciliationService:
         ):
             raise UserOrgUnitReconciliationError(
                 GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED,
+                confirmation.id,
+                0,
+                confirmation.target_google_id,
+            )
+        if not bound_connector_is_current(
+            self.db, organization_id, confirmation.connector_config_id
+        ):
+            raise UserOrgUnitReconciliationError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_RECONCILIATION_NOT_AVAILABLE,
                 confirmation.id,
                 0,
                 confirmation.target_google_id,
