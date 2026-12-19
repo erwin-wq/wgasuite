@@ -210,7 +210,7 @@ describe("GroupAliasManagement", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "Confirm one add" }));
     expect(
-      await screen.findByText("The approved group alias state was not verified. Do not retry automatically.")
+      await screen.findByText(/The approved group alias state was not verified\. Do not retry automatically\./)
     ).toBeVisible();
     expect(reconcileGoogleWorkspaceGroupAlias).toHaveBeenCalledWith(
       "organization-1",
@@ -218,6 +218,114 @@ describe("GroupAliasManagement", () => {
       "uncertain@example.test"
     );
     expect(executeGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+  });
+
+  function ambiguousExecute(alias: string) {
+    vi.mocked(previewGoogleWorkspaceGroupAlias).mockResolvedValue(addPreview(alias));
+    vi.mocked(executeGoogleWorkspaceGroupAlias).mockRejectedValue(
+      new ApiError("Timed out.", 504, "google_timeout", {
+        correlationId: "correlation-1",
+        reconciliationAvailable: true
+      })
+    );
+  }
+
+  function reconciliation(status: "observed_unattributed" | "observed_not_applied" | "unknown") {
+    return {
+      operation: "group_alias_add" as const,
+      status,
+      group_google_id: "group-1",
+      alias: "uncertain@example.test",
+      alias_present: status === "observed_unattributed",
+      attempts: 1,
+      correlation_id: "correlation-1",
+      message: `Reconciliation finished with ${status}.`
+    };
+  }
+
+  async function confirmAmbiguousAdd() {
+    await reviewAdd("uncertain");
+    fireEvent.change(await screen.findByLabelText(/Type uncertain@example\.test/), {
+      target: { value: "uncertain@example.test" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm one add" }));
+  }
+
+  it.each([
+    ["observed_unattributed", "ui-alert--warning"],
+    ["observed_not_applied", "ui-alert--info"],
+    ["unknown", "ui-alert--warning"]
+  ] as const)(
+    "closes a consumed preview after an ambiguous %s outcome and refreshes the group",
+    async (status, alertClass) => {
+      ambiguousExecute("uncertain@example.test");
+      vi.mocked(reconcileGoogleWorkspaceGroupAlias).mockResolvedValue(reconciliation(status));
+      const { onAliasesChanged } = renderPanel();
+      await confirmAmbiguousAdd();
+
+      const notice = await screen.findByText(new RegExp(`Reconciliation finished with ${status}`));
+      expect(notice.closest(".ui-alert")).toHaveClass(alertClass);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      await waitFor(() => expect(onAliasesChanged).toHaveBeenCalledTimes(1));
+      expect(getGoogleWorkspaceGroupAliasInventory).toHaveBeenCalledTimes(2);
+      expect(executeGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+
+      // Re-opening starts from a clean form: the consumed preview and typed text are gone.
+      fireEvent.click(screen.getByRole("button", { name: "Add group alias" }));
+      expect(await screen.findByLabelText("Alias local part")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Confirm one add" })).not.toBeInTheDocument();
+      expect(screen.queryByLabelText(/Type uncertain@example\.test/)).not.toBeInTheDocument();
+    }
+  );
+
+  it("shows a failed reconciliation as an unresolved warning without resubmitting", async () => {
+    ambiguousExecute("uncertain@example.test");
+    vi.mocked(reconcileGoogleWorkspaceGroupAlias).mockRejectedValue(
+      new ApiError("Expired.", 409, "google_group_alias_reconciliation_expired")
+    );
+    renderPanel();
+    await confirmAmbiguousAdd();
+
+    const notice = await screen.findByText(/The outcome remains unknown and was not resubmitted/);
+    expect(notice.closest(".ui-alert")).toHaveClass("ui-alert--warning");
+    expect(executeGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a late reconciliation result after switching group and clears busy", async () => {
+    ambiguousExecute("uncertain@example.test");
+    let finishReconcile: ((value: ReturnType<typeof reconciliation>) => void) | undefined;
+    vi.mocked(reconcileGoogleWorkspaceGroupAlias).mockReturnValue(
+      new Promise((resolve) => { finishReconcile = resolve; })
+    );
+    const { onAliasesChanged, rerender } = renderPanel();
+    await confirmAmbiguousAdd();
+    await waitFor(() => expect(reconcileGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1));
+
+    const otherGroup = { ...group, id: "group-2", primary_email: "other@example.test", aliases: [] };
+    vi.mocked(getGoogleWorkspaceGroupAliasInventory).mockResolvedValue({
+      ...inventory,
+      group_google_id: "group-2",
+      primary_email: "other@example.test",
+      editable_aliases: []
+    });
+    rerender(
+      <GroupAliasManagement
+        organizationId="organization-1"
+        group={otherGroup}
+        canMutate
+        onAliasesChanged={onAliasesChanged}
+      />
+    );
+    expect(await screen.findByText("0 of 30 editable group aliases used")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add group alias" })).toBeEnabled();
+
+    finishReconcile?.(reconciliation("observed_unattributed"));
+    await waitFor(() => expect(reconcileGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByText(/Reconciliation finished/)).not.toBeInTheDocument();
+    expect(onAliasesChanged).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Add group alias" })).toBeEnabled();
   });
 
   it("disables adding when no verified domain is eligible or the limit is reached", async () => {

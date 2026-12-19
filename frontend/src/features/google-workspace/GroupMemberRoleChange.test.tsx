@@ -269,6 +269,43 @@ describe("GroupMemberRoleChange", () => {
     expect(within(dialog).getByRole("button", { name: "Check current role" })).toBeEnabled();
   });
 
+  it("never carries a typed confirmation into the next ownership preview", async () => {
+    api.reauthenticateGroupMemberRoleChange.mockResolvedValue({
+      reauthentication_token: "grant-token-with-enough-characters-1234567",
+      expires_at: new Date(Date.now() + 60_000).toISOString()
+    });
+    api.previewGroupMemberRoleChange.mockResolvedValue(
+      rolePreview({
+        target_role: "OWNER",
+        owner_change: true,
+        requires_reauthentication: true,
+        typed_confirmation: "person@primary.example"
+      })
+    );
+    api.executeGroupMemberRoleChange.mockRejectedValueOnce(
+      new ApiError("changed", 409, "group_role_state_changed")
+    );
+    const user = await openGroup();
+    await user.click(screen.getByRole("button", { name: "Change role for person@primary.example" }));
+    const dialog = await screen.findByRole("dialog", { name: "Change group role" });
+    await user.selectOptions(within(dialog).getByLabelText("New role"), "OWNER");
+    await user.type(within(dialog).getByLabelText("Your WGASuite password"), "local-secret");
+    await user.click(within(dialog).getByRole("button", { name: "Review role change" }));
+    await user.type(
+      await within(dialog).findByLabelText("Type person@primary.example to confirm"),
+      "person@primary.example"
+    );
+    await user.click(within(dialog).getByRole("button", { name: "Change role to OWNER" }));
+    expect(await within(dialog).findByText(/changed after review/i)).toBeInTheDocument();
+
+    await user.type(within(dialog).getByLabelText("Your WGASuite password"), "local-secret");
+    await user.click(within(dialog).getByRole("button", { name: "Review role change" }));
+    const typed = await within(dialog).findByLabelText("Type person@primary.example to confirm");
+    expect(typed).toHaveValue("");
+    expect(within(dialog).getByRole("button", { name: "Change role to OWNER" })).toBeDisabled();
+    expect(api.executeGroupMemberRoleChange).toHaveBeenCalledTimes(1);
+  });
+
   it("shows the last-owner protection message from preview", async () => {
     api.previewGroupMemberRoleChange.mockRejectedValue(
       new ApiError("protected", 409, "group_role_last_owner_protected")

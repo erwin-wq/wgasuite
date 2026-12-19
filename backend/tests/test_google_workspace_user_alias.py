@@ -22,6 +22,7 @@ from app.services.google_workspace_user_alias import (
     UserAliasAmbiguousError,
 )
 from app.services.google_workspace_user_update import GoogleWorkspaceUserUpdateService
+from tests.group_alias_claims import group_alias_claim
 from tests.test_google_workspace_connection import create_connector
 from tests.test_google_workspace_user_update import FakeDomains, FakeLookup, FakeRoles
 
@@ -441,6 +442,33 @@ def test_pending_user_creation_claim_blocks_alias_add_for_same_address(
             token_digest="c" * 64,
             status="pending",
             expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        )
+    )
+    db_session.commit()
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        setup.service.preview_add(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            target_google_id="user-1",
+            alias="CASEY.ALIAS@example.test",
+        )
+    assert caught.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_ADDRESS_CONFLICT
+
+
+@pytest.mark.parametrize("claim_status", ["pending", "unknown"])
+def test_group_alias_claim_blocks_user_alias_add_for_same_address(
+    db_session: Session, claim_status: str
+) -> None:
+    setup = setup_service(db_session, [alias_list(), {"users": []}])
+    connector = setup.organization.connector_configs[0]
+    db_session.add(
+        group_alias_claim(
+            organization_id=setup.organization.id,
+            customer_id=setup.organization.customer_id,
+            connector=connector,
+            actor_id=setup.actor.id,
+            address="casey.alias@example.test",
+            status=claim_status,
         )
     )
     db_session.commit()

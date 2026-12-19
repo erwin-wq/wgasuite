@@ -33,9 +33,39 @@
   0030 with a single head. ESLint, TypeScript, 282 frontend unit tests and the production build
   passed; Playwright passed 80 tests with 22 intentional skips, including axe checks on the group
   alias panel and dialog.
-- Known limits: user creation, rename and user-alias previews do not yet check pending group
-  alias claims (Google conflict responses remain authoritative); synthetic cleanup tooling does
-  not cover the new table.
+- Known limits: synthetic cleanup tooling does not cover the new table. (The earlier limit that
+  user creation, rename and user-alias previews ignored group-alias claims was closed by the
+  post-release fixes below.)
 - Live boundary: mocked writes only; no Google Workspace write was performed or authorized.
 - Next action: owner decision on the `admin.directory.group` delegation grant, merge (GW-007.1
   already merged and migration renumbered to 0030), then complete DIR-002.1 in Asana.
+
+## Post-release fixes (branch `fix/group-mutation-hardening`, baseline `342fcbd`)
+
+- Transient errors no longer burn a valid confirmation: during the pre-write checks only
+  eligibility codes (quota, domain, address conflict, already exists, deleted-user conflict,
+  state changed) mark it `rejected`; timeouts, network errors, 429 and 5xx re-raise and leave it
+  `pending`, matching user aliases.
+- No permanent lock: reconciliation authorizes first, is refused after the confirmation expires
+  (`google_group_alias_reconciliation_expired`, 409) and concludes from a successful read — the
+  approved state is `reconciled` (`observed_unattributed`); the opposite state at the end of the
+  bounded window is `failed` (new status `observed_not_applied`). Transitions are conditional on
+  the row still being `unknown`/`executing`, and an `executing` row is only concluded negatively
+  once its write cannot still be running (five minutes after consumption).
+- Privileged escape: `POST /organizations/{id}/google-workspace/groups/aliases/resolve-unknown`
+  with `{"correlation_id": ..., "typed_acknowledgement": "RESOLVE UNKNOWN"}`. Any customer
+  administrator of the tenant can close an `unknown` (or stale `executing`) confirmation by its
+  correlation id, without the original token, after one fresh read-only alias observation (a
+  deleted group counts as "no aliases"). Nothing is resubmitted; audited as
+  `google_workspace.group_alias.unknown_resolved`. There is no UI for it yet.
+- Address claims both ways: user creation, primary-email rename and user-alias previews reject an
+  address claimed by a pending or unresolved group-alias confirmation through the shared
+  `group_alias_claim_exists` helper in `google_workspace_address_claims.py`.
+- The deleted-user query escapes backslashes and `'` (`quote_directory_query_value`), so
+  `o'brien@...` no longer produces a Google 400.
+- Group-alias endpoints map fail-closed tenant states to 4xx (409 for lifecycle/identity/
+  inactive) and `recovery_lockdown` to 503 instead of 502.
+- Frontend: after an ambiguous execute the consumed preview and typed confirmation are cleared,
+  the reconciliation outcome is shown as warning/info (not error), the inventory is reloaded and
+  `onAliasesChanged()` runs; late results are dropped and a group/tenant switch clears `busy`.
+- No migration (statuses and columns already existed).

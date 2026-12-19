@@ -71,6 +71,7 @@ export function GroupAliasManagement({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ variant: "warning" | "info"; message: string } | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [removeAlias, setRemoveAlias] = useState<string | null>(null);
   const [localPart, setLocalPart] = useState("");
@@ -123,6 +124,7 @@ export function GroupAliasManagement({
     setTypedConfirmation("");
     setLocalPart("");
     setDomain("");
+    setBusy(false);
     inFlight.current = false;
     void loadInventory();
     return () => {
@@ -135,6 +137,7 @@ export function GroupAliasManagement({
   // refresh and clear it only when another group or tenant is selected.
   useEffect(() => {
     setSuccess(null);
+    setNotice(null);
   }, [organizationId, group.id]);
 
   const proposedAlias = useMemo(
@@ -182,6 +185,7 @@ export function GroupAliasManagement({
     generation.current = currentGeneration;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const result = await executeGoogleWorkspaceGroupAlias(
         organizationId,
@@ -201,16 +205,37 @@ export function GroupAliasManagement({
       await onAliasesChanged();
     } catch (requestError) {
       if (requestError instanceof ApiError && requestError.reconciliationAvailable) {
+        if (generation.current !== currentGeneration) return;
+        // The approval was consumed: never offer it (or its typed confirmation) again.
+        const consumed = preview;
+        setPreview(null);
+        setTypedConfirmation("");
+        let outcome: { variant: "warning" | "info"; message: string };
         try {
           const result = await reconcileGoogleWorkspaceGroupAlias(
             organizationId,
-            preview.confirmation_token,
-            preview.alias
+            consumed.confirmation_token,
+            consumed.alias
           );
-          if (generation.current === currentGeneration) setError(result.message);
+          outcome = {
+            variant: result.status === "observed_not_applied" ? "info" : "warning",
+            message: `${result.message} Reference: ${result.correlation_id}.`
+          };
         } catch (reconciliationError) {
-          if (generation.current === currentGeneration) setError(groupAliasError(reconciliationError));
+          outcome = {
+            variant: "warning",
+            message: `The outcome remains unknown and was not resubmitted. ${groupAliasError(reconciliationError)}`
+          };
         }
+        if (generation.current !== currentGeneration) return;
+        setAddOpen(false);
+        setRemoveAlias(null);
+        setLocalPart("");
+        setSuccess(null);
+        setNotice(outcome);
+        setBusy(false);
+        await loadInventory();
+        await onAliasesChanged();
       } else if (generation.current === currentGeneration) {
         setError(groupAliasError(requestError));
       }
@@ -282,6 +307,7 @@ export function GroupAliasManagement({
           </Button>
         </div> : <p className="group-safety-note">Only customer administrators can change group aliases.</p>}
         {success ? <Alert variant="success">{success}</Alert> : null}
+        {notice ? <Alert variant={notice.variant}>{notice.message}</Alert> : null}
         {error && !dialogOpen ? <Alert variant="danger">{error}</Alert> : null}
       </div>
 

@@ -118,6 +118,12 @@ export function GroupMemberRoleChange({
     ...ROLES.filter((role) => role !== currentRole).map((role) => ({ value: role, label: role }))
   ];
 
+  // A typed confirmation belongs to exactly one preview: never carry it into the next one.
+  function replacePreview(next: GroupMemberRolePreview | null) {
+    setPreview(next);
+    setTypedConfirmation("");
+  }
+
   function close() {
     if (busy && preview) return;
     generation.current += 1;
@@ -168,7 +174,7 @@ export function GroupMemberRoleChange({
         },
         nextController.signal
       );
-      if (generation.current === current) setPreview(result);
+      if (generation.current === current) replacePreview(result);
     } catch (requestError) {
       if (!nextController.signal.aborted && generation.current === current) {
         setError(roleChangeErrorMessage(requestError));
@@ -210,7 +216,7 @@ export function GroupMemberRoleChange({
       return;
     }
     if (Date.parse(preview.expires_at) <= Date.now()) {
-      setPreview(null);
+      replacePreview(null);
       setError("The approval expired. Review the change again.");
       return;
     }
@@ -234,7 +240,7 @@ export function GroupMemberRoleChange({
         AMBIGUOUS_CODES.has(requestError.code ?? "")
       ) {
         const consumed = preview;
-        setPreview(null);
+        replacePreview(null);
         setUnknown({
           preview: consumed,
           message: "Google did not return a reliable result. Checking the role without resubmitting…"
@@ -246,7 +252,7 @@ export function GroupMemberRoleChange({
       ) {
         setError(roleChangeErrorMessage(requestError));
       } else {
-        setPreview(null);
+        replacePreview(null);
         setError(roleChangeErrorMessage(requestError));
       }
     } finally {

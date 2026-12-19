@@ -36,6 +36,7 @@ from app.services.google_workspace_group_alias import (
 )
 from app.services.google_workspace_groups import GoogleWorkspaceGroupsService
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
+from tests.group_alias_claims import group_alias_claim
 from tests.test_customer_data_scoping import (
     add_membership,
     add_user,
@@ -1139,3 +1140,361 @@ def test_api_rejects_unknown_fields_and_invalid_alias_input(
     assert extra.status_code == 422
     assert invalid.status_code == 422
     factory.assert_not_called()
+
+
+# Post-release hardening ----------------------------------------------------------------------
+
+
+def execute_add_checks_until_deleted_user_read(failure: Any) -> list[Any]:
+    """Execute reads up to the deleted-user check, which returns ``failure``."""
+
+    return [*resolution(), alias_list(), not_found(), failure]
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_TIMEOUT, retryable=True),
+        GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_NETWORK_ERROR, retryable=True),
+        http_error(503),
+        http_error(429),
+    ],
+)
+def test_transient_read_error_before_write_keeps_confirmation_retryable(
+    db_session: Session, failure: Any
+) -> None:
+    setup = setup_service(
+        db_session,
+        [
+            *add_preview_script(),
+            *execute_add_checks_until_deleted_user_read(failure),
+            *resolution(),
+            alias_list(),
+            not_found(),
+            {"users": []},
+            {"id": GROUP_ID, "primaryEmail": GROUP_EMAIL, "alias": "sales@example.test"},
+            alias_list("sales@example.test"),
+        ],
+    )
+    preview = preview_add(setup)
+
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        execute(setup, preview)
+    assert caught.value.code not in {
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_STATE_CHANGED,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_USED,
+    }
+    assert confirmation(db_session).status == "pending"
+    assert setup.factory.writes() == []
+
+    assert execute(setup, preview).outcome == "added"
+    assert len(setup.factory.writes()) == 1
+
+
+def test_eligibility_change_before_write_still_rejects_confirmation(db_session: Session) -> None:
+    deleted = {
+        "users": [{"id": "deleted-1", "primaryEmail": "sales@example.test", "customerId": CUSTOMER}]
+    }
+    setup = setup_service(
+        db_session, [*add_preview_script(), *execute_add_checks_until_deleted_user_read(deleted)]
+    )
+    preview = preview_add(setup)
+
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        execute(setup, preview)
+    assert caught.value.code == GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_DELETED_CONFLICT
+    assert confirmation(db_session).status == "rejected"
+    assert setup.factory.writes() == []
+
+
+def ambiguous_add(setup: Setup, extra: list[Any]) -> Any:
+    setup.factory.responses = [
+        *add_preview_script(),
+        *resolution(),
+        alias_list(),
+        not_found(),
+        {"users": []},
+        GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_TIMEOUT, retryable=True),
+        *extra,
+    ]
+    preview = preview_add(setup)
+    with pytest.raises(GroupAliasAmbiguousError):
+        execute(setup, preview)
+    assert confirmation(setup.service.db).status == "unknown"
+    return preview
+
+
+def reconcile(setup: Setup, preview: Any) -> Any:
+    return setup.service.reconcile(
+        actor=setup.actor,
+        organization_id=setup.organization_id,
+        confirmation_token=preview.confirmation_token,
+        alias=preview.alias,
+        poll_delays=(0,),
+        sleeper=lambda _: None,
+    )
+
+
+def test_reconcile_concludes_not_applied_and_releases_the_group(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    preview = ambiguous_add(setup, [*resolution(), alias_list()])
+
+    result = reconcile(setup, preview)
+
+    assert result.status == "observed_not_applied"
+    assert result.alias_present is False
+    assert confirmation(db_session).status == "failed"
+    assert len(setup.factory.writes()) == 1
+    # The group is no longer locked: a fresh preview is possible.
+    setup.factory.responses = add_preview_script()
+    assert preview_add(setup, "other@example.test").alias == "other@example.test"
+
+
+def test_remove_reconcile_concludes_from_observed_state(db_session: Session) -> None:
+    setup = setup_service(
+        db_session,
+        [
+            *resolution(["old@example.test"]),
+            alias_list("old@example.test"),
+            *resolution(["old@example.test"]),
+            alias_list("old@example.test"),
+            GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_TIMEOUT, retryable=True),
+            *resolution(),
+            alias_list(),
+        ],
+    )
+    preview = preview_remove(setup, "old@example.test")
+    with pytest.raises(GroupAliasAmbiguousError):
+        execute(setup, preview)
+
+    result = reconcile(setup, preview)
+
+    assert result.status == "observed_unattributed"
+    assert result.alias_present is False
+    assert confirmation(db_session).status == "reconciled"
+
+
+def test_reconcile_after_expiry_is_refused_and_unknown_is_kept(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    preview = ambiguous_add(setup, [*resolution()])
+    row = confirmation(db_session)
+    row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db_session.commit()
+
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        reconcile(setup, preview)
+
+    assert caught.value.code == GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_EXPIRED
+    assert confirmation(db_session).status == "unknown"
+    # Only the authorization/tenant resolution was read; no alias observation was made.
+    assert setup.factory.responses == []
+
+
+@pytest.mark.parametrize(
+    ("observed", "expected_status", "expected_row"),
+    [
+        (["sales@example.test"], "observed_unattributed", "reconciled"),
+        ([], "observed_not_applied", "failed"),
+    ],
+)
+def test_customer_admin_can_resolve_unknown_outcome_without_token(
+    db_session: Session, observed: list[str], expected_status: str, expected_row: str
+) -> None:
+    setup = setup_service(db_session)
+    ambiguous_add(setup, [])
+    row = confirmation(db_session)
+    row.expires_at = datetime.now(UTC) - timedelta(days=1)  # token and window are long gone
+    db_session.commit()
+    setup.factory.responses = [*resolution(observed), alias_list(*observed)]
+    writes_before = len(setup.factory.writes())
+
+    result = setup.service.acknowledge_unknown(
+        actor=setup.actor, organization_id=setup.organization_id, correlation_id=row.id
+    )
+
+    assert result.status == expected_status
+    assert result.correlation_id == str(row.id)
+    assert confirmation(db_session).status == expected_row
+    assert len(setup.factory.writes()) == writes_before
+    with pytest.raises(GoogleWorkspaceError) as again:
+        setup.service.acknowledge_unknown(
+            actor=setup.actor, organization_id=setup.organization_id, correlation_id=row.id
+        )
+    assert (
+        again.value.code == GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE
+    )
+
+
+def test_resolving_unknown_add_on_deleted_group_records_not_applied(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    ambiguous_add(setup, [])
+    row = confirmation(db_session)
+    setup.factory.responses = [not_found()]
+
+    result = setup.service.acknowledge_unknown(
+        actor=setup.actor, organization_id=setup.organization_id, correlation_id=row.id
+    )
+
+    assert result.status == "observed_not_applied"
+    assert confirmation(db_session).status == "failed"
+
+
+@pytest.mark.parametrize(
+    ("status", "consumed_minutes_ago", "available"),
+    [
+        ("pending", None, False),
+        ("succeeded", 30, False),
+        ("executing", 0, False),  # the single write may still be running
+        ("executing", 30, True),  # crashed mid-write long ago
+    ],
+)
+def test_resolve_unknown_only_accepts_settled_unresolved_rows(
+    db_session: Session, status: str, consumed_minutes_ago: int | None, available: bool
+) -> None:
+    setup = setup_service(db_session, add_preview_script())
+    preview_add(setup)
+    row = confirmation(db_session)
+    row.status = status
+    if consumed_minutes_ago is not None:
+        row.consumed_at = datetime.now(UTC) - timedelta(minutes=consumed_minutes_ago)
+    db_session.commit()
+    setup.factory.responses = [*resolution(), alias_list()]
+
+    if available:
+        result = setup.service.acknowledge_unknown(
+            actor=setup.actor, organization_id=setup.organization_id, correlation_id=row.id
+        )
+        assert result.status == "observed_not_applied"
+        return
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        setup.service.acknowledge_unknown(
+            actor=setup.actor, organization_id=setup.organization_id, correlation_id=row.id
+        )
+    assert (
+        caught.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE
+    )
+    assert confirmation(db_session).status == status
+
+
+def test_api_resolve_unknown_is_customer_admin_only_and_audited(
+    client: TestClient, auth_headers: dict[str, str], db_session: Session
+) -> None:
+    organization_id = _api_connector(db_session)
+    connector = db_session.scalar(
+        select(ConnectorConfig).where(ConnectorConfig.organization_id == organization_id)
+    )
+    assert connector is not None
+    row = group_alias_claim(
+        organization_id=organization_id,
+        customer_id=connector.organization.customer_id,
+        connector=connector,
+        actor_id=add_user(db_session, "original-actor@example.test").id,
+        address="sales@example.test",
+        status="unknown",
+    )
+    row.group_google_id = GROUP_ID
+    row.expected_group_email = GROUP_EMAIL
+    db_session.add(row)
+    db_session.commit()
+    _, build = _api_service_factory(
+        [*resolution(["sales@example.test"]), alias_list("sales@example.test")]
+    )
+    url = f"/api/v1/organizations/{organization_id}/google-workspace/groups/aliases/resolve-unknown"
+    body = {"correlation_id": str(row.id), "typed_acknowledgement": "RESOLVE UNKNOWN"}
+
+    with patch(
+        "app.api.v1.router.GoogleWorkspaceGroupAliasService.from_settings", side_effect=build
+    ):
+        missing_ack = client.post(
+            url, json={"correlation_id": str(row.id)}, headers=auth_headers
+        )
+        resolved = client.post(url, json=body, headers=auth_headers)
+
+    assert missing_ack.status_code == 422
+    assert resolved.status_code == 200
+    assert resolved.json()["status"] == "observed_unattributed"
+    db_session.refresh(row)
+    assert row.status == "reconciled"
+    event = db_session.scalar(
+        select(AuditEvent).where(
+            AuditEvent.action == "google_workspace.group_alias.unknown_resolved"
+        )
+    )
+    assert event is not None
+    assert event.outcome == "success"
+    assert event.metadata_json["correlation_id"] == str(row.id)
+
+    customer_user = add_user(db_session, "group-alias-resolver@example.test")
+    add_membership(
+        db_session, customer_user, str(connector.organization.customer_id), "customer_user"
+    )
+    with patch("app.api.v1.router.GoogleWorkspaceGroupAliasService.from_settings") as factory:
+        denied = client.post(url, json=body, headers=login_headers(client, customer_user.email))
+    assert denied.status_code == 403
+    factory.assert_not_called()
+
+
+@pytest.mark.parametrize("claim_status", ["pending", "unknown"])
+def test_group_alias_claim_helper_reports_pending_and_unresolved_claims(
+    db_session: Session, claim_status: str
+) -> None:
+    from app.services.google_workspace_address_claims import group_alias_claim_exists
+
+    setup = setup_service(db_session)
+    db_session.add(
+        group_alias_claim(
+            organization_id=setup.organization_id,
+            customer_id=setup.connector.organization.customer_id,
+            connector=setup.connector,
+            actor_id=setup.actor.id,
+            address="shared@example.test",
+            status=claim_status,
+            expires_at=(
+                datetime.now(UTC) - timedelta(days=1) if claim_status == "unknown" else None
+            ),
+        )
+    )
+    db_session.commit()
+
+    assert group_alias_claim_exists(
+        db_session, organization_id=setup.organization_id, address=" Shared@Example.test "
+    )
+    assert not group_alias_claim_exists(
+        db_session,
+        organization_id=setup.organization_id,
+        address="shared@example.test",
+        exclude_group_google_id="group-claim",
+    )
+
+
+def test_deleted_user_query_escapes_quotes_and_backslashes(db_session: Session) -> None:
+    setup = setup_service(db_session, [{"users": []}])
+    from app.services.google_workspace_address_claims import (
+        ensure_no_deleted_user_reserves_address,
+    )
+
+    ensure_no_deleted_user_reserves_address(
+        setup.factory,
+        actor=setup.actor,
+        organization_id=setup.organization_id,
+        google_customer_id=CUSTOMER,
+        address="o'brien\\x@example.test",
+        conflict_code=GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_DELETED_CONFLICT,
+    )
+
+    assert setup.factory.calls[0]["kwargs"]["query"] == "email='o\\'brien\\\\x@example.test'"
+
+
+def test_add_preview_for_apostrophe_address_sends_escaped_deleted_user_query(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session, add_preview_script())
+
+    preview = preview_add(setup, "O'Brien@example.test")
+
+    assert preview.alias == "o'brien@example.test"
+    deleted_query = [
+        call for call in setup.factory.calls if call["method"] == "users.list"
+    ][0]["kwargs"]["query"]
+    assert deleted_query == "email='o\\'brien@example.test'"

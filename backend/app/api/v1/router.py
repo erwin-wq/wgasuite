@@ -125,6 +125,7 @@ from app.schemas.google_workspace_group_alias import (
     GroupAliasPreviewRequest,
     GroupAliasReconciliationRead,
     GroupAliasReconciliationRequest,
+    GroupAliasUnknownResolutionRequest,
 )
 from app.schemas.google_workspace_orgunit import (
     OrganizationalUnitCreatePreviewRead,
@@ -4524,6 +4525,7 @@ GROUP_ALIAS_REJECTION_CODES = frozenset(
         GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_USED,
         GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_TYPED_CONFIRMATION_INVALID,
         GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_EXPIRED,
     }
 )
 
@@ -4807,6 +4809,62 @@ def remove_google_workspace_group_alias(
         current_user=current_user,
         session_binding=session_binding,
     )
+
+
+@api_router.post(
+    "/organizations/{organization_id}/google-workspace/groups/aliases/resolve-unknown",
+    response_model=GroupAliasReconciliationRead,
+    tags=["google-workspace"],
+)
+def resolve_unknown_google_workspace_group_alias(
+    organization_id: UUID,
+    payload: GroupAliasUnknownResolutionRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GroupAliasReconciliationRead:
+    """Customer-admin escape for an unresolved outcome whose token or window is gone."""
+
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.group_alias.unknown_resolved"
+    require_groups_admin(db=db, current_user=current_user, organization=organization, action=action)
+    try:
+        result = GoogleWorkspaceGroupAliasService.from_settings(db).acknowledge_unknown(
+            actor=current_user,
+            organization_id=organization.id,
+            correlation_id=payload.correlation_id,
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_group",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome=_group_alias_outcome(error),
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"correlation_id": str(payload.correlation_id)}),
+        )
+        raise group_alias_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_group",
+        object_id=result.group_google_id,
+        customer_id=organization.customer_id,
+        outcome="success",
+        reason=result.status,
+        metadata=mutation_audit_metadata(
+            {
+                "alias_operation": result.operation,
+                "alias": result.alias,
+                "correlation_id": result.correlation_id,
+                "final_state": result.status,
+            }
+        ),
+    )
+    return GroupAliasReconciliationRead(**result.__dict__)
 
 
 @api_router.post(
@@ -6562,8 +6620,20 @@ def reconcile_google_workspace_gmail_delegate_remove(
     )
 
 
+# Fail-closed tenant states raised before any Google client is built. They describe the local
+# tenant/connection, not an upstream failure, so they must not surface as 502.
+GOOGLE_TENANT_FAIL_CLOSED_HTTP_STATUS = {
+    GoogleWorkspaceErrorCode.CUSTOMER_INACTIVE: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.TENANT_LIFECYCLE_BLOCKED: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.TENANT_IDENTITY_UNVERIFIED: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.TENANT_IDENTITY_DUPLICATE: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.RECOVERY_LOCKDOWN: status.HTTP_503_SERVICE_UNAVAILABLE,
+    GoogleWorkspaceErrorCode.ORGANIZATION_NOT_FOUND: status.HTTP_404_NOT_FOUND,
+    GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED: status.HTTP_403_FORBIDDEN,
+}
 GROUP_HTTP_STATUS = {
     **GOOGLE_USER_LOOKUP_HTTP_STATUS,
+    **GOOGLE_TENANT_FAIL_CLOSED_HTTP_STATUS,
     GoogleWorkspaceErrorCode.GOOGLE_GROUP_NOT_FOUND: status.HTTP_404_NOT_FOUND,
     GoogleWorkspaceErrorCode.GOOGLE_GROUP_LOOKUP_MISMATCH: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH: status.HTTP_403_FORBIDDEN,

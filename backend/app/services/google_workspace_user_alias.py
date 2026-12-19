@@ -34,6 +34,7 @@ from app.models import (
 from app.services.google_workspace_address_claims import (
     eligible_alias_domains,
     ensure_no_deleted_user_reserves_address,
+    group_alias_claim_exists,
     normalize_alias_address,
 )
 from app.services.google_workspace_domains import GoogleWorkspaceDomains
@@ -546,9 +547,10 @@ class GoogleWorkspaceUserAliasService:
                 GoogleWorkspaceUserCreationConfirmation.target_email_key == alias,
             )
         )
-        if create_claim and confirmation_claim_is_active(
-            create_claim.status, create_claim.expires_at
-        ):
+        if (
+            create_claim
+            and confirmation_claim_is_active(create_claim.status, create_claim.expires_at)
+        ) or group_alias_claim_exists(self.db, organization_id=organization.id, address=alias):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_ADDRESS_CONFLICT)
         grant = issue_confirmation()
         values = {

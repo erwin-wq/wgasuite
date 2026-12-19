@@ -1,8 +1,9 @@
 """Address helpers shared by the guarded user-alias and group-alias workflows.
 
 Each workflow keeps its own authorization, target resolution, scopes and error codes. These
-helpers only centralize the address normalization, verified-domain eligibility and the
-recently-deleted-user reservation read, so the two alias families cannot drift apart.
+helpers only centralize the address normalization, verified-domain eligibility, the
+recently-deleted-user reservation read and the local group-alias claim check, so user creation,
+rename and the two alias families cannot drift apart.
 """
 
 from __future__ import annotations
@@ -11,13 +12,17 @@ import logging
 from typing import Any, Protocol
 from uuid import UUID
 
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
 from app.connectors.google_workspace_credentials import DIRECTORY_USER_READONLY_SCOPE
 from app.connectors.google_workspace_errors import (
     GoogleWorkspaceError,
     GoogleWorkspaceErrorCode,
     map_google_api_error,
 )
-from app.models import User
+from app.models import GoogleWorkspaceGroupAliasConfirmation, User
+from app.services.google_workspace_mutation_safety import confirmation_claim_is_active
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +91,7 @@ def ensure_no_deleted_user_reserves_address(
             .list(
                 customer=google_customer_id,
                 showDeleted="true",
-                query=f"email='{address}'",
+                query=f"email='{quote_directory_query_value(address)}'",
                 maxResults=2,
                 fields=DELETED_USER_FIELDS,
             )
@@ -111,6 +116,43 @@ def ensure_no_deleted_user_reserves_address(
         raise map_google_api_error(error) from None
     finally:
         close_directory_client(client, organization_id)
+
+
+def quote_directory_query_value(value: str) -> str:
+    """Escape a value placed inside single quotes of a Directory ``users.list`` query.
+
+    Normalization allows ``'`` in local parts (``o'brien@example.com``); backslashes are escaped
+    first so the quote escape cannot be undone.
+    """
+
+    return value.replace("\\", "\\\\").replace("'", "\\'")
+
+
+def group_alias_claim_exists(
+    db: Session,
+    *,
+    organization_id: UUID,
+    address: str,
+    exclude_group_google_id: str | None = None,
+) -> bool:
+    """Whether a pending or unresolved group-alias confirmation claims ``address``.
+
+    Callers hold the shared ``address:<address>`` advisory lock, so the check and their own claim
+    are serialized with group-alias previews.
+    """
+
+    statement = select(GoogleWorkspaceGroupAliasConfirmation).where(
+        GoogleWorkspaceGroupAliasConfirmation.organization_id == organization_id,
+        GoogleWorkspaceGroupAliasConfirmation.alias_key == address.strip().casefold(),
+    )
+    if exclude_group_google_id is not None:
+        statement = statement.where(
+            GoogleWorkspaceGroupAliasConfirmation.group_google_id != exclude_group_google_id
+        )
+    return any(
+        confirmation_claim_is_active(row.status, row.expires_at)
+        for row in db.scalars(statement).all()
+    )
 
 
 def close_directory_client(client: Any | None, organization_id: UUID) -> None:

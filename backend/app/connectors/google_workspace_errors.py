@@ -133,6 +133,7 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE = (
         "google_group_alias_reconciliation_not_available"
     )
+    GOOGLE_GROUP_ALIAS_RECONCILIATION_EXPIRED = "google_group_alias_reconciliation_expired"
     GOOGLE_USER_PASSWORD_INPUT_INVALID = "google_user_password_input_invalid"
     GOOGLE_USER_PASSWORD_POLICY_REJECTED = "google_user_password_policy_rejected"
     GOOGLE_USER_PASSWORD_PRIVILEGE_REQUIRED = "google_user_password_privilege_required"
@@ -717,6 +718,10 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE: (
         "This group alias change is not eligible for read-only reconciliation."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_EXPIRED: (
+        "The read-only reconciliation window expired. A customer administrator can resolve the "
+        "unknown outcome by its correlation id after a fresh read-only check."
     ),
     GoogleWorkspaceErrorCode.GMAIL_API_UNAVAILABLE: (
         "The Gmail API is not enabled or accessible for this Google Cloud project."
