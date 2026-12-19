@@ -20,7 +20,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from googleapiclient.errors import HttpError
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -47,6 +47,7 @@ from app.services.google_workspace_address_claims import (
     close_directory_client,
     eligible_alias_domains,
     ensure_no_deleted_user_reserves_address,
+    group_alias_claim_exists,
     normalize_alias_address,
 )
 from app.services.google_workspace_domains import GoogleWorkspaceDomains
@@ -57,6 +58,7 @@ from app.services.google_workspace_groups import (
     GoogleWorkspaceGroupsService,
 )
 from app.services.google_workspace_mutation_safety import (
+    CONFIRMATION_LIFETIME,
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
@@ -77,6 +79,21 @@ GROUP_ALIAS_OPERATIONS: tuple[GroupAliasOperation, ...] = ("group_alias_add", "g
 GROUP_ALIAS_LIMIT = 30
 GROUP_ALIAS_LIST_FIELDS = "etag,aliases(id,primaryEmail,alias,etag)"
 GROUP_ALIAS_RESOURCE_FIELDS = "id,primaryEmail,alias,etag"
+# Pre-write checks that prove the approved change is no longer eligible. Any other error during
+# those checks (timeouts, network, 5xx, rate limits) leaves the confirmation pending for a retry.
+GROUP_ALIAS_INELIGIBLE_CODES = frozenset(
+    {
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_QUOTA_EXCEEDED,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_DOMAIN_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_ADDRESS_CONFLICT,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_ALREADY_EXISTS,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_DELETED_CONFLICT,
+        GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_STATE_CHANGED,
+    }
+)
+UNRESOLVED_STATUSES = ("unknown", "executing")
+# An executing row younger than this may still have its single write in flight.
+STALE_EXECUTING_AFTER = CONFIRMATION_LIFETIME
 
 
 @dataclass(frozen=True)
@@ -118,7 +135,7 @@ class GroupAliasMutationResult:
 @dataclass(frozen=True)
 class GroupAliasReconciliationResult:
     operation: GroupAliasOperation
-    status: Literal["observed_unattributed", "unknown"]
+    status: Literal["observed_unattributed", "observed_not_applied", "unknown"]
     group_google_id: str
     alias: str
     alias_present: bool | None
@@ -255,8 +272,11 @@ class GoogleWorkspaceGroupAliasService:
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_STATE_CHANGED
                 )
-        except GoogleWorkspaceError:
-            self._status(confirmation.id, "rejected")
+        except GoogleWorkspaceError as error:
+            # Only a proven eligibility change consumes the approval. Transient read failures
+            # leave it pending so the operator can retry within its lifetime.
+            if error.code in GROUP_ALIAS_INELIGIBLE_CODES:
+                self._status(confirmation.id, "rejected")
             raise
         self._validate_bound_state(
             confirmation, organization, connector, group, editable, normalized, session_binding
@@ -333,13 +353,18 @@ class GoogleWorkspaceGroupAliasService:
         )
         if (
             confirmation is None
-            or confirmation.status not in {"unknown", "executing"}
+            or confirmation.status not in UNRESOLVED_STATUSES
             or confirmation.alias_key != normalized
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE
             )
+        # Authorize (and verify the tenant) before revealing whether the window expired.
         _, _, group = self._resolve_target(actor, organization_id, confirmation.group_google_id)
+        if confirmation_is_expired(confirmation.expires_at):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_EXPIRED
+            )
         expected = confirmation.operation == "group_alias_add"
         attempts = 0
         observed: bool | None = None
@@ -364,21 +389,11 @@ class GoogleWorkspaceGroupAliasService:
                 raise
             observed = normalized in aliases
             if observed == expected:
-                self._status(confirmation.id, "reconciled")
-                return GroupAliasReconciliationResult(
-                    operation=confirmation.operation,  # type: ignore[arg-type]
-                    status="observed_unattributed",
-                    group_google_id=group.id,
-                    alias=normalized,
-                    alias_present=observed,
-                    attempts=attempts,
-                    correlation_id=str(confirmation.id),
-                    message=(
-                        "The approved group alias state is visible, but the uncertain write "
-                        "cannot be conclusively attributed to WGASuite. Do not retry "
-                        "automatically."
-                    ),
-                )
+                return self._conclude(confirmation, group.id, normalized, observed, attempts)
+        if observed is not None and self._write_settled(confirmation):
+            # The bounded window ended with a successful read that still shows the opposite
+            # state: the uncertain write is concluded as not applied, releasing the group.
+            return self._conclude(confirmation, group.id, normalized, observed, attempts)
         return GroupAliasReconciliationResult(
             operation=confirmation.operation,  # type: ignore[arg-type]
             status="unknown",
@@ -388,6 +403,100 @@ class GoogleWorkspaceGroupAliasService:
             attempts=attempts,
             correlation_id=str(confirmation.id),
             message="The approved group alias state was not verified. Do not retry automatically.",
+        )
+
+    def acknowledge_unknown(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        correlation_id: UUID,
+    ) -> GroupAliasReconciliationResult:
+        """Close an unresolved group-alias outcome without its token after one fresh read.
+
+        Any customer administrator of the tenant may do this, so a lost token or an expired
+        reconciliation window cannot lock alias management for the group forever. The read is
+        read-only and the outcome is recorded from the observed state only; nothing is resent.
+        """
+
+        self._local_context(actor, organization_id)
+        confirmation = self.db.scalar(
+            select(GoogleWorkspaceGroupAliasConfirmation).where(
+                GoogleWorkspaceGroupAliasConfirmation.id == correlation_id,
+                GoogleWorkspaceGroupAliasConfirmation.organization_id == organization_id,
+                GoogleWorkspaceGroupAliasConfirmation.operation.in_(GROUP_ALIAS_OPERATIONS),
+                GoogleWorkspaceGroupAliasConfirmation.status.in_(UNRESOLVED_STATUSES),
+            )
+        )
+        if confirmation is None or not self._write_settled(confirmation):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE
+            )
+        alias = confirmation.alias_key
+        try:
+            _, _, group = self._resolve_target(
+                actor, organization_id, confirmation.group_google_id
+            )
+        except GoogleWorkspaceError as error:
+            if error.code != GoogleWorkspaceErrorCode.GOOGLE_GROUP_NOT_FOUND:
+                raise
+            # A deleted group no longer carries any alias.
+            return self._conclude(confirmation, confirmation.group_google_id, alias, False, 1)
+        aliases = self._read_editable_aliases(
+            actor, organization_id, group, verify_projection=False
+        )
+        return self._conclude(confirmation, group.id, alias, alias in aliases, 1)
+
+    @staticmethod
+    def _write_settled(confirmation: GoogleWorkspaceGroupAliasConfirmation) -> bool:
+        """Unknown rows are settled; an executing row only once its write cannot be running."""
+
+        if confirmation.status == "unknown":
+            return True
+        return confirmation.consumed_at is not None and confirmation_is_expired(
+            confirmation.consumed_at + STALE_EXECUTING_AFTER
+        )
+
+    def _conclude(
+        self,
+        confirmation: GoogleWorkspaceGroupAliasConfirmation,
+        group_google_id: str,
+        alias: str,
+        alias_present: bool,
+        attempts: int,
+    ) -> GroupAliasReconciliationResult:
+        applied = alias_present == (confirmation.operation == "group_alias_add")
+        updated = self.db.execute(
+            update(GoogleWorkspaceGroupAliasConfirmation)
+            .where(
+                GoogleWorkspaceGroupAliasConfirmation.id == confirmation.id,
+                GoogleWorkspaceGroupAliasConfirmation.status.in_(UNRESOLVED_STATUSES),
+            )
+            .values(status="reconciled" if applied else "failed")
+            .returning(GoogleWorkspaceGroupAliasConfirmation.id)
+            .execution_options(synchronize_session=False)
+        ).scalar_one_or_none()
+        self.db.commit()
+        if updated is None:
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE
+            )
+        return GroupAliasReconciliationResult(
+            operation=confirmation.operation,  # type: ignore[arg-type]
+            status="observed_unattributed" if applied else "observed_not_applied",
+            group_google_id=group_google_id,
+            alias=alias,
+            alias_present=alias_present,
+            attempts=attempts,
+            correlation_id=str(confirmation.id),
+            message=(
+                "The approved group alias state is visible, but the uncertain write cannot be "
+                "conclusively attributed to WGASuite. Do not retry automatically."
+                if applied
+                else "Google does not show the approved group alias state, so the uncertain "
+                "write is recorded as not applied. Review the current aliases before starting a "
+                "new change."
+            ),
         )
 
     # Preview --------------------------------------------------------------------------------
@@ -673,14 +782,12 @@ class GoogleWorkspaceGroupAliasService:
         )
         if user_update and confirmation_claim_is_active(user_update.status, user_update.expires_at):
             return True
-        other_groups = self.db.scalars(
-            select(GoogleWorkspaceGroupAliasConfirmation).where(
-                GoogleWorkspaceGroupAliasConfirmation.organization_id == organization_id,
-                GoogleWorkspaceGroupAliasConfirmation.alias_key == alias,
-                GoogleWorkspaceGroupAliasConfirmation.group_google_id != group_google_id,
-            )
-        ).all()
-        return any(confirmation_claim_is_active(row.status, row.expires_at) for row in other_groups)
+        return group_alias_claim_exists(
+            self.db,
+            organization_id=organization_id,
+            address=alias,
+            exclude_group_google_id=group_google_id,
+        )
 
     # Confirmation lifecycle -----------------------------------------------------------------
 

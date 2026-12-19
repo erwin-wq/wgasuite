@@ -30,6 +30,7 @@ from app.models import (
     Organization,
     User,
 )
+from app.services.google_workspace_address_claims import group_alias_claim_exists
 from app.services.google_workspace_domains import GoogleWorkspaceDomains
 from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
@@ -189,9 +190,10 @@ class GoogleWorkspaceUserCreationService:
                 GoogleWorkspaceUserUpdateConfirmation.destination_email_key == email,
             )
         )
-        if rename_claim is not None and confirmation_claim_is_active(
-            rename_claim.status, rename_claim.expires_at
-        ):
+        if (
+            rename_claim is not None
+            and confirmation_claim_is_active(rename_claim.status, rename_claim.expires_at)
+        ) or group_alias_claim_exists(self.db, organization_id=organization_id, address=email):
             raise UserCreationError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ADDRESS_CONFLICT, email
             )

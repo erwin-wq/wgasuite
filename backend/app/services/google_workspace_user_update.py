@@ -33,6 +33,7 @@ from app.models import (
     Organization,
     User,
 )
+from app.services.google_workspace_address_claims import group_alias_claim_exists
 from app.services.google_workspace_admin_roles import GoogleWorkspaceAdminRoles
 from app.services.google_workspace_domains import GoogleWorkspaceDomains
 from app.services.google_workspace_mutation_safety import (
@@ -725,11 +726,16 @@ class GoogleWorkspaceUserUpdateService:
                     GoogleWorkspaceUserCreationConfirmation.target_email_key == destination_email,
                 )
             )
-            if create_claim and (
-                confirmation_claim_is_active(create_claim.status, create_claim.expires_at)
-                or GoogleWorkspaceUserCreationService._confirmation_blocks_new_preview(
-                    create_claim
+            if (
+                create_claim
+                and (
+                    confirmation_claim_is_active(create_claim.status, create_claim.expires_at)
+                    or GoogleWorkspaceUserCreationService._confirmation_blocks_new_preview(
+                        create_claim
+                    )
                 )
+            ) or group_alias_claim_exists(
+                self.db, organization_id=organization.id, address=destination_email
             ):
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_ADDRESS_CONFLICT

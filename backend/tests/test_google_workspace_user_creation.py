@@ -37,6 +37,7 @@ from app.services.google_workspace_user_lookup import (
     GoogleWorkspaceUserProfileContacts,
     GoogleWorkspaceUserProfileValue,
 )
+from tests.group_alias_claims import group_alias_claim
 from tests.test_customer_data_scoping import (
     add_membership,
     add_user,
@@ -532,6 +533,36 @@ def test_pending_rename_claim_blocks_creation_for_same_normalized_address(
     with pytest.raises(GoogleWorkspaceError) as error:
         preview(service, connector, actor)
 
+    assert error.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ADDRESS_CONFLICT
+    assert factory.calls == []
+
+
+@pytest.mark.parametrize(
+    ("claim_status", "expires_in_minutes", "blocks"),
+    [("pending", 5, True), ("unknown", -60, True), ("failed", 5, False)],
+)
+def test_group_alias_claim_blocks_creation_for_same_normalized_address(
+    db_session: Session, claim_status: str, expires_in_minutes: int, blocks: bool
+) -> None:
+    service, factory, _, _, _, connector, actor = creation_service(db_session)
+    db_session.add(
+        group_alias_claim(
+            organization_id=connector.organization_id,
+            customer_id=connector.organization.customer_id,
+            connector=connector,
+            actor_id=actor.id,
+            address="casey@example.test",
+            status=claim_status,
+            expires_at=datetime.now(UTC) + timedelta(minutes=expires_in_minutes),
+        )
+    )
+    db_session.commit()
+
+    if not blocks:
+        assert preview(service, connector, actor).confirmation_token
+        return
+    with pytest.raises(GoogleWorkspaceError) as error:
+        preview(service, connector, actor)
     assert error.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ADDRESS_CONFLICT
     assert factory.calls == []
 

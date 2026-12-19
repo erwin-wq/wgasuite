@@ -22,6 +22,7 @@ from app.services.google_workspace_admin_roles import WorkspaceUserRoleAssignmen
 from app.services.google_workspace_domains import WorkspaceDomain, WorkspaceDomainInventory
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
 from app.services.google_workspace_user_update import GoogleWorkspaceUserUpdateService
+from tests.group_alias_claims import group_alias_claim
 from tests.test_customer_data_scoping import add_user
 from tests.test_google_workspace_connection import create_connector
 
@@ -461,6 +462,35 @@ def test_expired_successful_status_mutation_does_not_permanently_block_profile(
     )
 
     assert preview.target_google_id == "user-1"
+
+
+@pytest.mark.parametrize("claim_status", ["pending", "unknown"])
+def test_group_alias_claim_blocks_rename_to_same_normalized_address(
+    db_session: Session, claim_status: str
+) -> None:
+    setup = setup_service(db_session, [{"users": []}, raw_user()])
+    connector = setup.organization.connector_configs[0]
+    db_session.add(
+        group_alias_claim(
+            organization_id=setup.organization.id,
+            customer_id=setup.organization.customer_id,
+            connector=connector,
+            actor_id=setup.actor.id,
+            address="renamed@example.test",
+            status=claim_status,
+        )
+    )
+    db_session.commit()
+
+    with pytest.raises(GoogleWorkspaceError) as error:
+        setup.service.preview_rename(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            target_google_id="user-1",
+            new_primary_email="RENAMED@example.test",
+        )
+
+    assert error.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_ADDRESS_CONFLICT
 
 
 def test_pending_creation_claim_blocks_rename_to_same_normalized_address(

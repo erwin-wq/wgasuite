@@ -1,5 +1,6 @@
 from datetime import datetime
 from typing import Literal
+from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -84,9 +85,17 @@ class GroupAliasReconciliationRequest(BaseModel):
         return _normalize_address(value)
 
 
+class GroupAliasUnknownResolutionRequest(BaseModel):
+    """Close an unresolved outcome by correlation id; no confirmation token is required."""
+
+    model_config = ConfigDict(extra="forbid")
+    correlation_id: UUID
+    typed_acknowledgement: Literal["RESOLVE UNKNOWN"]
+
+
 class GroupAliasReconciliationRead(BaseModel):
     operation: GroupAliasOperationValue
-    status: Literal["observed_unattributed", "unknown"]
+    status: Literal["observed_unattributed", "observed_not_applied", "unknown"]
     group_google_id: str
     alias: str
     alias_present: bool | None
