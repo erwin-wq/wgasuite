@@ -497,6 +497,61 @@ class GoogleWorkspaceClientFactory:
             )
             raise map_google_api_error(error) from None
 
+    def for_licensing_writes(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        scopes: Sequence[str],
+        request_timeout_seconds: float | None = None,
+    ) -> Any:
+        """Build a fresh, customer-admin-gated License Manager client for one guarded write.
+
+        LIC-001.2: the only factory method that may back a ``licenseAssignments`` insert,
+        patch or delete. Unlike ``for_licensing_reads`` it requires customer-administrator
+        access (not connector-operation access) before any credential lookup; callers must go
+        through the mutation-safety kernel in ``google_workspace_license_changes``.
+        """
+
+        _, connector_config = self._require_tenant_context(
+            actor=actor,
+            organization_id=organization_id,
+            require_admin=True,
+        )
+        credentials, normalized_scopes = self.credential_factory.create_for_licensing(
+            connector_config, scopes
+        )
+        timeout_seconds = self.request_timeout_seconds
+        if request_timeout_seconds is not None:
+            timeout_seconds = max(0.1, min(request_timeout_seconds, timeout_seconds))
+        logger.info(
+            "Creating License Manager write client organization_id=%s connector_id=%s scopes=%s",
+            organization_id,
+            connector_config.id,
+            list(normalized_scopes),
+        )
+        try:
+            authorized_http = AuthorizedHttp(
+                credentials,
+                http=httplib2.Http(timeout=timeout_seconds),
+            )
+            return self.client_builder(
+                "licensing",
+                "v1",
+                http=authorized_http,
+                cache_discovery=False,
+            )
+        except GoogleWorkspaceError:
+            raise
+        except Exception as error:
+            logger.warning(
+                "License Manager write client creation failed organization_id=%s "
+                "connector_id=%s",
+                organization_id,
+                connector_config.id,
+            )
+            raise map_google_api_error(error) from None
+
     def _require_tenant_context(
         self,
         *,

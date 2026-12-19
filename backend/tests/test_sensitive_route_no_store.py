@@ -17,6 +17,7 @@ from functools import cache
 
 from fastapi.routing import APIRoute
 
+from app.api.v1.license_changes import license_changes_router
 from app.api.v1.router import api_router
 from app.api.v1.user_lifecycle import user_lifecycle_router
 
@@ -36,7 +37,11 @@ EXTRA_SENSITIVE_PATHS = frozenset(
 def _write_routes() -> list[APIRoute]:
     return [
         route
-        for route in [*api_router.routes, *user_lifecycle_router.routes]
+        for route in [
+            *api_router.routes,
+            *user_lifecycle_router.routes,
+            *license_changes_router.routes,
+        ]
         if isinstance(route, APIRoute) and route.methods & WRITE_METHODS
     ]
 
@@ -116,6 +121,11 @@ def test_sensitive_route_discovery_covers_known_families() -> None:
         f"{prefix}/users/delete/reauthenticate",
         f"{prefix}/users/unresolved-changes/resolve",
         f"{prefix}/users/update/reconcile",
+        f"{prefix}/users/licenses/changes/reauthenticate",
+        f"{prefix}/users/licenses/changes/preview",
+        f"{prefix}/users/licenses/changes/execute",
+        f"{prefix}/users/licenses/changes/reconcile",
+        f"{prefix}/users/licenses/changes/resolve-unknown",
         "/workspace-tenants/removal-plans/{plan_id}/execute",
     ):
         assert expected in paths
