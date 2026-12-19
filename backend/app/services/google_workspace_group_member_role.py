@@ -478,6 +478,23 @@ class GoogleWorkspaceGroupMemberRoleService:
             raise GroupMemberRoleReconciliationError(
                 GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_NOT_AVAILABLE, confirmation.id, 0
             )
+        # Read-only, so the bearer session is not required to match (a re-login must still be
+        # able to observe an unknown outcome), but an observation through a replaced or
+        # reconfigured connector would not describe the approved change. Role confirmations are
+        # always bound (ck_google_group_membership_role_change). The row stays unknown.
+        try:
+            current = self.groups._local_binding(organization_id)
+        except GoogleWorkspaceError:
+            current = None
+        if (
+            current is None
+            or current.connector_config_id != confirmation.connector_config_id
+            or current.connector_config_revision != confirmation.connector_config_revision
+            or current.customer_id != confirmation.customer_id
+        ):
+            raise GroupMemberRoleReconciliationError(
+                GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID, confirmation.id, 0
+            )
         group, member = self.groups._resolve_change_identities(
             actor,
             organization_id,

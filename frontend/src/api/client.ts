@@ -1371,6 +1371,25 @@ export function reconcileGoogleWorkspaceGroupAlias(
   );
 }
 
+export function resolveUnknownGoogleWorkspaceGroupAlias(
+  organizationId: string,
+  correlationId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupAliasReconciliationResult> {
+  return request<GoogleWorkspaceGroupAliasReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/groups/aliases/resolve-unknown`,
+    {
+      method: "POST",
+      cache: "no-store",
+      body: JSON.stringify({
+        correlation_id: correlationId,
+        typed_acknowledgement: "RESOLVE UNKNOWN"
+      }),
+      signal
+    }
+  );
+}
+
 export function listGoogleWorkspaceOrganizationalUnits(
   organizationId: string,
   signal?: AbortSignal
