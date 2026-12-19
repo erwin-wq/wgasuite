@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 from google.auth.exceptions import RefreshError
 from googleapiclient.errors import HttpError
 from httplib2 import Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import get_current_session_binding
@@ -46,6 +46,9 @@ from app.services.google_workspace_licensing import CATALOGUE_BY_PRODUCT_ID
 from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
     issue_confirmation,
+    reject_pending_confirmation,
+    set_confirmation_status,
+    transition_confirmation_status,
 )
 from app.services.google_workspace_user_lifecycle import EXECUTION_LEASE
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
@@ -840,6 +843,77 @@ def test_state_change_after_preview_rejects_without_write(db_session: Session) -
     assert raised.value.code == GoogleWorkspaceErrorCode.LICENSE_CHANGE_STATE_CHANGED
     assert setup.factory.write_calls() == []
     assert setup.factory.write_factory_calls == []
+    assert confirmation(db_session).status == "rejected"
+
+
+def test_duplicate_execute_never_overwrites_a_consumed_confirmation(
+    db_session: Session,
+) -> None:
+    """Two executes read the row as pending; the first consumes it and ends unknown. The
+    second's fingerprint check then fails, and its rejection must not overwrite unknown."""
+
+    setup = setup_service(db_session)
+    values = intent("license_assign")
+    result = preview(setup, values)
+    row_id = confirmation(db_session).id
+    original_read = setup.service._read_product_state
+
+    def concurrent_first_execute(*args: Any, **kwargs: Any) -> tuple[str, ...]:
+        db_session.execute(
+            update(GoogleWorkspaceLicenseChangeConfirmation)
+            .where(GoogleWorkspaceLicenseChangeConfirmation.id == row_id)
+            .values(status="unknown")
+        )
+        db_session.commit()
+        setup.state.held.add((PRODUCT, STARTER))
+        return original_read(*args, **kwargs)
+
+    setup.service._read_product_state = concurrent_first_execute  # type: ignore[method-assign]
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        execute(setup, result, values)
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.LICENSE_CHANGE_STATE_CHANGED
+    assert setup.factory.write_calls() == []
+    db_session.expire_all()
+    assert confirmation(db_session).status == "unknown"
+
+
+@pytest.mark.parametrize("status", ["executing", "unknown", "succeeded", "failed"])
+def test_kernel_rejection_only_applies_to_pending_rows(db_session: Session, status: str) -> None:
+    setup = setup_service(db_session)
+    preview(setup, intent("license_assign"))
+    row = confirmation(db_session)
+    row.status = status
+    db_session.commit()
+
+    applied = reject_pending_confirmation(
+        db_session, GoogleWorkspaceLicenseChangeConfirmation, row.id, "rejected"
+    )
+    set_confirmation_status(
+        db_session, GoogleWorkspaceLicenseChangeConfirmation, row.id, "expired"
+    )
+
+    assert applied is False
+    db_session.expire_all()
+    assert confirmation(db_session).status == status
+
+
+def test_kernel_conditional_transition_applies_from_expected_status(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    preview(setup, intent("license_assign"))
+    row_id = confirmation(db_session).id
+
+    assert reject_pending_confirmation(
+        db_session, GoogleWorkspaceLicenseChangeConfirmation, row_id, "rejected"
+    )
+    assert not transition_confirmation_status(
+        db_session,
+        GoogleWorkspaceLicenseChangeConfirmation,
+        row_id,
+        expected=("executing",),
+        status="succeeded",
+    )
+    db_session.expire_all()
     assert confirmation(db_session).status == "rejected"
 
 

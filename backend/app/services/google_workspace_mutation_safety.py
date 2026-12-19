@@ -4,7 +4,7 @@ import hashlib
 import json
 import secrets
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
@@ -190,12 +190,62 @@ def consume_confirmation(
     return consumed_id is not None
 
 
+PRE_CONSUME_REJECTION_STATUSES: frozenset[str] = frozenset({"rejected", "expired"})
+
+
+def transition_confirmation_status(
+    db: Session,
+    model: type[Any],
+    confirmation_id: UUID,
+    *,
+    expected: Iterable[ConfirmationStatus],
+    status: ConfirmationStatus,
+) -> bool:
+    """Compare-and-set: change the status only while it is one of ``expected``.
+
+    Returns whether the row was updated. A concurrent execute that already consumed the
+    confirmation (``executing``/``unknown``/``succeeded``/...) is never overwritten by a late
+    rejection from a duplicate request.
+    """
+
+    updated_id = db.execute(
+        update(model)
+        .where(model.id == confirmation_id, model.status.in_(tuple(expected)))
+        .values(status=status)
+        .returning(model.id)
+    ).scalar_one_or_none()
+    db.commit()
+    return updated_id is not None
+
+
+def reject_pending_confirmation(
+    db: Session,
+    model: type[Any],
+    confirmation_id: UUID,
+    status: Literal["rejected", "expired"],
+) -> bool:
+    """Mark a still-pending confirmation rejected or expired; leave any other state alone."""
+
+    return transition_confirmation_status(
+        db, model, confirmation_id, expected=("pending",), status=status
+    )
+
+
 def set_confirmation_status(
     db: Session,
     model: type[Any],
     confirmation_id: UUID,
     status: ConfirmationStatus,
 ) -> None:
+    """Set a confirmation status.
+
+    ``rejected`` and ``expired`` are pre-consume outcomes, so they only apply to a row that is
+    still ``pending`` (see ``reject_pending_confirmation``); other statuses are written as given.
+    """
+
+    if status in PRE_CONSUME_REJECTION_STATUSES:
+        reject_pending_confirmation(db, model, confirmation_id, status)  # type: ignore[arg-type]
+        return
     db.execute(update(model).where(model.id == confirmation_id).values(status=status))
     db.commit()
 

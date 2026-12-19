@@ -43,6 +43,7 @@ from app.services.google_workspace_mutation_safety import (
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
+    reject_pending_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_user_lookup import (
@@ -389,8 +390,9 @@ class GoogleWorkspaceGroupsService:
         if confirmation.status != "pending":
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED)
         if confirmation_is_expired(confirmation.expires_at):
-            confirmation.status = "expired"
-            self.db.commit()
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "expired"
+            )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_EXPIRED)
         # Local bindings first: no Google request (read or write) for an approval issued under
         # another connector configuration or bearer session, or for a legacy unbound row.
@@ -409,21 +411,24 @@ class GoogleWorkspaceGroupsService:
             or group.primary_email.casefold() != confirmation.group_primary_email.casefold()
             or member.primary_email.casefold() != confirmation.member_primary_email.casefold()
         ):
-            confirmation.status = "rejected"
-            self.db.commit()
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "rejected"
+            )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID)
         current = self._all_direct_members(actor, organization_id, group)
         existing = self._find_member(current, member.id, member.primary_email)
         if operation == "add" and existing is not None:
-            confirmation.status = "rejected"
-            self.db.commit()
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "rejected"
+            )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_MEMBER_ALREADY_EXISTS)
         if operation == "remove":
             try:
                 self._validate_removal(existing)
             except GoogleWorkspaceError:
-                confirmation.status = "rejected"
-                self.db.commit()
+                reject_pending_confirmation(
+                    self.db, type(confirmation), confirmation.id, "rejected"
+                )
                 raise
         # Re-check, under the membership lock and in the transaction that consumes the
         # confirmation, that no role change for this membership started since the preview.
@@ -437,8 +442,9 @@ class GoogleWorkspaceGroupsService:
             member_google_id=member.id,
             exclude_operation=operation,
         ):
-            confirmation.status = "rejected"
-            self.db.commit()
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "rejected"
+            )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED)
         # Fresh re-read in the consuming transaction: a reconfiguration committed while the
         # Directory reads above were running must still invalidate the approval.
@@ -563,8 +569,9 @@ class GoogleWorkspaceGroupsService:
             or current.customer_id != confirmation.customer_id
             or not hmac.compare_digest(bound_session, session_binding)
         ):
-            confirmation.status = "rejected"
-            self.db.commit()
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "rejected"
+            )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID)
 
     def _verified_customer_id(self, actor: User, organization_id: UUID) -> str:

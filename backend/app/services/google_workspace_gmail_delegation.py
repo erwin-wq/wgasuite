@@ -42,6 +42,7 @@ from app.services.google_workspace_mutation_safety import (
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
+    reject_pending_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_user_lookup import (
@@ -269,8 +270,9 @@ class GoogleWorkspaceGmailDelegationService:
 
         now = datetime.now(UTC)
         if confirmation_is_expired(confirmation.expires_at, now=now):
-            confirmation.status = "expired"
-            self.db.commit()
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "expired"
+            )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_EXPIRED)
 
         owner, delegate = self._resolve_change_identities(
@@ -286,19 +288,22 @@ class GoogleWorkspaceGmailDelegationService:
             or owner.primary_email.casefold() != confirmation.owner_primary_email.casefold()
             or delegate.primary_email.casefold() != confirmation.delegate_primary_email.casefold()
         ):
-            confirmation.status = "rejected"
-            self.db.commit()
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "rejected"
+            )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_INVALID)
 
         current = self._list_for_owner(actor, organization_id, owner).delegates
         existing = self._find_delegate(current, delegate.primary_email)
         if operation == "create" and existing is not None:
-            confirmation.status = "rejected"
-            self.db.commit()
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "rejected"
+            )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_DELEGATE_ALREADY_EXISTS)
         if operation == "remove" and existing is None:
-            confirmation.status = "rejected"
-            self.db.commit()
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "rejected"
+            )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_DELEGATE_NOT_FOUND)
 
         if not consume_confirmation(

@@ -70,7 +70,8 @@ from app.services.google_workspace_mutation_safety import (
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
-    set_confirmation_status,
+    reject_pending_confirmation,
+    transition_confirmation_status,
 )
 from app.services.google_workspace_user_lifecycle import (
     EXECUTION_LEASE,
@@ -523,7 +524,7 @@ class GoogleWorkspaceLicenseChangeService:
             or target.primary_email.casefold() != confirmation.expected_primary_email.casefold()
             or self._state_fingerprint(target, product, held) != confirmation.state_fingerprint
         ):
-            self._status(confirmation.id, "rejected")
+            self._reject_pending(confirmation.id, "rejected")
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_CHANGE_STATE_CHANGED)
         acquire_mutation_claim_lock(self.db, organization_id, f"user:{target.id}")
         # Repeat the local binding check under the claim lock, in the consuming transaction.
@@ -542,11 +543,11 @@ class GoogleWorkspaceLicenseChangeService:
             self._write(actor, organization_id, intent, target.primary_email)
         except GoogleWorkspaceError as error:
             if is_ambiguous_mutation_error(error) or isinstance(error, _UnverifiedWriteResponse):
-                self._status(confirmation.id, "unknown")
+                self._finish_execution(confirmation.id, "unknown")
                 raise LicenseChangeAmbiguousError(error.code, confirmation.id) from None
-            self._status(confirmation.id, "failed")
+            self._finish_execution(confirmation.id, "failed")
             raise
-        self._status(confirmation.id, "succeeded")
+        self._finish_execution(confirmation.id, "succeeded")
         return LicenseChangeResult(
             operation=intent.operation,
             target_google_id=target.id,
@@ -869,7 +870,7 @@ class GoogleWorkspaceLicenseChangeService:
                 GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_USED
             )
         if confirmation_is_expired(confirmation.expires_at):
-            self._status(confirmation.id, "expired")
+            self._reject_pending(confirmation.id, "expired")
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_EXPIRED
             )
@@ -915,7 +916,7 @@ class GoogleWorkspaceLicenseChangeService:
             or not secrets.compare_digest(confirmation.session_binding_digest, session_binding)
             or not grant_ok
         ):
-            self._status(confirmation.id, "rejected")
+            self._reject_pending(confirmation.id, "rejected")
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_CHANGE_STATE_CHANGED)
 
     # Google reads ---------------------------------------------------------------------------
@@ -1138,12 +1139,26 @@ class GoogleWorkspaceLicenseChangeService:
             }
         )
 
-    def _status(self, confirmation_id: UUID, status: str) -> None:
-        set_confirmation_status(
+    def _reject_pending(
+        self, confirmation_id: UUID, status: Literal["rejected", "expired"]
+    ) -> None:
+        # Compare-and-set from pending: a duplicate execute whose checks fail must never
+        # overwrite a confirmation another request already consumed (executing/unknown/...).
+        reject_pending_confirmation(
+            self.db, GoogleWorkspaceLicenseChangeConfirmation, confirmation_id, status
+        )
+
+    def _finish_execution(
+        self, confirmation_id: UUID, status: Literal["unknown", "failed", "succeeded"]
+    ) -> None:
+        # Only the consuming request moves its own executing row; a stale-lease resolution
+        # that already concluded the row is not overwritten.
+        transition_confirmation_status(
             self.db,
             GoogleWorkspaceLicenseChangeConfirmation,
             confirmation_id,
-            status,  # type: ignore[arg-type]
+            expected=("executing",),
+            status=status,
         )
 
 

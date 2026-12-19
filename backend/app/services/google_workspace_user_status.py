@@ -44,6 +44,7 @@ from app.services.google_workspace_mutation_safety import (
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
+    reject_pending_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_user_lookup import (
@@ -265,8 +266,9 @@ class GoogleWorkspaceUserStatusService:
                 confirmation.target_google_id,
             )
         if confirmation_is_expired(confirmation.expires_at):
-            confirmation.status = "expired"
-            self.db.commit()
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "expired"
+            )
             raise UserStatusTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_EXPIRED,
                 confirmation.target_google_id,
@@ -276,8 +278,9 @@ class GoogleWorkspaceUserStatusService:
                 actor, organization_id, confirmation.target_primary_email, operation
             )
         except UserStatusTargetError as error:
-            confirmation.status = "rejected"
-            self.db.commit()
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "rejected"
+            )
             if error.code in {
                 GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_SUSPENDED,
                 GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_ACTIVE,
@@ -297,8 +300,9 @@ class GoogleWorkspaceUserStatusService:
             or target.suspended != confirmation.expected_suspended
             or target.suspension_reason != confirmation.expected_suspension_reason
         ):
-            confirmation.status = "rejected"
-            self.db.commit()
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "rejected"
+            )
             raise UserStatusTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_STATE_CHANGED,
                 confirmation.target_google_id,
