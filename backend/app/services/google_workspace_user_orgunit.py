@@ -5,7 +5,7 @@ import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, Protocol
 from uuid import UUID
 
 from googleapiclient.errors import HttpError
@@ -48,6 +48,10 @@ from app.services.google_workspace_mutation_safety import (
     mark_confirmation_reconciled,
     set_confirmation_status,
 )
+from app.services.google_workspace_orgunit_occupancy import (
+    GoogleWorkspaceOrgUnitOccupancy,
+    OrgUnitMoveAdminCoverage,
+)
 from app.services.google_workspace_orgunits import (
     GoogleWorkspaceOrganizationalUnits,
     OrganizationalUnit,
@@ -70,6 +74,19 @@ USER_ORGUNIT_FIELDS = (
 )
 
 
+class MoveAdminCoverageReader(Protocol):
+    def read_move_admin_coverage(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        customer_id: str,
+        source_org_unit_path: str,
+        destination_org_unit_id: str,
+        request_timeout_seconds: float | None = None,
+    ) -> OrgUnitMoveAdminCoverage: ...
+
+
 @dataclass(frozen=True)
 class UserOrgUnitMovePreview:
     organization_id: UUID
@@ -82,6 +99,8 @@ class UserOrgUnitMovePreview:
     confirmation_token: str
     expires_at: datetime
     effect: str
+    # DIR-003.6 follow-up: informational only, deliberately not bound into the confirmation.
+    admin_coverage: OrgUnitMoveAdminCoverage | None = None
 
 
 @dataclass(frozen=True)
@@ -103,6 +122,27 @@ class UserOrgUnitMoveReconciliationResult:
     attempts: int
     correlation_id: str
     message: str
+
+
+def move_admin_coverage_audit_metadata(
+    coverage: OrgUnitMoveAdminCoverage | None,
+) -> dict[str, object]:
+    """Aggregate audit metadata for the preview's admin-coverage diff: counts and status only."""
+
+    if coverage is None:
+        return {}
+    if coverage.status != "complete":
+        return {
+            "admin_coverage_status": coverage.status,
+            "admin_coverage_unavailable_reason": coverage.unavailable_reason,
+        }
+    return {
+        "admin_coverage_status": coverage.status,
+        "admin_coverage_gained_count": len(coverage.gained),
+        "admin_coverage_lost_count": len(coverage.lost),
+        "admin_coverage_unchanged_count": len(coverage.unchanged),
+        "admin_coverage_customer_scope_count": coverage.customer_scope_assignment_count,
+    }
 
 
 class UserOrgUnitTargetError(GoogleWorkspaceError):
@@ -156,6 +196,7 @@ class GoogleWorkspaceUserOrgUnitService:
         user_lookup: GoogleWorkspaceUserLookup,
         orgunits: GoogleWorkspaceOrganizationalUnits,
         admin_roles: UserRoleAssignmentReader | None = None,
+        move_coverage: MoveAdminCoverageReader | None = None,
     ) -> None:
         self.db = db
         self.client_factory = client_factory
@@ -163,17 +204,24 @@ class GoogleWorkspaceUserOrgUnitService:
         self.orgunits = orgunits
         # Without role evidence the privilege preflight fails closed.
         self.admin_roles = admin_roles
+        # Optional, informational admin-coverage comparison for the preview (never blocks).
+        self.move_coverage = move_coverage
 
     @classmethod
     def from_settings(cls, db: Session) -> GoogleWorkspaceUserOrgUnitService:
         factory = GoogleWorkspaceClientFactory.from_settings(db)
         lookup = GoogleWorkspaceUserLookup(factory)
+        orgunits = GoogleWorkspaceOrganizationalUnits(db, factory, lookup)
+        admin_roles = GoogleWorkspaceAdminRoles(db, factory, lookup)
         return cls(
             db,
             factory,
             lookup,
-            GoogleWorkspaceOrganizationalUnits(db, factory, lookup),
-            GoogleWorkspaceAdminRoles(db, factory, lookup),
+            orgunits,
+            admin_roles,
+            GoogleWorkspaceOrgUnitOccupancy(
+                db, factory, lookup, orgunits=orgunits, admin_roles=admin_roles
+            ),
         )
 
     def preview_move(
@@ -188,6 +236,8 @@ class GoogleWorkspaceUserOrgUnitService:
         organization, connector, target, destination = self._resolve(
             actor, organization_id, user_id, destination_org_unit_id
         )
+        # Read before taking the claim lock so no Google call runs while it is held.
+        admin_coverage = self._read_admin_coverage(actor, organization_id, target, destination)
         acquire_mutation_claim_lock(self.db, organization_id, f"user:{target.id}")
         if conflicting_user_mutation_exists(
             self.db,
@@ -260,7 +310,32 @@ class GoogleWorkspaceUserOrgUnitService:
                 "Workspace services and policies may change; WGASuite cannot calculate the "
                 "exact impact."
             ),
+            admin_coverage=admin_coverage,
         )
+
+    def _read_admin_coverage(
+        self,
+        actor: User,
+        organization_id: UUID,
+        target: GoogleWorkspaceUserLookupResult,
+        destination: OrganizationalUnit,
+    ) -> OrgUnitMoveAdminCoverage | None:
+        """Informational coverage diff; never raises and is never part of the confirmation."""
+
+        source_path = target.org_unit_path
+        if self.move_coverage is None or not source_path or source_path == destination.path:
+            return None
+        try:
+            return self.move_coverage.read_move_admin_coverage(
+                actor=actor,
+                organization_id=organization_id,
+                customer_id=target.customer_id,
+                source_org_unit_path=source_path,
+                destination_org_unit_id=destination.id,
+            )
+        except Exception as error:
+            # Defensive: the reader contract is "never raises"; a move is never blocked on it.
+            return OrgUnitMoveAdminCoverage.unavailable(map_google_api_error(error).code.value)
 
     def execute_move(
         self,

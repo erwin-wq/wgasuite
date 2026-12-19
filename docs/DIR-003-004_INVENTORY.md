@@ -346,7 +346,10 @@ separately identified target and explicit per-operation authorization.
 - **Status (2026-12-19):** implemented and mock-tested (endpoint
   `POST …/google-workspace/orgunits/occupancy`, OU detail panel "Occupancy and admin coverage"; see
   `docs/GOOGLE_WORKSPACE_CONNECTOR.md`). Live read-only acceptance pending owner approval. The
-  optional admin-coverage change in the user OU move preview is not built (follow-up). The occupancy
+  optional admin-coverage change in the user OU move preview is built (follow-up done 2026-12-19,
+  mock-tested): gained / lost / unchanged OU-scoped assignments plus the customer-wide count,
+  informational only, not part of the confirmation bindings, and "unavailable" with the error code
+  instead of blocking when the role read fails. The occupancy
   counts are the user and child-OU part of the emptiness proof required by decision 4; the device
   part still needs the ChromeOS read scope (DEV-001).
 - **Priority:** P1; prerequisite for any of DIR-003.7–.9 and improves DIR-003.2 previews.
@@ -498,7 +501,7 @@ recommendations where they differ.
 | --- | --- |
 | DIR-003.4 | Closed 2026-12-19. Clearing an OU description is unsupported by Google (API and Admin Console both ignore an empty value; non-empty edits apply). Owner accepted the non-empty description `WGASuite DIR-003.4 live acceptance` as the QA OU baseline. |
 | DIR-003.5 | Gate item, in progress (separate branch). |
-| DIR-003.6 | Implemented 2026-12-19; live read-only acceptance the same day: user/OU counts for `/` (2 direct, 2 subtree, 3 child OUs) and `/WGASuite-Create-QA` (0/0/0) matched the Admin Console user list. OU-scoped admin coverage (none; 2 customer-wide assignments) not independently cross-checked. |
+| DIR-003.6 | Implemented 2026-12-19; live read-only acceptance the same day: user/OU counts for `/` (2 direct, 2 subtree, 3 child OUs) and `/WGASuite-Create-QA` (0/0/0) matched the Admin Console user list. OU-scoped admin coverage (none; 2 customer-wide assignments) not independently cross-checked. Follow-up done the same day: admin-coverage change in the user OU move preview (mock-tested; not bound into the confirmation; never blocks the move). |
 | DIR-003.7 rename / DIR-003.8 reparent | Deferred beyond the gate; maybe later. |
 | DIR-003.9 delete | Deferred beyond the gate; if built, mandatory emptiness proof (users, child OUs, devices via ChromeOS read scope) or refusal. |
 | ChromeOS device OU moves / device counts | Moved to DEV-001. |

@@ -486,6 +486,30 @@ Budget:     users.list at most 20 pages x 500 users
   authorization matches the other OU reads (connector-operation access to the customer), and the
   audit event `google_workspace.orgunit.occupancy_viewed` records counts and statuses only.
 
+### Admin-coverage change in the user OU move preview (DIR-003.6 follow-up)
+
+The guarded single-user OU move preview (`POST …/google-workspace/users/orgunit/preview`) also
+returns `admin_coverage`: the `ORG_UNIT`-scoped role assignments that **gain** scope over the user
+(scoped to the destination OU or an ancestor, not to the source chain), **lose** scope (source
+chain only) or keep it (**unchanged**, a common ancestor), each with role ID/name, assignee type and
+ID and the scope OU path, plus the count of customer-wide assignments (unaffected by a move). It
+reuses one `orgunits.list` and `roles.list` + `roleAssignments.list` with the existing read-only
+scopes, read before the preview's claim lock is taken; no user is listed.
+
+- **Informational, not bound.** The coverage is deliberately not part of the confirmation record
+  or its bindings: it describes Google's delegated-admin configuration, which can change at any
+  time independently of WGASuite and is not something the move writes. Binding it would let
+  unrelated role churn or an unavailable role read block a move without making the write safer.
+  The existing bindings (connector revision, session, actor, user ID, source path, destination ID
+  and path) are unchanged.
+- **Never blocks.** Any failure of this read (role-management scope missing, Google error, OU not
+  in the hierarchy, even a tenant-context error, since the move verifies the tenant itself)
+  returns `status = "unavailable"` with the error code; the preview and confirmation still work
+  and the UI shows "Admin coverage unavailable" with that code.
+- The response stays `no-store`; the `google_workspace.user.orgunit_move_previewed` audit adds
+  only the coverage status, the gained/lost/unchanged counts and the customer-wide count (or the
+  unavailable reason). Group-derived and effective permissions are not evaluated.
+
 ## Guarded Organizational Unit creation and description editing
 
 Customer administrators can create one child OU beneath a verified ordinary parent or update only
