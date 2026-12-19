@@ -99,6 +99,14 @@ from app.schemas.google_workspace_group import (
     GroupMemberListRead,
     GroupMemberListRequest,
     GroupMemberRead,
+    GroupMemberRoleMutationRead,
+    GroupMemberRoleMutationRequest,
+    GroupMemberRolePreviewRead,
+    GroupMemberRolePreviewRequest,
+    GroupMemberRoleReauthenticateRead,
+    GroupMemberRoleReauthenticateRequest,
+    GroupMemberRoleReconciliationRead,
+    GroupMemberRoleReconciliationRequest,
     GroupMembershipMutationRead,
     GroupMembershipMutationRequest,
     GroupMembershipPreviewRead,
@@ -263,6 +271,11 @@ from app.services.google_workspace_gmail_delegation import (
     GmailDelegateReconciliationError,
     GoogleWorkspaceGmailDelegationReconciliationService,
     GoogleWorkspaceGmailDelegationService,
+)
+from app.services.google_workspace_group_member_role import (
+    GoogleWorkspaceGroupMemberRoleService,
+    GroupMemberRoleAmbiguousError,
+    GroupMemberRoleReconciliationError,
 )
 from app.services.google_workspace_groups import (
     GoogleWorkspaceGroupReconciliationService,
@@ -6170,6 +6183,14 @@ GROUP_HTTP_STATUS = {
     GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_NOT_AVAILABLE: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_EXPIRED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.GOOGLE_OPERATION_BUDGET_EXCEEDED: (status.HTTP_502_BAD_GATEWAY),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_UNCHANGED: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GROUP_ROLE_INPUT_INVALID: status.HTTP_422_UNPROCESSABLE_CONTENT,
+    GoogleWorkspaceErrorCode.GROUP_ROLE_STATE_CHANGED: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GROUP_ROLE_LAST_OWNER_PROTECTED: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GROUP_ROLE_MEMBER_PROTECTED: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.GROUP_ROLE_REAUTHENTICATION_REQUIRED: status.HTTP_401_UNAUTHORIZED,
+    GoogleWorkspaceErrorCode.GROUP_ROLE_REAUTHENTICATION_FAILED: status.HTTP_401_UNAUTHORIZED,
+    GoogleWorkspaceErrorCode.GROUP_ROLE_TYPED_CONFIRMATION_INVALID: status.HTTP_409_CONFLICT,
 }
 GROUP_REJECTION_CODES = frozenset(
     {
@@ -6188,6 +6209,14 @@ GROUP_REJECTION_CODES = frozenset(
         GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED,
         GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_NOT_AVAILABLE,
         GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_EXPIRED,
+        GoogleWorkspaceErrorCode.GROUP_ROLE_UNCHANGED,
+        GoogleWorkspaceErrorCode.GROUP_ROLE_INPUT_INVALID,
+        GoogleWorkspaceErrorCode.GROUP_ROLE_STATE_CHANGED,
+        GoogleWorkspaceErrorCode.GROUP_ROLE_LAST_OWNER_PROTECTED,
+        GoogleWorkspaceErrorCode.GROUP_ROLE_MEMBER_PROTECTED,
+        GoogleWorkspaceErrorCode.GROUP_ROLE_REAUTHENTICATION_REQUIRED,
+        GoogleWorkspaceErrorCode.GROUP_ROLE_REAUTHENTICATION_FAILED,
+        GoogleWorkspaceErrorCode.GROUP_ROLE_TYPED_CONFIRMATION_INVALID,
     }
 )
 
@@ -6757,6 +6786,264 @@ def reconcile_google_workspace_group_member_remove(
         db=db,
         current_user=current_user,
     )
+
+
+ROLE_BASE = "/organizations/{organization_id}/google-workspace/groups/members/role"
+
+
+@api_router.post(
+    f"{ROLE_BASE}/reauthenticate",
+    response_model=GroupMemberRoleReauthenticateRead,
+    tags=["google-workspace"],
+)
+def reauthenticate_google_workspace_group_member_role(
+    organization_id: UUID,
+    payload: GroupMemberRoleReauthenticateRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> GroupMemberRoleReauthenticateRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.group_member_role.reauthenticated"
+    require_groups_admin(db=db, current_user=current_user, organization=organization, action=action)
+    try:
+        result = GoogleWorkspaceGroupMemberRoleService.from_settings(db).reauthenticate(
+            actor=current_user,
+            organization_id=organization.id,
+            group_email=payload.group_email,
+            member_email=payload.member_email,
+            target_role=payload.target_role,
+            password=payload.password.get_secret_value(),
+            session_binding=session_binding,
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_group",
+            object_id=payload.group_email,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in GROUP_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"target_role": payload.target_role}),
+        )
+        raise group_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_group",
+        object_id=payload.group_email,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {"target_role": payload.target_role, "recent_reauthentication": True}
+        ),
+    )
+    return GroupMemberRoleReauthenticateRead(**result.__dict__)
+
+
+@api_router.post(
+    f"{ROLE_BASE}/preview",
+    response_model=GroupMemberRolePreviewRead,
+    tags=["google-workspace"],
+)
+def preview_google_workspace_group_member_role(
+    organization_id: UUID,
+    payload: GroupMemberRolePreviewRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> GroupMemberRolePreviewRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.group_member_role.previewed"
+    require_groups_admin(db=db, current_user=current_user, organization=organization, action=action)
+    try:
+        result = GoogleWorkspaceGroupMemberRoleService.from_settings(db).preview(
+            actor=current_user,
+            organization_id=organization.id,
+            group_email=payload.group_email,
+            member_email=payload.member_email,
+            target_role=payload.target_role,
+            reauthentication_token=payload.reauthentication_token,
+            session_binding=session_binding,
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_group",
+            object_id=payload.group_email,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in GROUP_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"target_role": payload.target_role}),
+        )
+        raise group_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_group",
+        object_id=result.group_primary_email,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {
+                "member_primary_email": result.member_primary_email,
+                "current_role": result.current_role,
+                "target_role": result.target_role,
+                "owner_change": result.owner_change,
+                "recent_reauthentication": result.requires_reauthentication,
+            }
+        ),
+    )
+    return GroupMemberRolePreviewRead(**result.__dict__)
+
+
+@api_router.post(
+    ROLE_BASE,
+    response_model=GroupMemberRoleMutationRead,
+    tags=["google-workspace"],
+)
+def change_google_workspace_group_member_role(
+    organization_id: UUID,
+    payload: GroupMemberRoleMutationRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
+) -> GroupMemberRoleMutationRead:
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.group_member_role.changed"
+    require_groups_admin(db=db, current_user=current_user, organization=organization, action=action)
+    try:
+        result = GoogleWorkspaceGroupMemberRoleService.from_settings(db).execute(
+            actor=current_user,
+            organization_id=organization.id,
+            confirmation_token=payload.confirmation_token,
+            target_role=payload.target_role,
+            typed_confirmation=payload.typed_confirmation,
+            session_binding=session_binding,
+        )
+    except GoogleWorkspaceError as error:
+        ambiguous = isinstance(error, GroupMemberRoleAmbiguousError)
+        detail = (
+            {"correlation_id": error.correlation_id, "reconciliation_available": True}
+            if isinstance(error, GroupMemberRoleAmbiguousError)
+            else None
+        )
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_group",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome=(
+                "unknown"
+                if ambiguous
+                else "rejected"
+                if error.code in GROUP_REJECTION_CODES
+                else "failure"
+            ),
+            reason=error.code.value,
+            metadata=mutation_audit_metadata(
+                {
+                    "target_role": payload.target_role,
+                    "timeout_occurred": error.code == GoogleWorkspaceErrorCode.GOOGLE_TIMEOUT,
+                    **(detail or {}),
+                }
+            ),
+        )
+        raise group_http_error(error, extra_detail=detail) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_group",
+        object_id=result.group_primary_email,
+        customer_id=organization.customer_id,
+        metadata=mutation_audit_metadata(
+            {
+                "group_primary_email": result.group_primary_email,
+                "member_primary_email": result.member_primary_email,
+                "previous_role": result.previous_role,
+                "member_role": result.role,
+                "owner_change": "OWNER" in {result.previous_role, result.role},
+            }
+        ),
+    )
+    return GroupMemberRoleMutationRead(**result.__dict__)
+
+
+@api_router.post(
+    f"{ROLE_BASE}/reconcile",
+    response_model=GroupMemberRoleReconciliationRead,
+    tags=["google-workspace"],
+)
+def reconcile_google_workspace_group_member_role(
+    organization_id: UUID,
+    payload: GroupMemberRoleReconciliationRequest,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> GroupMemberRoleReconciliationRead:
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.group_member_role.reconciled"
+    require_groups_admin(db=db, current_user=current_user, organization=organization, action=action)
+    try:
+        result = GoogleWorkspaceGroupMemberRoleService.from_settings(db).reconcile(
+            actor=current_user,
+            organization_id=organization.id,
+            confirmation_token=payload.confirmation_token,
+            target_role=payload.target_role,
+        )
+    except GoogleWorkspaceError as error:
+        metadata: dict[str, object] = {"final_state": "unknown"}
+        if isinstance(error, GroupMemberRoleReconciliationError):
+            metadata.update(
+                {
+                    "correlation_id": error.correlation_id,
+                    "reconciliation_attempts": error.attempts,
+                }
+            )
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_group",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in GROUP_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata(metadata),
+        )
+        raise group_http_error(error) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_group",
+        object_id=result.group_primary_email,
+        customer_id=organization.customer_id,
+        outcome="success" if result.status == "verified" else "unknown",
+        reason=None if result.status == "verified" else "state_not_observed",
+        metadata=mutation_audit_metadata(
+            {
+                "correlation_id": result.correlation_id,
+                "reconciliation_attempts": result.attempts,
+                "final_state": result.status,
+                "observed_role": result.observed_role,
+                "target_role": result.target_role,
+            }
+        ),
+    )
+    return GroupMemberRoleReconciliationRead(**result.__dict__)
 
 
 @api_router.post(

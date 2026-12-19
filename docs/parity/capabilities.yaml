@@ -235,6 +235,10 @@
     "wgasuite.dir0013.task": {
       "title": "DIR-001.3 secret-safe password lifecycle",
       "url": "https://app.asana.com/1/1198172217694356/task/1221541628690622"
+    },
+    "wgasuite.gw0071.task": {
+      "title": "GW-007.1 guarded group member role change",
+      "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820063189399"
     }
   },
   "inventory_counts": {
@@ -33456,7 +33460,7 @@
       "google": {
         "api": "Admin SDK Directory API",
         "methods": [
-          "members.update"
+          "members.patch"
         ],
         "scopes": [
           "https://www.googleapis.com/auth/admin.directory.group.member"
@@ -33479,11 +33483,17 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_group_member_role.py",
+          "backend/app/api/v1/router.py",
+          "frontend/src/features/google-workspace/GroupMemberRoleChange.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.gw0071.task"
+        ],
+        "limitations": "Single direct internal-user membership role change (MEMBER/MANAGER/OWNER) with a role-only members.patch, digest-only single-use confirmation bound to tenant, connector revision, session and observed role, no-retry execution and read-only reconciliation. Granting or revoking OWNER additionally requires session-bound password reauthentication and typed confirmation; the last direct owner cannot be demoted. Delivery settings, external/nested members, selectors, CSV and bulk updates are not implemented. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "DIR-002",
@@ -33491,14 +33501,17 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.gw0071.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
         "upstream.gam7.grammar",
-        "google.directory.reference"
+        "google.directory.reference",
+        "wgasuite.gw0071.task"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },
