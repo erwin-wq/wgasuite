@@ -658,14 +658,18 @@ class GoogleWorkspaceLicenseChangeService:
         client: Any | None = None
         try:
             client = self._read_client(actor, organization_id, timeout)
+
+            def holds(sku_id: str) -> bool:
+                # Observation is strict: any 400/403 on a written (reviewed) SKU is treated as
+                # "product not available" and leaves the outcome unresolved, never as "not held".
+                return self._holds(client, product, sku_id, email, first_sku=True)
+
             if confirmation.operation == "license_assign":
-                return self._holds(client, product, confirmation.sku_id, email)
+                return holds(confirmation.sku_id)
             if confirmation.operation == "license_remove":
-                return not self._holds(client, product, confirmation.sku_id, email)
+                return not holds(confirmation.sku_id)
             assert confirmation.new_sku_id is not None
-            return self._holds(
-                client, product, confirmation.new_sku_id, email
-            ) and not self._holds(client, product, confirmation.sku_id, email)
+            return holds(confirmation.new_sku_id) and not holds(confirmation.sku_id)
         finally:
             _close(client, organization_id)
 
@@ -937,18 +941,34 @@ class GoogleWorkspaceLicenseChangeService:
         deadline = self.monotonic() + STATE_READ_MAX_SECONDS
         try:
             client = self._read_client(actor, organization_id, STATE_READ_TIMEOUT_SECONDS)
-            for sku in product.skus:
+            for index, sku in enumerate(product.skus):
                 if self.monotonic() >= deadline:
                     raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_STATE_INCOMPLETE)
-                if self._holds(client, product, sku.sku_id, primary_email):
+                if self._holds(
+                    client, product, sku.sku_id, primary_email, first_sku=index == 0
+                ):
                     held.append(sku.sku_id)
         finally:
             _close(client, organization_id)
         return tuple(sorted(held))
 
     def _holds(
-        self, client: Any, product: LicenseProduct, sku_id: str, primary_email: str
+        self,
+        client: Any,
+        product: LicenseProduct,
+        sku_id: str,
+        primary_email: str,
+        *,
+        first_sku: bool,
     ) -> bool:
+        """Whether the user holds one SKU; same classification as the read family.
+
+        404 means not held. A 400 or 403 on the product's first catalogued SKU means the tenant
+        lacks the product. On a later SKU a 400 means that SKU is not assignable in this tenant
+        (not held), while a 403 may be a permission problem and fails closed as incomplete; it
+        is never treated as "not held".
+        """
+
         try:
             response = (
                 client.licenseAssignments()
@@ -965,6 +985,8 @@ class GoogleWorkspaceLicenseChangeService:
             if status_code == 404:
                 return False
             if status_code == 400:
+                if not first_sku:
+                    return False
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.LICENSE_PRODUCT_NOT_AVAILABLE
                 ) from None
@@ -972,6 +994,8 @@ class GoogleWorkspaceLicenseChangeService:
             if mapped.code == GoogleWorkspaceErrorCode.GOOGLE_FORBIDDEN:
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.LICENSE_PRODUCT_NOT_AVAILABLE
+                    if first_sku
+                    else GoogleWorkspaceErrorCode.LICENSE_STATE_INCOMPLETE
                 ) from None
             raise _licensing_error(mapped) from None
         except GoogleWorkspaceError:

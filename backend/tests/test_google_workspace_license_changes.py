@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -144,6 +144,8 @@ class FakeLicenseAssignments:
         key = (kwargs["productId"], kwargs["skuId"])
         if self.client.get_error is not None:
             response: Any = self.client.get_error
+        elif key in state.errors:
+            response = state.errors[key]
         elif key in state.held:
             response = {
                 "productId": kwargs["productId"],
@@ -167,6 +169,7 @@ class FakeLicenseAssignments:
 @dataclass
 class LicenseState:
     held: set[tuple[str, str]]
+    errors: dict[tuple[str, str], Exception] = field(default_factory=dict)
 
 
 class FakeLicensingClient:
@@ -777,6 +780,40 @@ def test_unavailable_product_read_fails_closed(db_session: Session) -> None:
     with pytest.raises(GoogleWorkspaceError) as raised:
         preview(setup, intent("license_assign"))
     assert raised.value.code == GoogleWorkspaceErrorCode.LICENSE_PRODUCT_NOT_AVAILABLE
+
+
+def test_first_sku_forbidden_means_product_not_available(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    setup.state.errors[(PRODUCT, PRODUCT_SKUS[0])] = http_error(403, "forbidden")
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        preview(setup, intent("license_assign"))
+    assert raised.value.code == GoogleWorkspaceErrorCode.LICENSE_PRODUCT_NOT_AVAILABLE
+
+
+def test_later_sku_400_is_not_held_and_the_change_proceeds(db_session: Session) -> None:
+    """A Business tenant gets 400 for legacy/education SKUs of Google-Apps: not held."""
+
+    setup = setup_service(db_session, held={(PRODUCT, STARTER)})
+    later = [sku for sku in PRODUCT_SKUS[1:] if sku not in {STARTER, STANDARD}]
+    for sku in later[:3]:
+        setup.state.errors[(PRODUCT, sku)] = http_error(400, "invalid")
+    values = intent("license_reassign", STARTER, STANDARD)
+    result = preview(setup, values)
+    setup.factory.write_response = {"productId": PRODUCT, "skuId": STANDARD, "userId": TARGET_EMAIL}
+
+    execute(setup, result, values)
+
+    assert [call["method"] for call in setup.factory.write_calls()] == ["patch"]
+    assert confirmation(db_session).status == "succeeded"
+
+
+def test_later_sku_403_fails_closed_as_incomplete(db_session: Session) -> None:
+    setup = setup_service(db_session, held={(PRODUCT, STARTER)})
+    setup.state.errors[(PRODUCT, PRODUCT_SKUS[-1])] = http_error(403, "forbidden")
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        preview(setup, intent("license_remove", STARTER))
+    assert raised.value.code == GoogleWorkspaceErrorCode.LICENSE_STATE_INCOMPLETE
+    assert setup.factory.write_calls() == []
 
 
 def test_state_read_over_budget_is_incomplete(db_session: Session) -> None:
