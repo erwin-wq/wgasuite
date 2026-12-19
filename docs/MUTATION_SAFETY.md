@@ -1,7 +1,7 @@
 # Google Workspace mutation safety
 
 WGASuite exposes deliberately narrow Google Workspace mutation families: Gmail mailbox delegate
-create/remove, direct Google Group member add/remove, eligible Directory user
+create/remove, direct Google Group member add/remove and role change, eligible Directory user
 suspend/reactivate, standard-user creation, guarded user-alias add/remove, guarded group-alias
 add/remove, user Organizational Unit movement, and selected
 Organizational Unit changes. They retain separate API scopes and operation-specific eligibility
@@ -62,6 +62,14 @@ Alembic migration is required.
 - Groups proves group ownership through the verified Google customer, supports direct internal
   users only, adds only `MEMBER`, and protects owners, nested/external/customer-wide and special
   groups.
+- Group member role change (GW-007.1) sends one role-only `members.patch` per confirmation. Its
+  confirmation additionally binds the customer, connector ID and revision, observed and requested
+  roles, a membership state fingerprint and the bearer session; any difference at execution is
+  `group_role_state_changed` with no Google write. Granting or revoking `OWNER` also requires a
+  session-, revision-, target- and role-bound password reauthentication grant, typed confirmation
+  of the member address and a bound direct-owner count; the last direct owner cannot be demoted.
+  The actor, delegated administrator and service identity are protected, and add/remove and role
+  changes for the same membership cannot be in flight together.
 - User status protects super/delegated admins, the DWD subject, identifiable acting admin, service
   identities and archived/deleted users. Reactivation is limited to verified administrator-driven
   suspensions and writes only the `suspended` property.

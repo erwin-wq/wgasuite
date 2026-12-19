@@ -697,6 +697,10 @@ POST /api/v1/organizations/{organization_id}/google-workspace/groups/members/add
 POST /api/v1/organizations/{organization_id}/google-workspace/groups/members/remove/preview
 POST /api/v1/organizations/{organization_id}/google-workspace/groups/members/remove
 POST /api/v1/organizations/{organization_id}/google-workspace/groups/members/remove/reconcile
+POST /api/v1/organizations/{organization_id}/google-workspace/groups/members/role/reauthenticate
+POST /api/v1/organizations/{organization_id}/google-workspace/groups/members/role/preview
+POST /api/v1/organizations/{organization_id}/google-workspace/groups/members/role
+POST /api/v1/organizations/{organization_id}/google-workspace/groups/members/role/reconcile
 ```
 
 The service resolves the configured delegated administrator with Directory user lookup and takes
@@ -713,7 +717,7 @@ distinct in the UI; an empty page is a successful read.
 
 Add supports only an existing internal Directory user. User aliases resolve to a canonical primary
 email and the user's `customerId` must match the verified group customer. New memberships always
-use role `MEMBER`; role changes are not available. Remove supports only an existing direct internal
+use role `MEMBER`; roles are changed only through the separate role-change workflow below. Remove supports only an existing direct internal
 user membership. Owner memberships are conservatively protected from all removal in this release,
 which also prevents last-owner removal. Nested groups, external/customer-wide identities and
 recognized dynamic/special groups are read-only. If Google reports that a group cannot be changed
@@ -729,11 +733,39 @@ polls with the same 0/0.5/1/2-second backoff, five-second read timeout and 20-se
 Presence verifies add state and absence verifies remove state; neither proves which request caused
 the observed state. The original failure audit remains separate from every reconciliation audit.
 
+### Direct member role changes (GW-007.1)
+
+A customer administrator can change the role of one existing direct internal-user membership
+between `MEMBER`, `MANAGER` and `OWNER`. The workflow never adds or removes a member: the only
+Google write is `members.patch(groupKey=<group ID>, memberKey=<immutable user ID>,
+body={"role": <target>})` with `num_retries=0` under the existing `admin.directory.group.member`
+scope. The preview re-resolves the canonical group and user exactly like add/remove, lists direct
+members, and rejects nested/external/customer-wide/unknown members, unchanged roles, the actor's
+own account, the delegated administrator subject and the connector service identity.
+
+The confirmation (five minutes, single use, digest-only) is bound to the actor, organization,
+customer, connector ID and `connection_config_revision`, the immutable group/member IDs and
+addresses, the member's Google customer, the observed current and requested roles, a state
+fingerprint and the exact bearer-session binding. Execution re-reads all of that state and returns
+`group_role_state_changed` before any Google write if anything differs, including a connector
+revision change. An add/remove and a role change for the same membership cannot be in flight at the
+same time.
+
+Granting or revoking `OWNER` is stricter: the administrator must first reauthenticate with their
+WGASuite password (a grant bound to the bearer session, tenant, connector revision, group/member
+pair and target role, consumed by the preview), must type the member's primary address at
+execution, and the group's last direct owner can never be demoted. Ownership previews also bind the
+direct-owner count, so a concurrent owner change elsewhere invalidates the approval.
+
+Ambiguous outcomes (timeouts, network errors, 5xx, or an unexpected write response) stay `unknown`
+and can only be reconciled with the same bounded direct-member list polls; observing the requested
+role verifies the current state but not which request caused it.
+
 Connector operators may use group discovery and direct-member reads. Membership preview, execute
 and reconciliation endpoints require platform-admin or active customer-admin access. Backend role
 and tenant checks always occur before credential material is loaded. Group creation/deletion,
-role changes, settings, dynamic membership rules and bulk operations remain out of scope; editable
-group aliases have their own guarded workflow described below.
+settings, delivery preferences, dynamic membership rules and bulk operations remain out of scope;
+editable group aliases have their own guarded workflow described below.
 
 ## Credential security and authorization
 

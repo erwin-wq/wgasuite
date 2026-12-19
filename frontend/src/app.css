@@ -5049,6 +5049,22 @@ h4 {
   gap: var(--density-stack-gap);
 }
 
+.member-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+.group-role-form {
+  display: grid;
+  gap: var(--density-stack-gap);
+}
+
+.group-confirmation-content > p {
+  margin: 0;
+}
+
 .group-reconciliation {
   align-items: center;
   background: var(--color-warning-surface);
