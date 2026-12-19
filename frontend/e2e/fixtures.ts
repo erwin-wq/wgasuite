@@ -577,6 +577,81 @@ export async function installApiHarness(
         message: "The alias state is still unknown. Do not submit the write again."
       });
     }
+    if (path.endsWith("/google-workspace/groups/aliases/inventory") && method === "POST") {
+      return respond({
+        group_google_id: group.id,
+        primary_email: group.primary_email,
+        name: group.name,
+        editable_aliases: ["sales@northstar.example.invalid"],
+        non_editable_aliases: ["team@alias.northstar.example.invalid"],
+        eligible_domains: ["northstar.example.invalid", "research.example.invalid"],
+        alias_limit: 30,
+        inventory_status: "available"
+      });
+    }
+    if (path.match(/\/google-workspace\/groups\/aliases\/(add|remove)\/preview$/) && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      const alias = String(payload.alias ?? "");
+      const operation = path.includes("/aliases/add/") ? "group_alias_add" : "group_alias_remove";
+      if (payload.group_google_id !== group.id) {
+        rejectedWrites.push(`GROUP_ALIAS_TARGET_NOT_IMMUTABLE ${path}`);
+      }
+      if (alias.startsWith("conflict@")) {
+        return respond({ detail: { code: "google_group_alias_address_conflict", message: "A user, group, alias or pending Workspace change already uses that address." } }, 409);
+      }
+      return respond({
+        operation,
+        group_google_id: group.id,
+        primary_email: group.primary_email,
+        alias,
+        editable_alias_count: 1,
+        alias_limit: 30,
+        typed_confirmation: alias,
+        confirmation_token: `fictional-${operation}-preview-token`,
+        expires_at: "2099-11-21T08:05:00Z",
+        effect: operation === "group_alias_add"
+          ? "Google will deliver mail for this alias to the group after propagation."
+          : "Removing this alias can stop mail delivery to the group for that address."
+      });
+    }
+    if (path.match(/\/google-workspace\/groups\/aliases\/(add|remove)$/) && method === "POST") {
+      const alias = String(request.postDataJSON()?.alias ?? "");
+      const operation = path.endsWith("/add") ? "group_alias_add" : "group_alias_remove";
+      if (alias.startsWith("stale@")) {
+        return respond({ detail: { code: "google_group_alias_state_changed", message: "The group changed." } }, 409);
+      }
+      if (alias.startsWith("uncertain@")) {
+        return respond({
+          detail: {
+            code: "google_timeout",
+            message: "Google did not respond in time.",
+            correlation_id: "fictional-group-alias-correlation",
+            reconciliation_available: true
+          }
+        }, 504);
+      }
+      return respond({
+        operation,
+        group_google_id: group.id,
+        primary_email: group.primary_email,
+        alias,
+        outcome: operation === "group_alias_add" ? "added" : "removed",
+        message: "The editable group alias was added. Mail delivery can take up to 24 hours."
+      });
+    }
+    if (path.endsWith("/google-workspace/groups/aliases/reconcile") && method === "POST") {
+      const alias = String(request.postDataJSON()?.alias ?? "");
+      return respond({
+        operation: "group_alias_add",
+        status: "unknown",
+        group_google_id: group.id,
+        alias,
+        alias_present: null,
+        attempts: 4,
+        correlation_id: "fictional-group-alias-correlation",
+        message: "The approved group alias state was not verified. Do not retry automatically."
+      });
+    }
     if (path.endsWith("/google-workspace/users/profile/preview") && method === "POST") {
       return respond({
         target_google_id: directoryUser.id,

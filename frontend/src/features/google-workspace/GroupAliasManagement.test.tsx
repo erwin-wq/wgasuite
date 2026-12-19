@@ -1,0 +1,273 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import {
+  ApiError,
+  executeGoogleWorkspaceGroupAlias,
+  getGoogleWorkspaceGroupAliasInventory,
+  previewGoogleWorkspaceGroupAlias,
+  reconcileGoogleWorkspaceGroupAlias
+} from "../../api/client";
+import type {
+  GoogleWorkspaceGroup,
+  GoogleWorkspaceGroupAliasInventory,
+  GoogleWorkspaceGroupAliasPreview
+} from "../../types";
+import { GroupAliasManagement } from "./GroupAliasManagement";
+
+vi.mock("../../api/client", async (loadOriginal) => {
+  const original = await loadOriginal<typeof import("../../api/client")>();
+  return {
+    ...original,
+    executeGoogleWorkspaceGroupAlias: vi.fn(),
+    getGoogleWorkspaceGroupAliasInventory: vi.fn(),
+    previewGoogleWorkspaceGroupAlias: vi.fn(),
+    reconcileGoogleWorkspaceGroupAlias: vi.fn()
+  };
+});
+
+const group: GoogleWorkspaceGroup = {
+  id: "group-1",
+  primary_email: "team@example.test",
+  name: "Team",
+  description: null,
+  aliases: ["sales@example.test"],
+  non_editable_aliases: ["team@domain-alias.test"],
+  direct_members_count: 2,
+  membership_mutable: true,
+  restriction_reason: null
+};
+
+const inventory: GoogleWorkspaceGroupAliasInventory = {
+  group_google_id: "group-1",
+  primary_email: "team@example.test",
+  name: "Team",
+  editable_aliases: ["sales@example.test"],
+  non_editable_aliases: ["team@domain-alias.test"],
+  eligible_domains: ["example.test", "secondary.test"],
+  alias_limit: 30,
+  inventory_status: "available"
+};
+
+function addPreview(alias: string): GoogleWorkspaceGroupAliasPreview {
+  return {
+    operation: "group_alias_add",
+    group_google_id: "group-1",
+    primary_email: group.primary_email,
+    alias,
+    editable_alias_count: 1,
+    alias_limit: 30,
+    typed_confirmation: alias,
+    confirmation_token: "fictional-group-alias-token",
+    expires_at: "2099-01-01T00:00:00Z",
+    effect: "Google will deliver mail for this alias to the group."
+  };
+}
+
+function renderPanel(onAliasesChanged = vi.fn().mockResolvedValue(undefined)) {
+  vi.mocked(getGoogleWorkspaceGroupAliasInventory).mockResolvedValue(inventory);
+  const view = render(
+    <GroupAliasManagement
+      organizationId="organization-1"
+      group={group}
+      canMutate
+      onAliasesChanged={onAliasesChanged}
+    />
+  );
+  return { onAliasesChanged, ...view };
+}
+
+async function reviewAdd(localPart: string, domain = "example.test") {
+  fireEvent.click(await screen.findByRole("button", { name: "Add group alias" }));
+  fireEvent.change(screen.getByLabelText("Alias local part"), { target: { value: localPart } });
+  fireEvent.change(screen.getByLabelText("Verified Workspace domain"), { target: { value: domain } });
+  fireEvent.click(screen.getByRole("button", { name: "Review add" }));
+}
+
+describe("GroupAliasManagement", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("loads the authoritative inventory by immutable group ID", async () => {
+    renderPanel();
+    expect(await screen.findByText("1 of 30 editable group aliases used")).toBeVisible();
+    expect(getGoogleWorkspaceGroupAliasInventory).toHaveBeenCalledWith(
+      "organization-1",
+      "group-1",
+      expect.any(AbortSignal)
+    );
+    expect(screen.getByText("team@example.test")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Remove group alias sales@example.test" })).toBeVisible();
+    expect(screen.getByText("team@domain-alias.test")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Remove group alias team@domain-alias/ })).not.toBeInTheDocument();
+  });
+
+  it("adds one alias only after exact typed confirmation and refreshes the group", async () => {
+    vi.mocked(previewGoogleWorkspaceGroupAlias).mockResolvedValue(addPreview("support@secondary.test"));
+    vi.mocked(executeGoogleWorkspaceGroupAlias).mockResolvedValue({
+      operation: "group_alias_add",
+      group_google_id: "group-1",
+      primary_email: group.primary_email,
+      alias: "support@secondary.test",
+      outcome: "added",
+      message: "The editable group alias was added."
+    });
+    const { onAliasesChanged } = renderPanel();
+    await reviewAdd("Support", "secondary.test");
+    expect(await screen.findByText(/Google will deliver mail for this alias/)).toBeVisible();
+    expect(previewGoogleWorkspaceGroupAlias).toHaveBeenCalledWith(
+      "organization-1",
+      "add",
+      "group-1",
+      "support@secondary.test"
+    );
+    const confirm = screen.getByRole("button", { name: "Confirm one add" });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Type support@secondary\.test/), {
+      target: { value: "support@secondary.tes" }
+    });
+    expect(confirm).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Type support@secondary\.test/), {
+      target: { value: "support@secondary.test" }
+    });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    await waitFor(() => expect(onAliasesChanged).toHaveBeenCalledTimes(1));
+    expect(executeGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+    expect(executeGoogleWorkspaceGroupAlias).toHaveBeenCalledWith(
+      "organization-1",
+      "add",
+      "fictional-group-alias-token",
+      "support@secondary.test",
+      "support@secondary.test"
+    );
+    expect(await screen.findByText("The editable group alias was added.")).toBeVisible();
+  });
+
+  it("removes only the selected editable alias after preview", async () => {
+    vi.mocked(previewGoogleWorkspaceGroupAlias).mockResolvedValue({
+      ...addPreview("sales@example.test"),
+      operation: "group_alias_remove",
+      effect: "Removing this alias can stop mail delivery to the group."
+    });
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Remove group alias sales@example.test" }));
+    expect(screen.getByRole("dialog", { name: "Remove group alias" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Review remove" }));
+    expect(await screen.findByText(/Removing this alias can stop mail delivery/)).toBeVisible();
+    expect(previewGoogleWorkspaceGroupAlias).toHaveBeenCalledWith(
+      "organization-1",
+      "remove",
+      "group-1",
+      "sales@example.test"
+    );
+    expect(screen.getByRole("button", { name: "Confirm one remove" })).toBeDisabled();
+    expect(executeGoogleWorkspaceGroupAlias).not.toHaveBeenCalled();
+  });
+
+  it("explains stale previews without retrying the write", async () => {
+    vi.mocked(previewGoogleWorkspaceGroupAlias).mockResolvedValue(addPreview("late@example.test"));
+    vi.mocked(executeGoogleWorkspaceGroupAlias).mockRejectedValue(
+      new ApiError("Changed.", 409, "google_group_alias_state_changed")
+    );
+    const { onAliasesChanged } = renderPanel();
+    await reviewAdd("late");
+    fireEvent.change(await screen.findByLabelText(/Type late@example\.test/), {
+      target: { value: "late@example.test" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm one add" }));
+    expect(
+      await screen.findByText(
+        "The group, its aliases, the connection or the protected preview changed. Refresh and review again."
+      )
+    ).toBeVisible();
+    expect(executeGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+    expect(reconcileGoogleWorkspaceGroupAlias).not.toHaveBeenCalled();
+    expect(onAliasesChanged).not.toHaveBeenCalled();
+  });
+
+  it("reconciles an ambiguous outcome read-only instead of resubmitting", async () => {
+    vi.mocked(previewGoogleWorkspaceGroupAlias).mockResolvedValue(addPreview("uncertain@example.test"));
+    vi.mocked(executeGoogleWorkspaceGroupAlias).mockRejectedValue(
+      new ApiError("Timed out.", 504, "google_timeout", {
+        correlationId: "correlation-1",
+        reconciliationAvailable: true
+      })
+    );
+    vi.mocked(reconcileGoogleWorkspaceGroupAlias).mockResolvedValue({
+      operation: "group_alias_add",
+      status: "unknown",
+      group_google_id: "group-1",
+      alias: "uncertain@example.test",
+      alias_present: null,
+      attempts: 4,
+      correlation_id: "correlation-1",
+      message: "The approved group alias state was not verified. Do not retry automatically."
+    });
+    renderPanel();
+    await reviewAdd("uncertain");
+    fireEvent.change(await screen.findByLabelText(/Type uncertain@example\.test/), {
+      target: { value: "uncertain@example.test" }
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm one add" }));
+    expect(
+      await screen.findByText("The approved group alias state was not verified. Do not retry automatically.")
+    ).toBeVisible();
+    expect(reconcileGoogleWorkspaceGroupAlias).toHaveBeenCalledWith(
+      "organization-1",
+      "fictional-group-alias-token",
+      "uncertain@example.test"
+    );
+    expect(executeGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+  });
+
+  it("disables adding when no verified domain is eligible or the limit is reached", async () => {
+    vi.mocked(getGoogleWorkspaceGroupAliasInventory).mockResolvedValue({
+      ...inventory,
+      editable_aliases: Array.from({ length: 30 }, (_, index) => `alias-${index}@example.test`)
+    });
+    render(
+      <GroupAliasManagement organizationId="organization-1" group={group} canMutate onAliasesChanged={vi.fn()} />
+    );
+    expect(await screen.findByText("30 of 30 editable group aliases used")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Add group alias" })).toBeDisabled();
+  });
+
+  it("shows the group projection without loading inventory or controls for read-only viewers", () => {
+    render(
+      <GroupAliasManagement
+        organizationId="organization-1"
+        group={group}
+        canMutate={false}
+        onAliasesChanged={vi.fn()}
+      />
+    );
+    expect(screen.getByText("sales@example.test")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Add group alias" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Remove group alias/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Only customer administrators can change group aliases.")).toBeVisible();
+    expect(getGoogleWorkspaceGroupAliasInventory).not.toHaveBeenCalled();
+  });
+
+  it("ignores a late inventory response after switching tenant", async () => {
+    let resolveInventory: ((value: GoogleWorkspaceGroupAliasInventory) => void) | undefined;
+    vi.mocked(getGoogleWorkspaceGroupAliasInventory).mockReturnValue(
+      new Promise((resolve) => { resolveInventory = resolve; })
+    );
+    const { rerender } = render(
+      <GroupAliasManagement organizationId="organization-1" group={group} canMutate onAliasesChanged={vi.fn()} />
+    );
+    rerender(
+      <GroupAliasManagement
+        organizationId="organization-2"
+        group={{ ...group, id: "group-2", aliases: [] }}
+        canMutate={false}
+        onAliasesChanged={vi.fn()}
+      />
+    );
+    resolveInventory?.(inventory);
+    await waitFor(() =>
+      expect(screen.queryByText("1 of 30 editable group aliases used")).not.toBeInTheDocument()
+    );
+    expect(screen.queryByText("sales@example.test")).not.toBeInTheDocument();
+  });
+});

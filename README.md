@@ -88,6 +88,9 @@ Implemented today:
 - customer-ID-scoped Google Groups search/details, direct-member pagination, and confirmed add or
   remove operations for existing internal users, with read-only reconciliation after ambiguous
   writes;
+- guarded single-membership role changes between MEMBER, MANAGER and OWNER for direct internal
+  users (mocked acceptance only), with session-bound reauthentication and typed confirmation for
+  ownership changes and last-owner protection;
 - customer-admin-only Google Workspace user suspension and safe reactivation of verified
   administrator-suspended accounts, with protected-admin checks, one-time confirmation and
   read-only reconciliation after ambiguous writes;
@@ -111,7 +114,8 @@ preserved assessment screens locally; it is disabled by default and ignored by p
 Not implemented today:
 
 - unrestricted or bulk Google Workspace user updates, deleted-user recovery, bulk export, group
-  creation/deletion/role changes, Gmail message access or broader Gmail settings administration;
+  creation/deletion, bulk group role changes, Gmail message access or broader Gmail settings
+  administration;
 - OAuth admin-consent authentication or external cloud secret-manager integrations;
 - production identity management, SSO, account recovery or hardened session management;
 - unrestricted user/group administration, ChromeOS/device administration, Organizational Unit
@@ -181,6 +185,15 @@ read-only reconciliation for ambiguous outcomes. Primary/non-editable aliases, g
 accounts, collisions, deleted-user addresses and quota overflow fail closed. This workflow is
 implemented and mock-tested; no live Google alias mutation is claimed.
 
+Customer administrators can also add or remove one editable alias on an existing Google Group
+from Group Detail (DIR-002.1). The group is resolved by immutable ID inside the verified customer,
+`groups.aliases.list` is reconciled with the group record, and adds are limited to verified primary
+or secondary domains after user, group, deleted-user, quota and pending-claim collision checks.
+Each change uses a five-minute single-use confirmation bound to the actor's session, tenant,
+connector revision, group and alias state, submits exactly one no-retry write with the
+`admin.directory.group` scope, and reconciles ambiguous outcomes read-only. This workflow is
+implemented and mock-tested; no live Google group-alias mutation is claimed.
+
 The **Organizational Units** tool verifies the immutable Google customer ID through the configured
 delegated administrator, then calls `orgunits.list` with `type=allIncludingParent` and the
 least-privilege `admin.directory.orgunit.readonly` scope. It normalizes unordered results into a
@@ -206,8 +219,10 @@ user and group read-only scopes and never invokes a group mutation.
 The **Groups** tool searches with `groups.list(customer=<verified customerId>)`, so secondary-domain
 groups remain in tenant scope without relying on email suffixes. It shows group details and direct
 members only. Existing internal users may be added as `MEMBER`; direct internal non-owner members
-may be removed after a server-issued, one-time confirmation. Nested, external, customer-wide,
-owner, dynamic and other unsupported memberships remain visible but read-only. Read and write
+may be removed after a server-issued, one-time confirmation, and a direct internal user's role can
+be changed between MEMBER, MANAGER and OWNER through a separate guarded workflow. Nested,
+external, customer-wide, dynamic and other unsupported memberships remain visible but read-only;
+owner memberships cannot be removed. Read and write
 clients use separate `admin.directory.group.readonly` and `admin.directory.group.member` scopes.
 Ambiguous writes are never replayed and can only be checked with bounded direct-member reads.
 

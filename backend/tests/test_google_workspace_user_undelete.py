@@ -19,6 +19,7 @@ from app.connectors.google_workspace_errors import GoogleWorkspaceError, GoogleW
 from app.models import (
     AuditEvent,
     ConnectorConfig,
+    GoogleWorkspaceGroupAliasConfirmation,
     GoogleWorkspaceUserCreationConfirmation,
     GoogleWorkspaceUserUpdateConfirmation,
     WorkspaceTenantReauthenticationGrant,
@@ -589,6 +590,38 @@ def test_pending_creation_claim_for_address_blocks_restore_preview(db_session: S
             token_digest="1" * 64,
             status="pending",
             expires_at=datetime.now(UTC) + timedelta(minutes=5),
+        )
+    )
+    db_session.commit()
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        preview_with(setup, token)
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).count() == 0
+
+
+def test_active_group_alias_claim_for_address_blocks_restore_preview(db_session: Session) -> None:
+    setup = setup_service(db_session, [])
+    token = reauthenticate(setup)
+    db_session.add(
+        GoogleWorkspaceGroupAliasConfirmation(
+            organization_id=setup.organization.id,
+            customer_id=setup.organization.customer_id,
+            connector_config_id=setup.connector.id,
+            connector_config_revision=setup.connector.connection_config_revision,
+            actor_user_id=setup.actor.id,
+            session_binding_digest="s" * 64,
+            google_customer_id="C-google-1",
+            group_google_id="group-2",
+            expected_group_email="other@example.test",
+            alias_key=TARGET_EMAIL,
+            operation="group_alias_add",
+            requested_changes_digest="d" * 64,
+            state_fingerprint="e" * 64,
+            token_digest="9" * 64,
+            status="unknown",
+            expires_at=datetime.now(UTC) - timedelta(days=1),
         )
     )
     db_session.commit()

@@ -4,7 +4,7 @@ import logging
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -49,6 +49,8 @@ from app.services.google_workspace_user_lookup import (
 
 logger = logging.getLogger(__name__)
 GroupMembershipOperation = Literal["add", "remove"]
+GroupMemberIdentityOperation = Literal["add", "remove", "role_change"]
+IN_FLIGHT_CONFIRMATION_STATUSES = ("executing", "unknown")
 GROUP_FIELDS = (
     "id,email,name,description,adminCreated,directMembersCount,aliases,nonEditableAliases"
 )
@@ -85,6 +87,7 @@ class GoogleWorkspaceGroupMember:
     direct: bool
     mutation_supported: bool
     restriction_reason: str | None
+    role_change_supported: bool = False
 
 
 @dataclass(frozen=True)
@@ -144,6 +147,37 @@ class GroupMembershipReconciliationError(GoogleWorkspaceError):
         self.correlation_id = str(correlation_id)
         self.attempts = attempts
         super().__init__(code, retryable=retryable)
+
+
+def group_member_mutation_in_flight(
+    db: Session,
+    *,
+    organization_id: UUID,
+    group_google_id: str,
+    member_google_id: str,
+    exclude_operation: str,
+) -> bool:
+    """Report whether another operation on the same direct membership awaits an outcome.
+
+    Uses the same five-minute window as ``confirmation_blocks_new_preview`` so an unresolved
+    outcome never blocks the membership indefinitely.
+    """
+
+    return (
+        db.scalar(
+            select(GoogleWorkspaceGroupMembershipConfirmation.id).where(
+                GoogleWorkspaceGroupMembershipConfirmation.organization_id == organization_id,
+                GoogleWorkspaceGroupMembershipConfirmation.group_google_id == group_google_id,
+                GoogleWorkspaceGroupMembershipConfirmation.member_google_id == member_google_id,
+                GoogleWorkspaceGroupMembershipConfirmation.operation != exclude_operation,
+                GoogleWorkspaceGroupMembershipConfirmation.status.in_(
+                    IN_FLIGHT_CONFIRMATION_STATUSES
+                ),
+                GoogleWorkspaceGroupMembershipConfirmation.expires_at > datetime.now(UTC),
+            )
+        )
+        is not None
+    )
 
 
 class GoogleWorkspaceGroupsService:
@@ -255,6 +289,14 @@ class GoogleWorkspaceGroupsService:
         )
         confirmation = self.db.scalar(statement)
         if confirmation is not None and self._confirmation_blocks_new_preview(confirmation):
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED)
+        if group_member_mutation_in_flight(
+            self.db,
+            organization_id=organization_id,
+            group_google_id=group.id,
+            member_google_id=member.id,
+            exclude_operation=operation,
+        ):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED)
         if confirmation is None:
             confirmation = GoogleWorkspaceGroupMembershipConfirmation(
@@ -429,7 +471,7 @@ class GoogleWorkspaceGroupsService:
         group_email: str,
         member_email: str,
         *,
-        operation: GroupMembershipOperation,
+        operation: GroupMemberIdentityOperation,
     ) -> tuple[GoogleWorkspaceGroup, GoogleWorkspaceUserLookupResult]:
         customer_id = self._verified_customer_id(actor, organization_id)
         group = self._resolve_group(actor, organization_id, customer_id, group_email)
@@ -443,7 +485,7 @@ class GoogleWorkspaceGroupsService:
             )
         except GoogleWorkspaceError as error:
             if (
-                operation != "remove"
+                operation not in {"remove", "role_change"}
                 or error.code != GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND
             ):
                 raise
@@ -715,6 +757,7 @@ class GoogleWorkspaceGroupsService:
             direct=True,
             mutation_supported=supported,
             restriction_reason=reason,
+            role_change_supported=member_type == "USER" and role != "UNKNOWN",
         )
 
     @staticmethod

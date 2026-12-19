@@ -31,6 +31,11 @@ from app.models import (
     Organization,
     User,
 )
+from app.services.google_workspace_address_claims import (
+    eligible_alias_domains,
+    ensure_no_deleted_user_reserves_address,
+    normalize_alias_address,
+)
 from app.services.google_workspace_domains import GoogleWorkspaceDomains
 from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
@@ -56,7 +61,6 @@ AliasOperation = Literal["user_alias_add", "user_alias_remove"]
 ALIAS_LIMIT = 30
 ALIAS_LIST_FIELDS = "etag,aliases(id,primaryEmail,alias,etag)"
 ALIAS_RESOURCE_FIELDS = "id,primaryEmail,alias,etag"
-DELETED_USER_FIELDS = "users(id,primaryEmail,customerId,aliases,nonEditableAliases,deletionTime)"
 
 
 @dataclass(frozen=True)
@@ -475,12 +479,7 @@ class GoogleWorkspaceUserAliasService:
             self._close(client, organization_id)
 
     def _eligible_domains(self, actor: User, organization_id: UUID) -> list[str]:
-        inventory = self.domains.list_inventory(actor=actor, organization_id=organization_id)
-        return sorted(
-            domain.name.casefold()
-            for domain in inventory.domains
-            if domain.kind in {"primary", "secondary"} and domain.verified is True
-        )
+        return eligible_alias_domains(self.domains, actor=actor, organization_id=organization_id)
 
     def _validate_domain(self, actor: User, organization_id: UUID, alias: str) -> None:
         if alias.rsplit("@", 1)[1] not in self._eligible_domains(actor, organization_id):
@@ -513,45 +512,14 @@ class GoogleWorkspaceUserAliasService:
     def _ensure_no_deleted_user(
         self, actor: User, organization_id: UUID, google_customer_id: str, alias: str
     ) -> None:
-        client: Any | None = None
-        try:
-            client = self.client_factory.for_directory_users(
-                actor=actor,
-                organization_id=organization_id,
-                scopes=(DIRECTORY_USER_READONLY_SCOPE,),
-            )
-            response = (
-                client.users()
-                .list(
-                    customer=google_customer_id,
-                    showDeleted="true",
-                    query=f"email='{alias}'",
-                    maxResults=2,
-                    fields=DELETED_USER_FIELDS,
-                )
-                .execute(num_retries=0)
-            )
-            values = response.get("users", []) if isinstance(response, dict) else None
-            if not isinstance(values, list):
-                raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_API_ERROR)
-            for value in values:
-                if not isinstance(value, dict) or value.get("customerId") != google_customer_id:
-                    raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH)
-                addresses = [
-                    value.get("primaryEmail"),
-                    *value.get("aliases", []),
-                    *value.get("nonEditableAliases", []),
-                ]
-                if any(isinstance(item, str) and item.casefold() == alias for item in addresses):
-                    raise GoogleWorkspaceError(
-                        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_DELETED_CONFLICT
-                    )
-        except GoogleWorkspaceError:
-            raise
-        except Exception as error:
-            raise map_google_api_error(error) from None
-        finally:
-            self._close(client, organization_id)
+        ensure_no_deleted_user_reserves_address(
+            self.client_factory,
+            actor=actor,
+            organization_id=organization_id,
+            google_customer_id=google_customer_id,
+            address=alias,
+            conflict_code=GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_DELETED_CONFLICT,
+        )
 
     def _issue(
         self,
@@ -752,19 +720,9 @@ class GoogleWorkspaceUserAliasService:
 
     @staticmethod
     def _normalize_alias(value: Any) -> str:
-        if not isinstance(value, str):
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_INPUT_INVALID)
-        normalized = value.strip().casefold()
-        if (
-            not normalized
-            or len(normalized) > 254
-            or normalized.count("@") != 1
-            or not normalized.rsplit("@", 1)[0]
-            or "." not in normalized.rsplit("@", 1)[1]
-            or any(character.isspace() for character in normalized)
-        ):
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_INPUT_INVALID)
-        return normalized
+        return normalize_alias_address(
+            value, invalid_code=GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_INPUT_INVALID
+        )
 
     @staticmethod
     def _blocks(confirmation: GoogleWorkspaceUserUpdateConfirmation) -> bool:

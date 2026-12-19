@@ -27,6 +27,7 @@ from app.models import (
     ConnectorConfig,
     GoogleWorkspaceCapabilityEvidence,
     GoogleWorkspaceDelegateConfirmation,
+    GoogleWorkspaceGroupAliasConfirmation,
     GoogleWorkspaceGroupMembershipConfirmation,
     GoogleWorkspaceOrgUnitCreationConfirmation,
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
@@ -1012,6 +1013,7 @@ class WorkspaceConnectionReplacementService:
         confirmation_models = (
             GoogleWorkspaceDelegateConfirmation,
             GoogleWorkspaceGroupMembershipConfirmation,
+            GoogleWorkspaceGroupAliasConfirmation,
             GoogleWorkspaceUserStatusConfirmation,
             GoogleWorkspaceUserOrgUnitConfirmation,
             GoogleWorkspaceOrgUnitCreationConfirmation,

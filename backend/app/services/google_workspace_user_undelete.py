@@ -41,6 +41,7 @@ from app.connectors.google_workspace_errors import (
 from app.core.config import Settings, get_settings
 from app.models import (
     ConnectorConfig,
+    GoogleWorkspaceGroupAliasConfirmation,
     GoogleWorkspaceUserCreationConfirmation,
     GoogleWorkspaceUserUpdateConfirmation,
     Organization,
@@ -641,6 +642,19 @@ class GoogleWorkspaceUserUndeleteService:
         # same address is not a claim on it; Google's live address check above is authoritative.
         if creation is not None and confirmation_claim_is_active(
             creation.status, creation.expires_at
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT
+            )
+        # A group alias add/remove claim on the same address (DIR-002.1) also blocks restore.
+        group_alias_claims = self.db.scalars(
+            select(GoogleWorkspaceGroupAliasConfirmation).where(
+                GoogleWorkspaceGroupAliasConfirmation.organization_id == organization_id,
+                GoogleWorkspaceGroupAliasConfirmation.alias_key == key,
+            )
+        ).all()
+        if any(
+            confirmation_claim_is_active(row.status, row.expires_at) for row in group_alias_claims
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT

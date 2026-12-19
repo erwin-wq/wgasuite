@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 
-import { authenticate, installApiHarness, seedAppearance } from "./fixtures";
+import { authenticate, group, installApiHarness, seedAppearance } from "./fixtures";
 
 const routes = [
   { path: "/overview", title: "Workspace overview", marker: ".overview-action-list" },
@@ -673,6 +673,272 @@ test("user alias errors fail closed and one confirmed mock mutation cannot doubl
   await expect(page.getByText("The editable alias was added.")).toBeVisible();
   expect(api.calls.filter(({ path }) => path.endsWith("/google-workspace/users/aliases/add")).length).toBe(3);
   expect(consoleErrors.filter((message) => !message.startsWith("Failed to load resource:"))).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
+async function openGroupDetail(page: Page): Promise<void> {
+  await page.goto("/directory/groups");
+  await page.getByRole("button", { name: "View members" }).click();
+  await expect(page.getByRole("heading", { name: "Northstar Team" })).toBeVisible();
+}
+
+test("group alias add and remove previews are accessible, responsive and remain read-only", async ({ page }, testInfo) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const appearances = {
+    desktop: ["navy-teal", "comfortable"],
+    laptop: ["cobalt-ice", "compact"],
+    mobile: ["graphite-copper", "compact"]
+  } as const;
+  const [theme, density] = appearances[testInfo.project.name as keyof typeof appearances];
+  await seedAppearance(page, theme, density);
+  const api = await installApiHarness(page);
+  await openGroupDetail(page);
+
+  const panel = page.getByRole("region", { name: "Group addresses" });
+  await expect(panel.getByText("1 of 30 editable group aliases used")).toBeVisible();
+  await expect(panel.getByText("team@alias.northstar.example.invalid")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Remove group alias team@alias.northstar.example.invalid" })).toHaveCount(0);
+  let accessibility = await new AxeBuilder({ page })
+    .include(".group-alias-panel")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+
+  await panel.getByRole("button", { name: "Add group alias" }).click();
+  const addDialog = page.getByRole("dialog", { name: "Add group alias" });
+  await addDialog.getByLabel("Alias local part").fill("support");
+  await addDialog.getByLabel("Verified Workspace domain").selectOption("research.example.invalid");
+  await addDialog.getByRole("button", { name: "Review add" }).click();
+  await expect(addDialog.getByText("support@research.example.invalid", { exact: true })).toBeVisible();
+  const addConfirm = addDialog.getByRole("button", { name: "Confirm one add" });
+  await expect(addConfirm).toBeDisabled();
+  await addDialog.getByLabel(/Type support@research\.example\.invalid/).fill("support@research.example.invalid");
+  await expect(addConfirm).toBeEnabled();
+  accessibility = await new AxeBuilder({ page })
+    .include(".group-alias-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await page.keyboard.press("Escape");
+
+  await panel.getByRole("button", { name: "Remove group alias sales@northstar.example.invalid" }).click();
+  const removeDialog = page.getByRole("dialog", { name: "Remove group alias" });
+  await removeDialog.getByRole("button", { name: "Review remove" }).click();
+  await expect(removeDialog.getByText(/Removing this alias can stop mail delivery to the group/)).toBeVisible();
+  await expect(removeDialog.getByRole("button", { name: "Confirm one remove" })).toBeDisabled();
+  accessibility = await new AxeBuilder({ page })
+    .include(".group-alias-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await expectHealthyPage(page);
+  expect(consoleErrors).toEqual([]);
+  expect(api.calls.some(({ path }) => /\/groups\/aliases\/(add|remove)$/.test(path))).toBe(false);
+  expect(api.rejectedWrites).toEqual([]);
+  if (process.env.QA_SCREENSHOT_DIR) {
+    await page.screenshot({
+      path: `${process.env.QA_SCREENSHOT_DIR}/dir-0021-group-alias-preview-${testInfo.project.name}.png`,
+      fullPage: false
+    });
+  }
+});
+
+test("group alias errors fail closed and one confirmed mock mutation cannot double-submit", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "One desktop browser covers guarded error transitions.");
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await openGroupDetail(page);
+  const panel = page.getByRole("region", { name: "Group addresses" });
+
+  const reviewAdd = async (localPart: string) => {
+    await panel.getByRole("button", { name: "Add group alias" }).click();
+    const dialog = page.getByRole("dialog", { name: "Add group alias" });
+    await dialog.getByLabel("Alias local part").fill(localPart);
+    await dialog.getByRole("button", { name: "Review add" }).click();
+    return dialog;
+  };
+
+  let dialog = await reviewAdd("conflict");
+  await expect(dialog.getByText("A user, group, alias or pending Workspace change already uses that address.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+
+  dialog = await reviewAdd("stale");
+  await dialog.getByLabel(/Type stale@northstar\.example\.invalid/).fill("stale@northstar.example.invalid");
+  await dialog.getByRole("button", { name: "Confirm one add" }).click();
+  await expect(dialog.getByText("The group, its aliases, the connection or the protected preview changed. Refresh and review again.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+
+  dialog = await reviewAdd("uncertain");
+  await dialog.getByLabel(/Type uncertain@northstar\.example\.invalid/).fill("uncertain@northstar.example.invalid");
+  await dialog.getByRole("button", { name: "Confirm one add" }).click();
+  await expect(dialog.getByText("The approved group alias state was not verified. Do not retry automatically.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Close dialog" }).click();
+
+  dialog = await reviewAdd("single");
+  await dialog.getByLabel(/Type single@northstar\.example\.invalid/).fill("single@northstar.example.invalid");
+  await dialog.getByRole("button", { name: "Confirm one add" }).dblclick();
+  await expect(panel.getByText("The editable group alias was added. Mail delivery can take up to 24 hours.")).toBeVisible();
+  const executions = api.calls.filter(({ path }) => path.endsWith("/google-workspace/groups/aliases/add"));
+  expect(executions.length).toBe(3);
+  expect(api.calls.filter(({ path }) => path.endsWith("/google-workspace/groups/aliases/reconcile")).length).toBe(1);
+  expect(consoleErrors.filter((message) => !message.startsWith("Failed to load resource:"))).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
+const groupRoleMembers = [
+  {
+    id: "member-fictional",
+    email: "member@northstar.example.invalid",
+    type: "USER",
+    role: "MEMBER",
+    status: "ACTIVE",
+    direct: true,
+    mutation_supported: true,
+    restriction_reason: null,
+    role_change_supported: true
+  },
+  {
+    id: "owner-fictional",
+    email: "owner@northstar.example.invalid",
+    type: "USER",
+    role: "OWNER",
+    status: "ACTIVE",
+    direct: true,
+    mutation_supported: false,
+    restriction_reason: "Owner memberships are protected from removal in WGASuite.",
+    role_change_supported: true
+  }
+];
+
+async function installGroupRoleRoutes(page: Page) {
+  const roleCalls: Array<{ path: string; body: Record<string, unknown> }> = [];
+  await page.route("**/google-workspace/groups/members/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    const respond = (body: unknown, status = 200) =>
+      route.fulfill({ status, contentType: "application/json", body: JSON.stringify(body) });
+    if (path.endsWith("/groups/members/list")) {
+      return respond({ group: { ...group, direct_members_count: 2 }, members: groupRoleMembers, next_page_token: null });
+    }
+    if (!path.includes("/groups/members/role")) return route.fallback();
+    const body = (request.postDataJSON() ?? {}) as Record<string, unknown>;
+    roleCalls.push({ path, body });
+    const target = String(body.target_role ?? "");
+    const expiresAt = new Date(Date.now() + 5 * 60_000).toISOString();
+    if (path.endsWith("/role/reauthenticate")) {
+      return respond({ reauthentication_token: "fictional-group-role-grant-0000000000000", expires_at: expiresAt });
+    }
+    if (path.endsWith("/role/preview")) {
+      const owner = target === "OWNER" || String(body.member_email).startsWith("owner@");
+      return respond({
+        group_primary_email: group.primary_email,
+        member_primary_email: String(body.member_email),
+        current_role: String(body.member_email).startsWith("owner@") ? "OWNER" : "MEMBER",
+        target_role: target,
+        owner_change: owner,
+        requires_reauthentication: owner,
+        typed_confirmation: owner ? String(body.member_email) : null,
+        confirmation_token: "fictional-group-role-confirmation-000000000",
+        expires_at: expiresAt,
+        effect: owner
+          ? "The direct MEMBER membership becomes OWNER. Owners can manage the group's members, roles and settings."
+          : "The direct MEMBER membership becomes MANAGER. Only the role field is changed.",
+        warnings: owner ? ["Ownership is a privileged group role. Confirm the user should be able to manage this group."] : []
+      });
+    }
+    if (path.endsWith("/groups/members/role")) {
+      return respond({
+        group_primary_email: group.primary_email,
+        member_primary_email: "member@northstar.example.invalid",
+        previous_role: "MEMBER",
+        role: target,
+        outcome: "updated",
+        message: `member@northstar.example.invalid is now ${target} of ${group.primary_email}.`
+      });
+    }
+    return route.fallback();
+  });
+  return roleCalls;
+}
+
+test("group ownership role preview requires reauthentication and is accessible without executing", async ({ page }, testInfo) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const appearances = {
+    desktop: ["navy-teal", "comfortable"],
+    laptop: ["cobalt-ice", "compact"],
+    mobile: ["graphite-copper", "compact"]
+  } as const;
+  const [theme, density] = appearances[testInfo.project.name as keyof typeof appearances];
+  await seedAppearance(page, theme, density);
+  const api = await installApiHarness(page);
+  const roleCalls = await installGroupRoleRoutes(page);
+
+  await page.goto("/directory/groups");
+  await page.getByRole("button", { name: "View members" }).click();
+  await page.getByRole("button", { name: "Change role for member@northstar.example.invalid" }).click();
+  const dialog = page.getByRole("dialog", { name: "Change group role" });
+  await dialog.getByLabel("New role").selectOption("OWNER");
+  const review = dialog.getByRole("button", { name: "Review role change" });
+  await expect(review).toBeDisabled();
+  await dialog.getByLabel("Your WGASuite password").fill("fictional-local-auth-marker");
+  await review.click();
+  await expect(dialog.getByText("Ownership is a privileged group role.", { exact: false })).toBeVisible();
+  const confirm = dialog.getByRole("button", { name: "Change role to OWNER" });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel("Type member@northstar.example.invalid to confirm").fill("member@northstar.example.invalid");
+  await expect(confirm).toBeEnabled();
+  await expect(dialog).not.toContainText("fictional-local-auth-marker");
+
+  const accessibility = await new AxeBuilder({ page })
+    .include(".group-role-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await expectHealthyPage(page);
+  expect(roleCalls.map(({ path }) => path.split("/").slice(-2).join("/"))).toEqual([
+    "role/reauthenticate",
+    "role/preview"
+  ]);
+  expect(JSON.stringify(roleCalls[1].body)).not.toContain("fictional-local-auth-marker");
+  expect(page.url()).not.toContain("@");
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
+test("group MEMBER to MANAGER change submits one mocked write even on double click", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "One desktop browser covers the confirmed mock mutation.");
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  const roleCalls = await installGroupRoleRoutes(page);
+
+  await page.goto("/directory/groups");
+  await page.getByRole("button", { name: "View members" }).click();
+  await page.getByRole("button", { name: "Change role for member@northstar.example.invalid" }).click();
+  const dialog = page.getByRole("dialog", { name: "Change group role" });
+  await dialog.getByLabel("New role").selectOption("MANAGER");
+  await expect(dialog.getByLabel("Your WGASuite password")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Review role change" }).click();
+  await dialog.getByRole("button", { name: "Change role to MANAGER" }).dblclick();
+  await expect(page.getByRole("alert").or(page.locator(".ui-alert")).filter({ hasText: "is now MANAGER" }).first()).toBeVisible();
+  expect(roleCalls.filter(({ path }) => path.endsWith("/groups/members/role")).length).toBe(1);
+  expect(roleCalls.some(({ path }) => path.endsWith("/role/reauthenticate"))).toBe(false);
+  expect(consoleErrors).toEqual([]);
   expect(api.rejectedWrites).toEqual([]);
 });
 

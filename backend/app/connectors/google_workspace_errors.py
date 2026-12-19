@@ -117,6 +117,22 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GOOGLE_USER_ALIAS_RECONCILIATION_NOT_AVAILABLE = (
         "google_user_alias_reconciliation_not_available"
     )
+    GOOGLE_GROUP_ALIAS_INPUT_INVALID = "google_group_alias_input_invalid"
+    GOOGLE_GROUP_ALIAS_DOMAIN_INVALID = "google_group_alias_domain_invalid"
+    GOOGLE_GROUP_ALIAS_QUOTA_EXCEEDED = "google_group_alias_quota_exceeded"
+    GOOGLE_GROUP_ALIAS_ALREADY_EXISTS = "google_group_alias_already_exists"
+    GOOGLE_GROUP_ALIAS_NOT_FOUND = "google_group_alias_not_found"
+    GOOGLE_GROUP_ALIAS_NON_EDITABLE = "google_group_alias_non_editable"
+    GOOGLE_GROUP_ALIAS_ADDRESS_CONFLICT = "google_group_alias_address_conflict"
+    GOOGLE_GROUP_ALIAS_DELETED_CONFLICT = "google_group_alias_deleted_conflict"
+    GOOGLE_GROUP_ALIAS_STATE_CHANGED = "google_group_alias_state_changed"
+    GOOGLE_GROUP_ALIAS_CONFIRMATION_INVALID = "google_group_alias_confirmation_invalid"
+    GOOGLE_GROUP_ALIAS_CONFIRMATION_EXPIRED = "google_group_alias_confirmation_expired"
+    GOOGLE_GROUP_ALIAS_CONFIRMATION_USED = "google_group_alias_confirmation_used"
+    GOOGLE_GROUP_ALIAS_TYPED_CONFIRMATION_INVALID = "google_group_alias_typed_confirmation_invalid"
+    GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE = (
+        "google_group_alias_reconciliation_not_available"
+    )
     GOOGLE_USER_PASSWORD_INPUT_INVALID = "google_user_password_input_invalid"
     GOOGLE_USER_PASSWORD_POLICY_REJECTED = "google_user_password_policy_rejected"
     GOOGLE_USER_PASSWORD_PRIVILEGE_REQUIRED = "google_user_password_privilege_required"
@@ -232,6 +248,14 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GROUP_CONFIRMATION_USED = "group_confirmation_used"
     GROUP_RECONCILIATION_NOT_AVAILABLE = "group_reconciliation_not_available"
     GROUP_RECONCILIATION_EXPIRED = "group_reconciliation_expired"
+    GROUP_ROLE_UNCHANGED = "group_role_unchanged"
+    GROUP_ROLE_INPUT_INVALID = "group_role_input_invalid"
+    GROUP_ROLE_STATE_CHANGED = "group_role_state_changed"
+    GROUP_ROLE_LAST_OWNER_PROTECTED = "group_role_last_owner_protected"
+    GROUP_ROLE_MEMBER_PROTECTED = "group_role_member_protected"
+    GROUP_ROLE_REAUTHENTICATION_REQUIRED = "group_role_reauthentication_required"
+    GROUP_ROLE_REAUTHENTICATION_FAILED = "group_role_reauthentication_failed"
+    GROUP_ROLE_TYPED_CONFIRMATION_INVALID = "group_role_typed_confirmation_invalid"
     GOOGLE_SUBJECT_NOT_FOUND = "google_subject_not_found"
     GOOGLE_SUBJECT_MISMATCH = "google_subject_mismatch"
     ORGANIZATION_ACCESS_DENIED = "organization_access_denied"
@@ -628,6 +652,48 @@ SAFE_ERROR_MESSAGES = {
     GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_RECONCILIATION_NOT_AVAILABLE: (
         "This alias change is not eligible for read-only reconciliation."
     ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_INPUT_INVALID: (
+        "Enter one valid group alias email address."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_DOMAIN_INVALID: (
+        "Choose a verified primary or secondary domain from this Workspace tenant."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_QUOTA_EXCEEDED: (
+        "This group has reached Google's group-alias limit."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_ALREADY_EXISTS: (
+        "That address is already the primary address or an alias of this group."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_NOT_FOUND: (
+        "That editable alias is no longer assigned to this group."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_NON_EDITABLE: (
+        "That address is primary or non-editable and cannot be removed here."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_ADDRESS_CONFLICT: (
+        "A user, group, alias or pending Workspace change already uses that address."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_DELETED_CONFLICT: (
+        "A recently deleted user still reserves that address."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_STATE_CHANGED: (
+        "The group, its aliases or the connection changed after preview. Refresh and review again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_INVALID: (
+        "The group alias confirmation is invalid. Preview the operation again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_EXPIRED: (
+        "The group alias confirmation expired. Preview the operation again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_USED: (
+        "This group alias change was already submitted or is still being resolved."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_TYPED_CONFIRMATION_INVALID: (
+        "Type the exact alias address to confirm this change."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE: (
+        "This group alias change is not eligible for read-only reconciliation."
+    ),
     GoogleWorkspaceErrorCode.GMAIL_API_UNAVAILABLE: (
         "The Gmail API is not enabled or accessible for this Google Cloud project."
     ),
@@ -790,6 +856,32 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_EXPIRED: (
         "The read-only reconciliation window expired. Refresh group members."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_UNCHANGED: (
+        "The member already has the requested role. No change is needed."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_INPUT_INVALID: (
+        "Choose MEMBER, MANAGER or OWNER as the requested group role."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_STATE_CHANGED: (
+        "The group, member, role or connection changed after preview. No change was sent; "
+        "refresh members and preview again."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_LAST_OWNER_PROTECTED: (
+        "The last direct owner of a group cannot be demoted. Assign another owner first."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_MEMBER_PROTECTED: (
+        "This member is protected from role changes in WGASuite: your own account, the "
+        "delegated administrator and the service identity must be managed in Google Admin."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_REAUTHENTICATION_REQUIRED: (
+        "Granting or revoking group ownership requires recent reauthentication."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_REAUTHENTICATION_FAILED: (
+        "Reauthentication failed. Enter your WGASuite password again."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_ROLE_TYPED_CONFIRMATION_INVALID: (
+        "The typed confirmation does not match the member's primary email address."
     ),
     GoogleWorkspaceErrorCode.GOOGLE_SUBJECT_NOT_FOUND: (
         "Google could not find the configured delegated administrator account."

@@ -17,6 +17,10 @@ import type {
   GmailDelegateMutationResult,
   GmailDelegateReconciliationResult,
   GoogleWorkspaceGroup,
+  GoogleWorkspaceGroupAliasInventory,
+  GoogleWorkspaceGroupAliasMutationResult,
+  GoogleWorkspaceGroupAliasPreview,
+  GoogleWorkspaceGroupAliasReconciliationResult,
   GoogleWorkspaceGroupMemberList,
   GoogleWorkspaceGroupSearchResult,
   GoogleWorkspaceDomainInventory,
@@ -78,6 +82,11 @@ import type {
   GoogleWorkspaceUserAliasMutationResult,
   GoogleWorkspaceUserAliasPreview,
   GoogleWorkspaceUserAliasReconciliationResult,
+  GroupMemberAssignableRole,
+  GroupMemberRoleMutationResult,
+  GroupMemberRolePreview,
+  GroupMemberRoleReauthentication,
+  GroupMemberRoleReconciliationResult,
   GroupMembershipMutationResult,
   GroupMembershipPreview,
   GroupMembershipReconciliationResult,
@@ -1243,6 +1252,79 @@ export function reconcileGoogleWorkspaceUserAlias(
   );
 }
 
+export function getGoogleWorkspaceGroupAliasInventory(
+  organizationId: string,
+  groupId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupAliasInventory> {
+  return request<GoogleWorkspaceGroupAliasInventory>(
+    `/api/v1/organizations/${organizationId}/google-workspace/groups/aliases/inventory`,
+    {
+      method: "POST",
+      body: JSON.stringify({ group_google_id: groupId }),
+      signal
+    }
+  );
+}
+
+export function previewGoogleWorkspaceGroupAlias(
+  organizationId: string,
+  operation: "add" | "remove",
+  groupId: string,
+  alias: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupAliasPreview> {
+  return request<GoogleWorkspaceGroupAliasPreview>(
+    `/api/v1/organizations/${organizationId}/google-workspace/groups/aliases/${operation}/preview`,
+    {
+      method: "POST",
+      cache: "no-store",
+      body: JSON.stringify({ group_google_id: groupId, alias }),
+      signal
+    }
+  );
+}
+
+export function executeGoogleWorkspaceGroupAlias(
+  organizationId: string,
+  operation: "add" | "remove",
+  confirmationToken: string,
+  alias: string,
+  typedConfirmation: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupAliasMutationResult> {
+  return request<GoogleWorkspaceGroupAliasMutationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/groups/aliases/${operation}`,
+    {
+      method: "POST",
+      cache: "no-store",
+      body: JSON.stringify({
+        confirmation_token: confirmationToken,
+        alias,
+        typed_confirmation: typedConfirmation
+      }),
+      signal
+    }
+  );
+}
+
+export function reconcileGoogleWorkspaceGroupAlias(
+  organizationId: string,
+  confirmationToken: string,
+  alias: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupAliasReconciliationResult> {
+  return request<GoogleWorkspaceGroupAliasReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/groups/aliases/reconcile`,
+    {
+      method: "POST",
+      cache: "no-store",
+      body: JSON.stringify({ confirmation_token: confirmationToken, alias }),
+      signal
+    }
+  );
+}
+
 export function listGoogleWorkspaceOrganizationalUnits(
   organizationId: string,
   signal?: AbortSignal
@@ -1631,6 +1713,89 @@ export function reconcileGroupMembershipChange(
     {
       method: "POST",
       body: JSON.stringify({ confirmation_token: confirmationToken }),
+      signal
+    }
+  );
+}
+
+const GROUP_MEMBER_ROLE_PATH = "google-workspace/groups/members/role";
+
+export function reauthenticateGroupMemberRoleChange(
+  organizationId: string,
+  payload: {
+    group_email: string;
+    member_email: string;
+    target_role: GroupMemberAssignableRole;
+    password: string;
+  },
+  signal?: AbortSignal
+): Promise<GroupMemberRoleReauthentication> {
+  return request<GroupMemberRoleReauthentication>(
+    `/api/v1/organizations/${organizationId}/${GROUP_MEMBER_ROLE_PATH}/reauthenticate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
+  );
+}
+
+export function previewGroupMemberRoleChange(
+  organizationId: string,
+  payload: {
+    group_email: string;
+    member_email: string;
+    target_role: GroupMemberAssignableRole;
+    reauthentication_token?: string | null;
+  },
+  signal?: AbortSignal
+): Promise<GroupMemberRolePreview> {
+  return request<GroupMemberRolePreview>(
+    `/api/v1/organizations/${organizationId}/${GROUP_MEMBER_ROLE_PATH}/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
+  );
+}
+
+export function executeGroupMemberRoleChange(
+  organizationId: string,
+  payload: {
+    confirmation_token: string;
+    target_role: GroupMemberAssignableRole;
+    typed_confirmation?: string | null;
+  },
+  signal?: AbortSignal
+): Promise<GroupMemberRoleMutationResult> {
+  return request<GroupMemberRoleMutationResult>(
+    `/api/v1/organizations/${organizationId}/${GROUP_MEMBER_ROLE_PATH}`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      signal
+    }
+  );
+}
+
+export function reconcileGroupMemberRoleChange(
+  organizationId: string,
+  confirmationToken: string,
+  targetRole: GroupMemberAssignableRole,
+  signal?: AbortSignal
+): Promise<GroupMemberRoleReconciliationResult> {
+  return request<GroupMemberRoleReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/${GROUP_MEMBER_ROLE_PATH}/reconcile`,
+    {
+      method: "POST",
+      body: JSON.stringify({ confirmation_token: confirmationToken, target_role: targetRole }),
+      cache: "no-store",
       signal
     }
   );

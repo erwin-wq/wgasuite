@@ -8,6 +8,7 @@ import {
   Search,
   ShieldAlert,
   Trash2,
+  UserCog,
   UsersRound
 } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
@@ -27,11 +28,13 @@ import { DataTable, DataTablePagination, type DataTableColumn } from "../../comp
 import { Alert, Badge, EmptyState } from "../../components/ui/Feedback";
 import { Input, SearchField } from "../../components/ui/FormControls";
 import { Modal } from "../../components/ui/Modal";
+import { GroupAliasManagement } from "./GroupAliasManagement";
 import type {
   GoogleWorkspaceGroup,
   GoogleWorkspaceGroupMember,
   GroupMembershipPreview
 } from "../../types";
+import { GroupMemberRoleChange } from "./GroupMemberRoleChange";
 
 interface GroupManagementProps {
   organizationId: string;
@@ -130,6 +133,8 @@ export function GroupManagement({
   const mutationInFlight = useRef(false);
   const detailHeading = useRef<HTMLHeadingElement>(null);
   const confirmationTrigger = useRef<HTMLElement | null>(null);
+  const [roleMember, setRoleMember] = useState<GoogleWorkspaceGroupMember | null>(null);
+  const roleTrigger = useRef<HTMLElement | null>(null);
 
   const loadGroups = useCallback(
     async (searchQuery: string, pageToken: string | null, pageIndex: number) => {
@@ -265,6 +270,7 @@ export function GroupManagement({
     setMemberEmail("");
     setPendingPreview(null);
     setAmbiguousPreview(null);
+    setRoleMember(null);
     setGroupError(null);
     setMemberError(null);
     setFeedback(null);
@@ -306,8 +312,21 @@ export function GroupManagement({
     setMemberError(null);
     setPendingPreview(null);
     setAmbiguousPreview(null);
+    setRoleMember(null);
     setFeedback(null);
     setIsMembersLoading(false);
+  }
+
+  async function refreshSelectedGroup() {
+    if (!selectedGroup) return;
+    const sequence = requestSequence.current;
+    try {
+      const refreshed = await getGoogleWorkspaceGroup(organizationId, selectedGroup.primary_email);
+      if (requestSequence.current !== sequence) return;
+      setSelectedGroup((current) => (current?.id === refreshed.id ? refreshed : current));
+    } catch {
+      // The alias panel already reported the confirmed outcome; keep the current detail view.
+    }
   }
 
   async function previewChange(operation: "add" | "remove", email: string) {
@@ -424,6 +443,21 @@ export function GroupManagement({
     }
   }
 
+  function openRoleChange(member: GoogleWorkspaceGroupMember) {
+    if (!canMutate || writeLocked || !member.email) return;
+    roleTrigger.current = document.activeElement as HTMLElement | null;
+    setFeedback(null);
+    setRoleMember(member);
+  }
+
+  async function completeRoleChange(message: string) {
+    setRoleMember(null);
+    setFeedback({ type: "success", message });
+    if (selectedGroup) {
+      await loadMembers(selectedGroup, memberTokens[memberPage] ?? null, memberPage, true);
+    }
+  }
+
   function nextGroupPage() {
     if (!groupNextToken) return;
     const tokens = groupTokens.slice(0, groupPage + 1);
@@ -460,7 +494,7 @@ export function GroupManagement({
     { id: "type", header: "Type", cell: memberLabel },
     { id: "role", header: "Role", cell: (member) => <Badge variant={roleVariant(member.role)}>{member.role}</Badge> },
     { id: "status", header: "Status", cell: (member) => <Badge variant={statusVariant(member.status)}>{member.status ?? "Unknown"}</Badge> },
-    { id: "actions", header: <span className="sr-only">Membership actions</span>, cell: (member) => <Button variant="danger" size="sm" disabled={!canMutate || !selectedGroup?.membership_mutable || !member.mutation_supported || writeLocked || !member.email} onClick={() => member.email && void previewChange("remove", member.email)} title={member.restriction_reason ?? (canMutate ? "Review removal" : "Administrator access required")}><Trash2 aria-hidden="true" /> Remove</Button> }
+    { id: "actions", header: <span className="sr-only">Membership actions</span>, cell: (member) => <span className="member-actions"><Button variant="secondary" size="sm" aria-label={`Change role for ${member.email ?? member.id}`} disabled={!canMutate || !selectedGroup?.membership_mutable || !member.role_change_supported || writeLocked || !member.email} onClick={() => openRoleChange(member)} title={canMutate ? "Review a role change" : "Administrator access required"}><UserCog aria-hidden="true" /> Change role</Button><Button variant="danger" size="sm" disabled={!canMutate || !selectedGroup?.membership_mutable || !member.mutation_supported || writeLocked || !member.email} onClick={() => member.email && void previewChange("remove", member.email)} title={member.restriction_reason ?? (canMutate ? "Review removal" : "Administrator access required")}><Trash2 aria-hidden="true" /> Remove</Button></span> }
   ];
 
   return (
@@ -525,6 +559,7 @@ export function GroupManagement({
               <div><dt>Direct members</dt><dd>{selectedGroup.direct_members_count ?? "Unknown"}</dd></div>
             </dl>
           </header>
+          <GroupAliasManagement organizationId={organizationId} group={selectedGroup} canMutate={canMutate} onAliasesChanged={refreshSelectedGroup} />
           {!selectedGroup.membership_mutable && (
             <Alert variant="warning" title="Membership changes unavailable">{selectedGroup.restriction_reason}</Alert>
           )}
@@ -547,6 +582,17 @@ export function GroupManagement({
           {ambiguousPreview && !isReconciling && <div className="group-reconciliation"><div><strong>Outcome still unknown</strong><span>The original write remains consumed and will not be sent again.</span></div><button type="button" className="secondary-button" onClick={() => void reconcile(ambiguousPreview, requestSequence.current)}>Check current state</button></div>}
         </div>
       )}
+
+      {selectedGroup ? (
+        <GroupMemberRoleChange
+          organizationId={organizationId}
+          groupEmail={selectedGroup.primary_email}
+          member={roleMember}
+          restoreFocusRef={roleTrigger}
+          onClose={() => setRoleMember(null)}
+          onCompleted={(message) => void completeRoleChange(message)}
+        />
+      ) : null}
 
       <Modal
         open={pendingPreview !== null}

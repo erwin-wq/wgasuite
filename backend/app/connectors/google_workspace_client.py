@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import user_can_admin_customer, user_can_operate_customer_connector
 from app.connectors.google_workspace_credentials import (
     DIRECTORY_GROUP_MEMBER_SCOPE,
+    DIRECTORY_GROUP_WRITE_SCOPE,
     DIRECTORY_USER_WRITE_SCOPE,
     CredentialProviderRegistry,
     DelegatedCredentialFactory,
@@ -205,7 +206,10 @@ class GoogleWorkspaceClientFactory:
         """Build an authorized, operation-scoped Directory groups client."""
 
         requested_scopes = normalize_scopes(scopes)
-        is_membership_write = requested_scopes == (DIRECTORY_GROUP_MEMBER_SCOPE,)
+        is_membership_write = requested_scopes in {
+            (DIRECTORY_GROUP_MEMBER_SCOPE,),
+            (DIRECTORY_GROUP_WRITE_SCOPE,),
+        }
         _, connector_config = self._require_tenant_context(
             actor=actor,
             organization_id=organization_id,
