@@ -16,8 +16,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Status | Count |
 |---|---:|
-| implemented | 10 |
-| missing | 672 |
+| implemented | 11 |
+| missing | 671 |
 | partial | 3 |
 | verified | 24 |
 
@@ -25,8 +25,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Parity | Count |
 |---|---:|
-| missing | 672 |
-| partial | 37 |
+| missing | 671 |
+| partial | 38 |
 
 ### Access classification
 
@@ -510,7 +510,7 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | `directory.printers.get` | directory | `get` | read | unknown | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
 | `directory.printers.list` | directory | `list` | read | unknown | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
 | `directory.printers.update` | directory | `update` | write | unknown | missing | missing | [DEV-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820282384245) |
-| `directory.privileges.list` | directory | `list` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
+| `directory.privileges.list` | directory | `list` | read | direct | implemented | partial | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
 | `directory.profile.execute` | directory | `execute` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.profile.list` | directory | `list` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.role_assignments.create` | directory | `create` | write | direct | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |

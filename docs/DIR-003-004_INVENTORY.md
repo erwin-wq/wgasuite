@@ -497,7 +497,7 @@ recommendations where they differ.
 | DIR-003.9 delete | Deferred beyond the gate; if built, mandatory emptiness proof (users, child OUs, devices via ChromeOS read scope) or refusal. |
 | ChromeOS device OU moves / device counts | Moved to DEV-001. |
 | DIR-004.7 | Done (this reconciliation). |
-| DIR-004.8 | Privileges catalogue + OU-path rendering only; no `customers.get`. |
+| DIR-004.8 | Privileges catalogue + OU-path rendering only; no `customers.get`. Implemented and mock-tested (see `docs/DIR-0048_RECOVERY.md`); live read-only acceptance pending per-increment approval. |
 | DIR-004.6-A | Conditional, non-blocking follow-up. |
 | DIR-004.9–.12, custom roles, customer update | Deferred; DIR-004 closes as a read-only release. |
 
@@ -515,7 +515,7 @@ recommendations where they differ.
 | DIR-004.6 | Per-user direct and indirect assignments — direct and empty-indirect live verified; non-empty group-derived mock-only (owner-approved partial acceptance). |
 | DIR-004.6-A | Conditional, non-blocking; open. |
 | DIR-004.7 | This reconciliation and parity re-homing. |
-| DIR-004.8 | Privileges catalogue and OU-path rendering (read-only, existing scopes). |
+| DIR-004.8 | Privileges catalogue and OU-path rendering (read-only, existing scopes) — implemented, mock-tested; live acceptance pending. |
 
 Deferred (not part of the DIR-004 release): domain/alias add and removal, primary-domain change,
 customer profile read/update, role-assignment grant/revoke, custom-role lifecycle, super-admin

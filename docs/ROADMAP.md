@@ -24,8 +24,9 @@ commitments. The README is authoritative for current capabilities.
 - customer-scoped Google Groups discovery and guarded direct internal-user membership changes
 - read-only Organizational Units hierarchy with guarded OU creation, description-only editing and
   single-user OU moves (DIR-003)
-- read-only domains/domain aliases, admin roles, role assignments and per-user
-  direct/indirect assignments (DIR-004); domain, role and assignment writes are deferred
+- read-only domains/domain aliases, admin roles, role assignments with OU paths, privilege
+  catalogue and per-user direct/indirect assignments (DIR-004); domain, role and assignment writes
+  are deferred
 
 ## v0.2.0 — Directory integration foundation
 

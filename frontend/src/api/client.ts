@@ -26,6 +26,7 @@ import type {
   GoogleWorkspaceDomainInventory,
   GoogleWorkspaceAdminRoleInventory,
   GoogleWorkspaceAdminRoleDetail,
+  GoogleWorkspacePrivilegeCatalog,
   GoogleWorkspaceRoleAssignmentDetail,
   GoogleWorkspaceRoleAssignmentPrincipal,
   GoogleWorkspaceUserRoleAssignmentInventory,
@@ -1395,6 +1396,16 @@ export function listGoogleWorkspaceAdminRoles(
 ): Promise<GoogleWorkspaceAdminRoleInventory> {
   return request<GoogleWorkspaceAdminRoleInventory>(
     `/api/v1/organizations/${organizationId}/google-workspace/admin-roles/list`,
+    { method: "POST", signal }
+  );
+}
+
+export function listGoogleWorkspaceAdminPrivileges(
+  organizationId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspacePrivilegeCatalog> {
+  return request<GoogleWorkspacePrivilegeCatalog>(
+    `/api/v1/organizations/${organizationId}/google-workspace/admin-privileges/list`,
     { method: "POST", signal }
   );
 }

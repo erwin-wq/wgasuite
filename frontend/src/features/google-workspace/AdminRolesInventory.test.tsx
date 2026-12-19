@@ -6,6 +6,7 @@ import {
   ApiError,
   getGoogleWorkspaceAdminRole,
   getGoogleWorkspaceRoleAssignment,
+  listGoogleWorkspaceAdminPrivileges,
   listGoogleWorkspaceAdminRoles,
   resolveGoogleWorkspaceRoleAssignmentPrincipal
 } from "../../api/client";
@@ -19,6 +20,7 @@ vi.mock("../../api/client", async (importOriginal) => {
     ...actual,
     getGoogleWorkspaceAdminRole: vi.fn(),
     getGoogleWorkspaceRoleAssignment: vi.fn(),
+    listGoogleWorkspaceAdminPrivileges: vi.fn(),
     listGoogleWorkspaceAdminRoles: vi.fn(),
     resolveGoogleWorkspaceRoleAssignmentPrincipal: vi.fn()
   };
@@ -159,7 +161,7 @@ describe("AdminRolesInventory", () => {
     await user.click(screen.getByRole("button", { name: "View assignment" }));
     expect(await screen.findByRole("heading", { name: "Direct assignment" })).toBeVisible();
     expect(screen.getByText("109999999999999999999")).toBeVisible();
-    expect(screen.getByText("id:ou-1")).toBeVisible();
+    expect(screen.getAllByText("Unknown OU (id:ou-1)")).toHaveLength(2);
     expect(screen.getByText("securityGroup")).toBeVisible();
     expect(screen.getByText("Expired")).toBeVisible();
     expect(resolveGoogleWorkspaceRoleAssignmentPrincipal).toHaveBeenCalledWith(
@@ -372,5 +374,150 @@ describe("AdminRolesInventory", () => {
     });
     renderInventory();
     expect(await screen.findByRole("heading", { name: "No roles returned" })).toBeVisible();
+  });
+
+  it("renders resolved OU paths for OU-scoped assignments with the immutable ID kept visible", async () => {
+    const resolved = {
+      ...inventory.assignments[0],
+      org_unit_id: "03ph8a2z1sales",
+      org_unit_path: "/Sales/EMEA",
+      org_unit_resolution: "resolved" as const
+    };
+    vi.mocked(listGoogleWorkspaceAdminRoles).mockResolvedValue({ ...inventory, assignments: [resolved] });
+    vi.mocked(resolveGoogleWorkspaceRoleAssignmentPrincipal).mockResolvedValue({
+      assignment: resolved,
+      principal: {
+        outcome: "unresolved",
+        identity_type: "USER",
+        principal_id: resolved.assigned_to,
+        primary_email: null,
+        display_name: null,
+        account_status: null,
+        reason: "directory_user_not_found"
+      },
+      direct_assignment: true,
+      effective_permissions_included: false,
+      read_only: true
+    });
+    const user = userEvent.setup();
+    renderInventory();
+    await user.click(await screen.findByRole("button", { name: "View details for Help Desk" }));
+    expect(await screen.findByText("/Sales/EMEA")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "View assignment" }));
+    expect(await screen.findByRole("heading", { name: "Direct assignment" })).toBeVisible();
+    expect(screen.getAllByText("/Sales/EMEA")).toHaveLength(2);
+    expect(screen.getByText("03ph8a2z1sales")).toBeVisible();
+  });
+
+  it("labels an unavailable OU lookup without hiding the assignment", async () => {
+    vi.mocked(listGoogleWorkspaceAdminRoles).mockResolvedValue({
+      ...inventory,
+      assignments: [{ ...inventory.assignments[0], org_unit_resolution: "unavailable" }]
+    });
+    const user = userEvent.setup();
+    renderInventory();
+    await user.click(await screen.findByRole("button", { name: "View details for Help Desk" }));
+    expect(await screen.findByText("OU path unavailable (id:ou-1)")).toBeVisible();
+  });
+
+  it("loads the privilege catalogue on demand and uses readable service names", async () => {
+    vi.mocked(listGoogleWorkspaceAdminPrivileges).mockResolvedValue({
+      privileges: [
+        {
+          service_id: "02",
+          service_name: "Users",
+          privilege_name: "USERS_ALL",
+          is_ou_scopable: true,
+          parent_privilege_name: null,
+          depth: 0
+        },
+        {
+          service_id: "02",
+          service_name: "Users",
+          privilege_name: "USERS_RETRIEVE",
+          is_ou_scopable: true,
+          parent_privilege_name: "USERS_ALL",
+          depth: 1
+        },
+        {
+          service_id: "03",
+          service_name: "Groups",
+          privilege_name: "GROUPS_ALL",
+          is_ou_scopable: false,
+          parent_privilege_name: null,
+          depth: 0
+        }
+      ],
+      privilege_count: 3,
+      service_count: 2,
+      read_only: true
+    });
+    const user = userEvent.setup();
+    renderInventory();
+    await screen.findByText("Help Desk");
+    expect(listGoogleWorkspaceAdminPrivileges).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Load catalogue" }));
+    const table = await screen.findByRole("table", { name: "Privilege catalogue" });
+    expect(table).toBeVisible();
+    expect(listGoogleWorkspaceAdminPrivileges).toHaveBeenCalledWith(
+      "organization-1",
+      expect.any(AbortSignal)
+    );
+    expect(screen.getByText((_, element) => element?.classList.contains("admin-privilege-catalog__summary") ?? false)).toHaveTextContent("3 privileges across 2 services");
+    expect(screen.getByText("Part of USERS_ALL")).toBeVisible();
+    expect(screen.getByText("Customer-wide only")).toBeVisible();
+    await user.type(screen.getByRole("searchbox", { name: "Search privileges" }), "groups");
+    expect(screen.queryByText("USERS_RETRIEVE")).not.toBeInTheDocument();
+    expect(screen.getByText("GROUPS_ALL")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "View details for Help Desk" }));
+    expect(await screen.findByText("USERS_RETRIEVE")).toBeVisible();
+    expect(screen.getAllByText("Users").length).toBeGreaterThan(0);
+    expect(screen.queryByText("02")).not.toBeInTheDocument();
+  });
+
+  it("explains the least-privilege scope when the privilege catalogue is denied", async () => {
+    vi.mocked(listGoogleWorkspaceAdminPrivileges).mockRejectedValue(
+      new ApiError("Forbidden", 403, "missing_scope_or_permission")
+    );
+    const user = userEvent.setup();
+    renderInventory();
+    await screen.findByText("Help Desk");
+    await user.click(screen.getByRole("button", { name: "Load catalogue" }));
+    expect(await screen.findByText("Privilege catalogue unavailable")).toBeVisible();
+    expect(screen.getByText(/read privileges/)).toHaveTextContent(DIRECTORY_ROLE_MANAGEMENT_READONLY_SCOPE);
+    expect(screen.getByRole("button", { name: "Refresh catalogue" })).toBeVisible();
+  });
+
+  it("drops the privilege catalogue when the tenant changes", async () => {
+    vi.mocked(listGoogleWorkspaceAdminPrivileges).mockResolvedValue({
+      privileges: [
+        {
+          service_id: "02",
+          service_name: "Users",
+          privilege_name: "USERS_ALL",
+          is_ou_scopable: true,
+          parent_privilege_name: null,
+          depth: 0
+        }
+      ],
+      privilege_count: 1,
+      service_count: 1,
+      read_only: true
+    });
+    const user = userEvent.setup();
+    const { rerender } = renderInventory();
+    await screen.findByText("Help Desk");
+    await user.click(screen.getByRole("button", { name: "Load catalogue" }));
+    expect(await screen.findByText("USERS_ALL")).toBeVisible();
+    rerender(
+      <AdminRolesInventory
+        organizationId="organization-2"
+        organizationName="Other Workspace"
+        connectorConfig={connectedConfig}
+        canRead
+      />
+    );
+    expect(screen.queryByText("USERS_ALL")).not.toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Load catalogue" })).toBeVisible();
   });
 });

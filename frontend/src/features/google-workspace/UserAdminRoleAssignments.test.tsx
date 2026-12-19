@@ -131,4 +131,34 @@ describe("UserAdminRoleAssignments", () => {
     expect(await screen.findByText(/Google returned no direct or indirect/i)).toBeVisible();
     expect(screen.getAllByText("0")).toHaveLength(3);
   });
+
+  it("shows OU paths for OU-scoped assignments and labels unknown OUs with their ID", async () => {
+    const base = inventory.assignments[0];
+    vi.mocked(listGoogleWorkspaceUserAdminRoleAssignments).mockResolvedValue({
+      ...inventory,
+      assignments: [
+        {
+          ...base,
+          assignment: { ...base.assignment, org_unit_path: "/Sales", org_unit_resolution: "resolved" }
+        },
+        {
+          ...base,
+          assignment: {
+            ...base.assignment,
+            assignment_id: "2002",
+            org_unit_id: "03ph8a2zgone",
+            org_unit_resolution: "unknown"
+          }
+        }
+      ],
+      assignment_count: 2,
+      group_derived_count: 2
+    });
+    const actor = userEvent.setup();
+    render(<UserAdminRoleAssignments organizationId="organization-1" user={selectedUser} />);
+    await actor.click(screen.getByRole("button", { name: "Load assignments" }));
+
+    expect(await screen.findByText("Organizational unit /Sales")).toBeVisible();
+    expect(screen.getByText("Organizational unit Unknown OU (03ph8a2zgone)")).toBeVisible();
+  });
 });
