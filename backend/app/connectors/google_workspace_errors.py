@@ -152,6 +152,47 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GOOGLE_USER_PASSWORD_RECONCILIATION_NOT_AVAILABLE = (
         "google_user_password_reconciliation_not_available"
     )
+    GOOGLE_USER_DELETE_INPUT_INVALID = "google_user_delete_input_invalid"
+    GOOGLE_USER_DELETE_PRIVILEGE_REQUIRED = "google_user_delete_privilege_required"
+    GOOGLE_USER_DELETE_REAUTHENTICATION_FAILED = "google_user_delete_reauthentication_failed"
+    GOOGLE_USER_DELETE_REAUTHENTICATION_REQUIRED = "google_user_delete_reauthentication_required"
+    GOOGLE_USER_DELETE_STATE_CHANGED = "google_user_delete_state_changed"
+    GOOGLE_USER_DELETE_CONFIRMATION_INVALID = "google_user_delete_confirmation_invalid"
+    GOOGLE_USER_DELETE_CONFIRMATION_EXPIRED = "google_user_delete_confirmation_expired"
+    GOOGLE_USER_DELETE_CONFIRMATION_USED = "google_user_delete_confirmation_used"
+    GOOGLE_USER_DELETE_TYPED_CONFIRMATION_INVALID = "google_user_delete_typed_confirmation_invalid"
+    GOOGLE_USER_DELETE_RECONCILIATION_NOT_AVAILABLE = (
+        "google_user_delete_reconciliation_not_available"
+    )
+    GOOGLE_USER_UNDELETE_INPUT_INVALID = "google_user_undelete_input_invalid"
+    GOOGLE_USER_UNDELETE_SUPER_ADMIN_REQUIRED = "google_user_undelete_super_admin_required"
+    GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED = "google_user_undelete_platform_admin_required"
+    GOOGLE_USER_UNDELETE_REAUTHENTICATION_FAILED = "google_user_undelete_reauthentication_failed"
+    GOOGLE_USER_UNDELETE_REAUTHENTICATION_REQUIRED = (
+        "google_user_undelete_reauthentication_required"
+    )
+    GOOGLE_USER_UNDELETE_NOT_DELETED = "google_user_undelete_not_deleted"
+    GOOGLE_USER_UNDELETE_TARGET_PROTECTED = "google_user_undelete_target_protected"
+    GOOGLE_USER_UNDELETE_WINDOW_EXPIRED = "google_user_undelete_window_expired"
+    GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT = "google_user_undelete_address_conflict"
+    GOOGLE_USER_UNDELETE_STATE_CHANGED = "google_user_undelete_state_changed"
+    GOOGLE_USER_UNDELETE_CONFIRMATION_INVALID = "google_user_undelete_confirmation_invalid"
+    GOOGLE_USER_UNDELETE_CONFIRMATION_EXPIRED = "google_user_undelete_confirmation_expired"
+    GOOGLE_USER_UNDELETE_CONFIRMATION_USED = "google_user_undelete_confirmation_used"
+    GOOGLE_USER_UNDELETE_TYPED_CONFIRMATION_INVALID = (
+        "google_user_undelete_typed_confirmation_invalid"
+    )
+    GOOGLE_USER_UNDELETE_RECONCILIATION_NOT_AVAILABLE = (
+        "google_user_undelete_reconciliation_not_available"
+    )
+    GOOGLE_USER_UNDELETE_DELETE_UNRESOLVED = "google_user_undelete_delete_unresolved"
+    GOOGLE_DELETED_USER_LOOKUP_INCOMPLETE = "google_deleted_user_lookup_incomplete"
+    GOOGLE_USER_MUTATION_RESOLUTION_NOT_AVAILABLE = (
+        "google_user_mutation_resolution_not_available"
+    )
+    GOOGLE_USER_MUTATION_RESOLUTION_PLATFORM_ADMIN_REQUIRED = (
+        "google_user_mutation_resolution_platform_admin_required"
+    )
     GMAIL_API_UNAVAILABLE = "gmail_api_unavailable"
     GMAIL_SCOPE_MISSING = "gmail_scope_missing"
     GMAIL_MAILBOX_NOT_CONFIGURED = "gmail_mailbox_not_configured"
@@ -462,6 +503,103 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_RECONCILIATION_NOT_AVAILABLE: (
         "This password operation is not eligible for the requested read-only resolution."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_INPUT_INVALID: (
+        "The user-deletion request is missing a required acknowledgement or uses an "
+        "unsupported reason."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_PRIVILEGE_REQUIRED: (
+        "The delegated administrator's verified role evidence does not authorize user deletion."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_REAUTHENTICATION_FAILED: (
+        "Recent reauthentication failed."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_REAUTHENTICATION_REQUIRED: (
+        "A fresh server-verified reauthentication grant is required for this exact deletion."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_STATE_CHANGED: (
+        "The user, tenant connection or session changed after preview. Reauthenticate and "
+        "review again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_INVALID: (
+        "The user-deletion confirmation is invalid. Reauthenticate and preview again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_EXPIRED: (
+        "The user-deletion confirmation expired. Reauthenticate and preview again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_USED: (
+        "This user deletion was already submitted or another change for this user is unresolved."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_TYPED_CONFIRMATION_INVALID: (
+        "Type the exact deletion confirmation shown in the preview."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_RECONCILIATION_NOT_AVAILABLE: (
+        "This user deletion is not eligible for the requested read-only reconciliation."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_INPUT_INVALID: (
+        "The user-restore request is missing a required acknowledgement, target organizational "
+        "unit or supported reason."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_SUPER_ADMIN_REQUIRED: (
+        "Only a verified Google super administrator can restore a deleted user. The delegated "
+        "administrator of this connection is not verified as a super administrator."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED: (
+        "Restoring a deleted user requires the WGASuite platform administrator role."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_REAUTHENTICATION_FAILED: (
+        "Recent reauthentication failed."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_REAUTHENTICATION_REQUIRED: (
+        "A fresh server-verified reauthentication grant is required for this exact restore."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_NOT_DELETED: (
+        "This immutable user ID is not listed in Google's deleted-user inventory."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TARGET_PROTECTED: (
+        "This deleted account is protected and cannot be restored through WGASuite."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_WINDOW_EXPIRED: (
+        "This account is outside WGASuite's estimated restore window or its deletion time is "
+        "unknown. WGASuite does not attempt the restore."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT: (
+        "The account's last primary address is in use or claimed by another pending change."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_STATE_CHANGED: (
+        "The deleted user, target organizational unit, tenant connection or session changed "
+        "after preview. Reauthenticate and review again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_INVALID: (
+        "The user-restore confirmation is invalid. Reauthenticate and preview again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_EXPIRED: (
+        "The user-restore confirmation expired. Reauthenticate and preview again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED: (
+        "This user restore was already submitted or another change for this user is unresolved."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TYPED_CONFIRMATION_INVALID: (
+        "Type the exact restore confirmation shown in the preview."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_RECONCILIATION_NOT_AVAILABLE: (
+        "This user restore is not eligible for the requested read-only reconciliation."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_DELETE_UNRESOLVED: (
+        "A WGASuite deletion of this account is still pending, executing or has an unknown "
+        "outcome. Finish or reconcile that deletion before restoring the account."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_DELETED_USER_LOOKUP_INCOMPLETE: (
+        "Google's deleted-user inventory is larger than WGASuite's bounded lookup can page "
+        "through, so the account could not be resolved safely. No change was made."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_MUTATION_RESOLUTION_NOT_AVAILABLE: (
+        "No unresolved delete, restore or password confirmation with this correlation ID exists "
+        "for this tenant, or it is still inside its execution lease."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_MUTATION_RESOLUTION_PLATFORM_ADMIN_REQUIRED: (
+        "Only a WGASuite platform administrator can resolve another administrator's unresolved "
+        "user change."
     ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_INPUT_INVALID: (
         "The requested user profile change contains an unsupported or invalid value."

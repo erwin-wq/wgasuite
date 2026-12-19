@@ -481,6 +481,116 @@ immutable IDs, the approved alias, operation/outcome and correlation values—ne
 tokens, credentials, raw Google responses or user profiles. Automated validation uses mocked
 Google clients; live add/remove acceptance requires separate explicit authorization.
 
+## Deleted users, guarded deletion and restore (GW-006.3)
+
+The **Deleted users** page lists recently deleted users read-only:
+
+```text
+users.list(customer=<verified customerId>, showDeleted="true", maxResults=<25|50|100>,
+           fields="users(id,primaryEmail,customerId,name(fullName),orgUnitPath,deletionTime,
+                   isAdmin,isDelegatedAdmin),nextPageToken")
+```
+
+A record that reports a different customer ID fails the response closed; a record that omits
+`customerId` is accepted because the listing is requested with `customer=<verified ID>` through
+the tenant's own delegated credentials. The page is shown only to customer administrators (and
+platform administrators), matching the backend requirement. The UI shows an *estimated* end of
+Google's documented 20-day restore window (`deletionTime + 20 days`); Google remains authoritative.
+
+Delete reconciliation and restore resolve one deleted account by **immutable ID**: first through
+the address-narrowed `users.list(showDeleted="true", query="email='…'")`, and, if that does not
+return the ID (Google may ignore `query` with `showDeleted`), by paging the customer's deleted
+listing (500 per page, at most 10 pages). Hitting the page cap fails closed with
+`google_deleted_user_lookup_incomplete` instead of reporting "not deleted".
+
+User Detail offers a separate **Delete user** danger workflow:
+
+1. `POST .../users/delete/reauthenticate` verifies the WGASuite password and issues a grant with
+   purpose `google_workspace_user_delete`, bound to actor, bearer session, tenant, connector ID and
+   `connection_config_revision`, immutable target and operation `user_delete`.
+2. `POST .../users/delete/preview` re-resolves the target by immutable ID, applies the shared
+   protected-account policy, requires verified customer-scoped `USERS_DELETE` and `USERS_RETRIEVE`
+   (or a super-admin role) for the delegated subject, consumes the grant and returns data-impact
+   warnings plus a five-minute digest-only confirmation. A fixed reason and an explicit
+   acknowledgement that WGASuite does not transfer data are required.
+3. `POST .../users/delete` re-validates every bound value (tenant, connector ID and revision,
+   target identity and state fingerprint, session) and the typed `DELETE <address>` confirmation,
+   atomically consumes the confirmation and sends exactly one request:
+
+```text
+users.delete(userKey=<immutable user ID>).execute(num_retries=0)
+```
+
+A timeout, network failure or 5xx is recorded as `unknown`. `POST .../users/delete/reconcile`
+performs only bounded `users.get` and exact deleted-inventory reads and never repeats the write.
+Its result is conclusive: an account that is no longer active closes the confirmation as
+`reconciled` (`observed_deleted_unattributed`); an account that stays active for the whole bounded
+window closes it as `failed` (`observed_not_deleted`), which frees the target for a new, fully
+re-authorized review. An `executing` confirmation older than the 10-minute execution lease (twice
+the confirmation lifetime, i.e. an interrupted request) is reconcilable like `unknown`.
+
+Each eligible deleted-user row offers a separate **Restore** danger workflow. Every restore
+endpoint requires the WGASuite `platform_admin` role (tenant access is checked first); other roles
+get `google_user_undelete_platform_admin_required` (HTTP 403) before any Google call.
+
+1. `POST .../users/undelete/reauthenticate` verifies the WGASuite password, requires the delegated
+   subject to be a super administrator (`isAdmin=true` *and* a customer-scoped super-admin role
+   assignment), resolves the deleted record by immutable ID (narrowed by its last primary address
+   through `users.list(showDeleted="true", query="email='…'")`) and issues a grant with purpose
+   `google_workspace_user_undelete` and operation `user_undelete`.
+2. `POST .../users/undelete/preview` re-applies those checks, refuses the admin subject, the acting
+   administrator, the connector service identity, an unknown or expired estimated restore window,
+   an address that an active user or alias holds (`users.get(userKey=<address>)`), an address that
+   a Google group or group alias holds (`groups.get(groupKey=<address>, fields="id")` with the
+   group read-only scope; only a 404 means free), and an address with a pending creation, rename,
+   user-alias or group-alias claim. A *completed* WGASuite delete of the same account (succeeded or
+   reconciled) no longer blocks the preview: its row is replaced (the preview returns
+   `replaced_completed_delete=true`; the deletion stays in the audit log). A delete that is still
+   pending, executing or unknown blocks with `google_user_undelete_delete_unresolved`. It verifies the target OU with
+   `orgunits.get(orgUnitPath=<orgUnitId>)` and rejects Workspace Guests and its descendants. A
+   fixed reason and a restore-limits acknowledgement are required. Former super or delegated
+   administrators are restorable; the preview returns `former_administrator`
+   (`super_admin`, `delegated_admin`, `unknown` or `none`) and a warning that administrator
+   privileges can return with the account. Unknown flags are treated as a possible administrator.
+3. `POST .../users/undelete` re-validates everything (tenant, connector ID and revision, deleted
+   record fingerprint including deletion time, OU ID and path, session) and the typed
+   `RESTORE <address>` confirmation, consumes the confirmation and sends exactly one request:
+
+```text
+users.undelete(userKey=<immutable user ID>, body={"orgUnitPath": <verified OU path>})
+     .execute(num_retries=0)
+```
+
+A timeout, network failure or 5xx is recorded as `unknown`. `POST .../users/undelete/reconcile`
+reads `users.get` by immutable ID and the deleted inventory only; an active account is reported as
+`observed_active_unattributed` and closes the confirmation as `reconciled`; an account that stays
+deleted (or is no longer listed) for the whole window closes it as `failed`
+(`observed_not_restored`). Success and reconciliation messages say Google accepted the restore
+for the account; they never claim mail, files, licenses, aliases or memberships were restored.
+
+### Resolving an unresolved user change (platform administrators)
+
+If the original administrator can no longer reconcile an `unknown` delete, restore or password
+reset/change-required confirmation (or one stuck `executing` past the 10-minute lease), the
+target stays locked for every user workflow. A WGASuite `platform_admin` with access to the tenant
+can close it by its correlation ID (shown with every unknown outcome):
+
+```text
+POST /api/v1/organizations/{organization_id}/google-workspace/users/unresolved-changes/resolve
+{"correlation_id": "<uuid>", "typed_acknowledgement": "ACKNOWLEDGE UNKNOWN"}
+```
+
+Delete and restore get one fresh read-only observation (`users.get` + exact deleted-user lookup)
+and close as `reconciled` (requested state observed) or `failed` (not observed). Password
+operations are closed as an acknowledged unknown without observation or any success claim. No
+Google write is sent and nothing is retried; closing is an atomic compare-and-set, so a concurrent
+reconcile or second resolver closes the row exactly once. Other roles get
+`google_user_mutation_resolution_platform_admin_required` (403); a missing, cross-tenant,
+already-resolved or still-leased row gets `google_user_mutation_resolution_not_available` (409).
+The action is audited as `google_workspace.user_change.resolved` (operation, correlation ID,
+previous/observed/final state, whether the resolver was the original actor; no identities). The
+Deleted users page offers this as a small panel for platform administrators.
+
 ## Guarded group alias lifecycle
 
 Group Detail shows the primary address, editable aliases and Google-managed non-editable aliases.

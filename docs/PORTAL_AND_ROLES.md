@@ -122,6 +122,10 @@ Mag:
 - support/troubleshooting uitvoeren
 - audit log bekijken
 - platforminstellingen beheren
+- verwijderde Google Workspace-gebruikers terugzetten (GW-006.3; uitsluitend deze rol,
+  eigenaarsbesluit 2026-12-19)
+- een onopgeloste (onbekende) delete-, restore- of wachtwoordwijziging van een tenant read-only
+  afsluiten via de correlation-ID (GW-006.3; uitsluitend deze rol)
 
 ### platform_support
 

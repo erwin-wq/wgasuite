@@ -239,6 +239,18 @@ const platformOverview = {
   recent_audit_events: [{ id: "audit-fictional", created_at: now, actor_email: "operator@example.invalid", actor_role: "platform_admin", customer_id: customers[0].id, customer_name: customers[0].name, action: "connector_config.viewed", object_type: "connector_config", object_id: connector.id, outcome: "success" }]
 };
 
+export const deletedUser = {
+  id: "deleted-user-fictional",
+  primary_email: "former@northstar.example.invalid",
+  full_name: "Former Northstar Employee",
+  org_unit_path: "/Sales",
+  deletion_time: "2099-11-18T08:00:00Z",
+  restore_window_ends_at: "2099-12-08T08:00:00Z",
+  within_estimated_restore_window: true,
+  was_super_admin: false,
+  was_delegated_admin: false
+};
+
 export interface ApiHarness {
   calls: Array<{ method: string; path: string }>;
   rejectedWrites: string[];
@@ -249,7 +261,7 @@ export async function installApiHarness(
   page: Page,
   options: {
     expiredSession?: boolean;
-    role?: "platform_admin" | "customer_user";
+    role?: "platform_admin" | "customer_admin" | "customer_user";
     usersState?: "content" | "delayed" | "empty" | "error";
     workspaceTenantState?: "active" | "disconnected";
   } = {}
@@ -277,7 +289,8 @@ export async function installApiHarness(
     if (path === "/api/v1/auth/me") {
       if (options.expiredSession) return respond({ detail: "Session expired" }, 401);
       const isSecond = request.headers().authorization?.includes("fictional-second-token") === true;
-      const role = options.role ?? "platform_admin";
+      const harnessRole = options.role ?? "platform_admin";
+      const role = harnessRole === "platform_admin" ? "platform_admin" : "customer_user";
       return respond({
         id: isSecond ? "operator-second-fictional" : "operator-fictional",
         email: isSecond ? "second@example.invalid" : "operator@example.invalid",
@@ -285,7 +298,7 @@ export async function installApiHarness(
         role,
         is_active: true,
         created_at: now,
-        customer_memberships: role === "customer_user" ? [{ customer_id: customers[0].id, customer_name: customers[0].name, role: "customer_user", is_active: true }] : []
+        customer_memberships: harnessRole === "platform_admin" ? [] : [{ customer_id: customers[0].id, customer_name: customers[0].name, role: harnessRole, is_active: true }]
       });
     }
     if (path === "/api/v1/customers") return respond(customers);
@@ -377,6 +390,15 @@ export async function installApiHarness(
       const user = path.includes(organizations[1].id) ? { ...directoryUser, id: "user-summit", full_name: "Sam Summit", primary_email: "sam@summit.example.invalid", aliases: [] } : directoryUser;
       return respond({ users: [user], next_page_token: null });
     }
+    if (path.endsWith("/google-workspace/users/deleted/list") && method === "POST") {
+      return respond({
+        users: [deletedUser],
+        next_page_token: null,
+        restore_window_notice:
+          "Google documents that a deleted user can be restored for up to 20 days after deletion. The end of the window shown here is an estimate.",
+        read_only: true
+      });
+    }
     if (path.endsWith("/google-workspace/users/lookup")) {
       return respond({ ...directoryUser, matched_by: "alias", profile: practicalUserProfile });
     }
@@ -406,6 +428,69 @@ export async function installApiHarness(
         expires_at: "2099-11-21T08:05:00Z",
         effect: "Replace the Google password and set the next-login requirement.",
         external_sso_limitation: "External identity providers are unchanged."
+      });
+    }
+    if (path.endsWith("/google-workspace/users/delete/reauthenticate") && method === "POST") {
+      return respond({
+        reauthentication_token: "fictional-delete-reauthentication-token",
+        expires_at: "2099-11-21T08:04:00Z"
+      });
+    }
+    if (path.endsWith("/google-workspace/users/delete/preview") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if ("password" in payload) rejectedWrites.push(`SECRET_IN_PREVIEW ${path}`);
+      if (payload.data_impact_acknowledged !== true) rejectedWrites.push(`UNACKNOWLEDGED ${path}`);
+      return respond({
+        operation: "user_delete",
+        target_google_id: directoryUser.id,
+        primary_email: directoryUser.primary_email,
+        full_name: directoryUser.full_name,
+        org_unit_path: directoryUser.org_unit_path,
+        suspended: false,
+        alias_count: 1,
+        last_login_time: now,
+        reason: payload.reason,
+        typed_confirmation: `DELETE ${directoryUser.primary_email}`,
+        confirmation_token: "fictional-delete-preview-token",
+        expires_at: "2099-11-21T08:05:00Z",
+        effect: "Delete this Google Workspace account with one users.delete request.",
+        impact_warnings: [
+          "Drive files and other content the user owns are not transferred by WGASuite.",
+          "Google documents that a deleted user can be restored for up to 20 days after deletion."
+        ]
+      });
+    }
+    if (path.endsWith("/google-workspace/users/undelete/reauthenticate") && method === "POST") {
+      return respond({
+        reauthentication_token: "fictional-restore-reauthentication-token",
+        expires_at: "2099-11-21T08:04:00Z"
+      });
+    }
+    if (path.endsWith("/google-workspace/users/undelete/preview") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if ("password" in payload) rejectedWrites.push(`SECRET_IN_PREVIEW ${path}`);
+      if (payload.restore_limits_acknowledged !== true) rejectedWrites.push(`UNACKNOWLEDGED ${path}`);
+      if (payload.org_unit_id !== "id:engineering") rejectedWrites.push(`UNVERIFIED_UNIT ${path}`);
+      return respond({
+        operation: "user_undelete",
+        target_google_id: deletedUser.id,
+        primary_email: deletedUser.primary_email,
+        full_name: deletedUser.full_name,
+        previous_org_unit_path: deletedUser.org_unit_path,
+        deletion_time: deletedUser.deletion_time,
+        restore_window_ends_at: deletedUser.restore_window_ends_at,
+        org_unit_id: "id:engineering",
+        org_unit_path: "/Engineering",
+        reason: payload.reason,
+        typed_confirmation: `RESTORE ${deletedUser.primary_email}`,
+        confirmation_token: "fictional-restore-preview-token",
+        expires_at: "2099-11-21T08:05:00Z",
+        effect: "Ask Google to restore this account into /Engineering with one users.undelete request.",
+        former_administrator: "none",
+        restore_warnings: [
+          "WGASuite does not claim that mail, Drive, licenses or group memberships are fully restored.",
+          "Google documents that a deleted user can be restored for up to 20 days after deletion."
+        ]
       });
     }
     if (path.endsWith("/google-workspace/users/aliases/inventory") && method === "POST") {

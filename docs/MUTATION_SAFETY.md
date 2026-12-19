@@ -91,5 +91,38 @@ Alembic migration is required.
   address-claim rules as user aliases. It sends exactly one `groups.aliases` insert or delete with
   the `admin.directory.group` scope and retries disabled, and reconciles read-only.
 
+- User deletion (GW-006.3) reuses the shared protected-standard-user policy (admins and role
+  holders, the delegated subject, the acting administrator, service identities, guests and archived
+  users are protected), requires `USERS_DELETE` evidence, a separate `google_workspace_user_delete`
+  reauthentication grant, a data-impact acknowledgement and a typed `DELETE <address>`
+  confirmation, and sends exactly one `users.delete`. Reconciliation reads `users.get` and the
+  deleted-user inventory only and never claims causation; it is conclusive (no longer active →
+  `reconciled`, still active after the bounded window → `failed`) so an unknown outcome cannot
+  lock the target forever.
+
+- User restore (GW-006.3) is a separate workflow with its own `google_workspace_user_undelete`
+  reauthentication grant, operation `user_undelete` and typed `RESTORE <address>` confirmation; a
+  delete grant or confirmation is never accepted for a restore and vice versa. It requires the
+  WGASuite `platform_admin` role on every restore endpoint and a delegated subject verified as
+  super administrator, resolves the deleted record by immutable ID, warns explicitly when the
+  account was (or may have been) an administrator, refuses protected identities, unknown or
+  expired restore windows and an
+  address that is in use or claimed by a pending creation/rename/alias, verifies the target OU by
+  ID (never Workspace Guests) and sends exactly one `users.undelete`. Any change after preview is
+  `google_user_undelete_state_changed` before the write. Reconciliation reads `users.get` and the
+  deleted-user inventory only; an observed active account is reported as unattributed and the
+  message never claims data was fully restored; an account that stays deleted closes the
+  confirmation as `failed`. The live address check also refuses an address held by a Google group
+  or group alias (`groups.get`, read-only group scope, 404 = free). A completed delete of the same
+  account no longer blocks a restore preview; an unresolved one does.
+
+- Unresolved user-update confirmations (GW-006.3 review fix): an `executing` delete/restore row
+  past a 10-minute lease (twice the confirmation lifetime) is treated like `unknown`. A
+  `platform_admin` can close an `unknown`/stale delete, restore or password confirmation of the
+  tenant by correlation ID without the original token: one fresh read-only observation (none for
+  password operations, which are acknowledged without a success claim), then an atomic
+  compare-and-set to `reconciled` or `failed`. It never writes to Google or retries and is
+  audited.
+
 Automated regression tests use mocked Google clients. Running the test suite does not authorize or
 perform live Google Workspace writes.

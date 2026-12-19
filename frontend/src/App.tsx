@@ -70,6 +70,9 @@ import { GroupManagement } from "./features/google-workspace/GroupManagement";
 import { WorkspaceConnectionOverview } from "./features/google-workspace/GoogleWorkspaceAdministration";
 import { OrganizationalUnits } from "./features/google-workspace/OrganizationalUnits";
 import { UserDirectoryAdministration } from "./features/google-workspace/UserDirectoryAdministration";
+import { DeletedUserInventory } from "./features/google-workspace/DeletedUserInventory";
+import { UnresolvedChangeResolution } from "./features/google-workspace/UnresolvedChangeResolution";
+import { UserRestore } from "./features/google-workspace/UserRestore";
 import { DashboardOverview } from "./features/dashboard/DashboardOverview";
 import { CustomerAdministration } from "./features/administration/CustomerAdministration";
 import { OrganizationAdministration } from "./features/administration/OrganizationAdministration";
@@ -315,6 +318,8 @@ function App() {
             membership.role === "customer_admin"
         ))
   );
+  // Owner decision 2026-12-19: restoring deleted users requires the highest WGASuite role.
+  const canRestoreDeletedUsers = currentUser?.role === "platform_admin";
   const canOperateConnector = Boolean(
     currentUser?.role === "platform_admin" ||
       currentUser?.role === "platform_support" ||
@@ -717,10 +722,12 @@ function App() {
       if (routeId === "organizations") return canViewAdministration;
       const route = appRoutes[routeId];
       if (route.access === "tenant-operator") return canOperateConnector;
+      if (route.access === "tenant-admin") return canManageConnectorCredentials;
       if (route.access === "tenant") return canReadSelectedCustomer;
       return true;
     },
     [
+      canManageConnectorCredentials,
       canOperateConnector,
       canReadSelectedCustomer,
       canViewAdministration,
@@ -749,27 +756,32 @@ function App() {
     setTenantEpoch((current) => current + 1);
   }
 
-  function canAccessOrganization(organization: Organization, requireOperation: boolean) {
-    if (currentUser?.role === "platform_admin" || currentUser?.role === "platform_support") {
-      return true;
-    }
+  function canAccessOrganization(
+    organization: Organization,
+    level: "read" | "operate" | "admin"
+  ) {
+    if (currentUser?.role === "platform_admin") return true;
+    if (currentUser?.role === "platform_support") return level !== "admin";
     return currentUser?.customer_memberships.some(
       (membership) =>
         membership.customer_id === organization.customer_id &&
         membership.is_active &&
-        (!requireOperation ||
+        (level === "read" ||
           membership.role === "customer_admin" ||
-          membership.role === "customer_user")
+          (level === "operate" && membership.role === "customer_user"))
     ) ?? false;
   }
 
   function requiresSafeFallback(organization: Organization | undefined) {
     if (!organization) return currentRoute.access !== "authenticated";
     if (currentRoute.access === "tenant-operator") {
-      return !canAccessOrganization(organization, true);
+      return !canAccessOrganization(organization, "operate");
+    }
+    if (currentRoute.access === "tenant-admin") {
+      return !canAccessOrganization(organization, "admin");
     }
     if (currentRoute.access === "tenant") {
-      return !canAccessOrganization(organization, false);
+      return !canAccessOrganization(organization, "read");
     }
     return false;
   }
@@ -1615,6 +1627,35 @@ function App() {
                     }));
                     navigate(appRoutes.groups.path);
                   }}
+                />
+            ) : currentRoute.id === "deletedUsers" ? (
+                <DeletedUserInventory
+                  key={`${selectedOrganizationId}:${tenantEpoch}`}
+                  organizationId={selectedOrganizationId}
+                  organizationName={selectedOrganization?.name ?? null}
+                  connectorConfig={googleWorkspaceConnectorConfig}
+                  canSearch={canManageConnectorCredentials}
+                  renderRowAction={canRestoreDeletedUsers ? (deletedUser, actions) => (
+                    <UserRestore
+                      organizationId={selectedOrganizationId}
+                      user={deletedUser}
+                      canMutate={canRestoreDeletedUsers}
+                      onRestored={actions.completed}
+                    />
+                  ) : undefined}
+                  actionRestriction={
+                    !canRestoreDeletedUsers && canManageConnectorCredentials
+                      ? "Restoring a deleted user requires the WGASuite platform administrator role."
+                      : null
+                  }
+                  footer={
+                    googleWorkspaceConnectorConfig?.status === "connected" ? (
+                      <UnresolvedChangeResolution
+                        organizationId={selectedOrganizationId}
+                        canResolve={canRestoreDeletedUsers}
+                      />
+                    ) : null
+                  }
                 />
             ) : currentRoute.id === "groups" ? (
                 <GroupManagement

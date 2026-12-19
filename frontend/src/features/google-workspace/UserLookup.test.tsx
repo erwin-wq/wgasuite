@@ -23,6 +23,14 @@ vi.mock("./UserGroupMemberships", () => ({
   )
 }));
 
+vi.mock("./UserDeletion", () => ({
+  UserDeletion: ({ onDeleted }: { onDeleted: (message: string) => void }) => (
+    <button type="button" onClick={() => onDeleted("Google accepted the deletion request.")}>
+      Simulate accepted deletion
+    </button>
+  )
+}));
+
 const connectedConfig: ConnectorConfig = {
   id: "connector-1",
   organization_id: "organization-1",
@@ -321,6 +329,30 @@ describe("UserLookup", () => {
 
     expect(input).toHaveValue("");
     expect(screen.queryByText("Matched editable alias")).not.toBeInTheDocument();
+  });
+
+  it("clears the deletion-accepted notice on Clear and on an invalid address", async () => {
+    vi.mocked(lookupGoogleWorkspaceUser).mockResolvedValue(aliasResult);
+    const user = userEvent.setup();
+    renderLookup();
+    const input = screen.getByLabelText("Primary email or user alias");
+
+    async function deleteFoundUser() {
+      await user.type(input, "person@primary.example");
+      await user.click(screen.getByRole("button", { name: "Look up user" }));
+      await user.click(await screen.findByRole("button", { name: "Simulate accepted deletion" }));
+      expect(screen.getByText("Deletion accepted")).toBeVisible();
+    }
+
+    await deleteFoundUser();
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByText("Deletion accepted")).not.toBeInTheDocument();
+
+    await deleteFoundUser();
+    await user.type(input, "not-an-email");
+    await user.click(screen.getByRole("button", { name: "Look up user" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Enter a valid full email address.");
+    expect(screen.queryByText("Deletion accepted")).not.toBeInTheDocument();
   });
 
   it("discards stale results after an organization switch or newer search", async () => {

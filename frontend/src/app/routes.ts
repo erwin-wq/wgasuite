@@ -11,6 +11,7 @@ import {
   SearchCheck,
   ShieldCheck,
   UserRoundSearch,
+  UserRoundX,
   UsersRound
 } from "lucide-react";
 
@@ -18,6 +19,7 @@ export type AppRouteId =
   | "overview"
   | "users"
   | "userLookup"
+  | "deletedUsers"
   | "groups"
   | "domains"
   | "adminRoles"
@@ -31,7 +33,15 @@ export type AppRouteId =
   | "platform";
 
 export type NavigationGroup = "workspace" | "directory" | "gmail" | "settings" | "administration";
-export type RouteAccess = "authenticated" | "tenant" | "tenant-operator" | "administration" | "platform";
+// "tenant-admin" mirrors the backend's customer-administrator requirement (platform_admin or an
+// active customer_admin membership); "tenant-operator" also admits customer users and support.
+export type RouteAccess =
+  | "authenticated"
+  | "tenant"
+  | "tenant-operator"
+  | "tenant-admin"
+  | "administration"
+  | "platform";
 
 export interface AppRouteDefinition {
   id: AppRouteId;
@@ -78,6 +88,17 @@ export const appRoutes = {
     group: "directory",
     icon: SearchCheck,
     access: "tenant-operator"
+  },
+  deletedUsers: {
+    id: "deletedUsers",
+    path: "/directory/users/deleted",
+    title: "Deleted users",
+    shortTitle: "Deleted users",
+    description: "Review recently deleted users and their estimated restore window.",
+    breadcrumb: ["Directory", "Users", "Deleted"],
+    group: "directory",
+    icon: UserRoundX,
+    access: "tenant-admin"
   },
   groups: {
     id: "groups",

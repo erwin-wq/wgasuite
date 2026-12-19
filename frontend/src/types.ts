@@ -391,6 +391,132 @@ export interface GoogleWorkspaceUserDirectoryResult {
   next_page_token: string | null;
 }
 
+export interface GoogleWorkspaceDeletedUser {
+  id: string;
+  primary_email: string;
+  full_name: string | null;
+  org_unit_path: string | null;
+  deletion_time: string | null;
+  restore_window_ends_at: string | null;
+  within_estimated_restore_window: boolean | null;
+  was_super_admin: boolean | null;
+  was_delegated_admin: boolean | null;
+}
+
+export interface GoogleWorkspaceDeletedUserInventory {
+  users: GoogleWorkspaceDeletedUser[];
+  next_page_token: string | null;
+  restore_window_notice: string;
+  read_only: true;
+}
+
+export type GoogleWorkspaceUserDeleteReason =
+  | "offboarding"
+  | "duplicate_account"
+  | "security_incident"
+  | "test_account_cleanup";
+
+export interface GoogleWorkspaceUserLifecycleReauthentication {
+  reauthentication_token: string;
+  expires_at: string;
+}
+
+export interface GoogleWorkspaceUserDeletePreview {
+  operation: "user_delete";
+  target_google_id: string;
+  primary_email: string;
+  full_name: string | null;
+  org_unit_path: string | null;
+  suspended: boolean;
+  alias_count: number;
+  last_login_time: string | null;
+  reason: GoogleWorkspaceUserDeleteReason;
+  typed_confirmation: string;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+  impact_warnings: string[];
+}
+
+export interface GoogleWorkspaceUserDeleteResult {
+  operation: "user_delete";
+  target_google_id: string;
+  primary_email: string;
+  outcome: "deleted";
+  message: string;
+}
+
+export interface GoogleWorkspaceUserDeleteReconciliationResult {
+  operation: "user_delete";
+  status: "observed_deleted_unattributed" | "observed_not_deleted" | "unknown";
+  target_google_id: string;
+  observed_state: "deleted" | "active" | "not_found" | null;
+  attempts: number;
+  correlation_id: string;
+  message: string;
+}
+
+export interface GoogleWorkspaceUserUnresolvedChangeResolution {
+  correlation_id: string;
+  operation: "user_delete" | "user_undelete" | "password_reset" | "password_change_required";
+  target_google_id: string;
+  previous_status: "unknown" | "executing";
+  observed_state: "deleted" | "active" | "not_found" | null;
+  final_status: "reconciled" | "failed";
+  resolution: "observed_target_state" | "observed_not_applied" | "acknowledged_without_observation";
+  resolved_by_original_actor: boolean;
+  message: string;
+}
+
+export type GoogleWorkspaceUserUndeleteReason =
+  | "deleted_in_error"
+  | "offboarding_reversed"
+  | "security_review_cleared"
+  | "business_request";
+
+export type GoogleWorkspaceFormerAdministrator = "none" | "super_admin" | "delegated_admin" | "unknown";
+
+export interface GoogleWorkspaceUserUndeletePreview {
+  operation: "user_undelete";
+  target_google_id: string;
+  primary_email: string;
+  full_name: string | null;
+  previous_org_unit_path: string | null;
+  deletion_time: string;
+  restore_window_ends_at: string;
+  org_unit_id: string;
+  org_unit_path: string;
+  reason: GoogleWorkspaceUserUndeleteReason;
+  typed_confirmation: string;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+  former_administrator: GoogleWorkspaceFormerAdministrator;
+  restore_warnings: string[];
+  replaced_completed_delete?: boolean;
+}
+
+export interface GoogleWorkspaceUserUndeleteResult {
+  operation: "user_undelete";
+  target_google_id: string;
+  primary_email: string;
+  org_unit_path: string;
+  outcome: "restore_accepted";
+  message: string;
+  former_administrator: GoogleWorkspaceFormerAdministrator;
+}
+
+export interface GoogleWorkspaceUserUndeleteReconciliationResult {
+  operation: "user_undelete";
+  status: "observed_active_unattributed" | "observed_not_restored" | "unknown";
+  target_google_id: string;
+  observed_state: "active" | "deleted" | "not_found" | null;
+  observed_org_unit_path: string | null;
+  attempts: number;
+  correlation_id: string;
+  message: string;
+}
+
 export interface GoogleWorkspaceUserDirectoryRequest {
   search: string;
   search_field: UserDirectorySearchField;
