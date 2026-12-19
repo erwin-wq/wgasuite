@@ -5,6 +5,15 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-19 — Unique token id for access tokens
+
+- Access tokens now carry a random `jti`. Previously two logins of the same user within the same
+  second produced identical tokens and therefore the same session binding, so parallel sessions
+  could share high-impact reauthentication grants and guarded-mutation confirmations.
+- Decoding requires a `jti`. With an 8-hour token lifetime, tokens issued before this change are
+  simply rejected and users log in again; no transition window. There is still no server-side
+  logout/revocation list; a future one can key on `jti`.
+
 ## 2026-12-19 — Live read-only acceptance of LIC-001.1 and DIR-003.6
 
 - The owner added `https://www.googleapis.com/auth/apps.licensing` to the DWD client and enabled the
