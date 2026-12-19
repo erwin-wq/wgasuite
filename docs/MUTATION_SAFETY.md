@@ -96,7 +96,9 @@ Alembic migration is required.
   users are protected), requires `USERS_DELETE` evidence, a separate `google_workspace_user_delete`
   reauthentication grant, a data-impact acknowledgement and a typed `DELETE <address>`
   confirmation, and sends exactly one `users.delete`. Reconciliation reads `users.get` and the
-  deleted-user inventory only and never claims causation.
+  deleted-user inventory only and never claims causation; it is conclusive (no longer active →
+  `reconciled`, still active after the bounded window → `failed`) so an unknown outcome cannot
+  lock the target forever.
 
 - User restore (GW-006.3) is a separate workflow with its own `google_workspace_user_undelete`
   reauthentication grant, operation `user_undelete` and typed `RESTORE <address>` confirmation; a
@@ -109,7 +111,18 @@ Alembic migration is required.
   ID (never Workspace Guests) and sends exactly one `users.undelete`. Any change after preview is
   `google_user_undelete_state_changed` before the write. Reconciliation reads `users.get` and the
   deleted-user inventory only; an observed active account is reported as unattributed and the
-  message never claims data was fully restored.
+  message never claims data was fully restored; an account that stays deleted closes the
+  confirmation as `failed`. The live address check also refuses an address held by a Google group
+  or group alias (`groups.get`, read-only group scope, 404 = free). A completed delete of the same
+  account no longer blocks a restore preview; an unresolved one does.
+
+- Unresolved user-update confirmations (GW-006.3 review fix): an `executing` delete/restore row
+  past a 10-minute lease (twice the confirmation lifetime) is treated like `unknown`. A
+  `platform_admin` can close an `unknown`/stale delete, restore or password confirmation of the
+  tenant by correlation ID without the original token: one fresh read-only observation (none for
+  password operations, which are acknowledged without a success claim), then an atomic
+  compare-and-set to `reconciled` or `failed`. It never writes to Google or retries and is
+  audited.
 
 Automated regression tests use mocked Google clients. Running the test suite does not authorize or
 perform live Google Workspace writes.

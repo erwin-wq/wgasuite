@@ -96,8 +96,13 @@
   `google_workspace_user_delete`) gebonden aan actor, bearer-session, tenant, connectorrevision,
   target en operation, Google `USERS_DELETE` en `USERS_RETRIEVE`, een expliciete
   data-impact-bevestiging (WGASuite draagt geen data over) en een getypte bevestiging. Precies één
-  `users.delete` zonder retry; een ambigu resultaat blijft `unknown` en wordt alleen read-only
-  gereconcilieerd.
+  `users.delete` zonder retry; een ambigu resultaat wordt `unknown` en alleen read-only
+  gereconcilieerd. Reconciliatie is conclusief (niet meer actief → `reconciled`, nog actief na het
+  begrensde venster → `failed`) en een `executing`-bevestiging ouder dan de lease van 10 minuten
+  is reconcilieerbaar, zodat een target niet permanent geblokkeerd raakt. Een `platform_admin` kan
+  een onopgeloste delete/restore/wachtwoord-bevestiging via de correlation-ID read-only sluiten
+  (`.../users/unresolved-changes/resolve`, getypte bevestiging `ACKNOWLEDGE UNKNOWN`, geaudit,
+  tenant-gebonden, zonder Google-write of retry).
 - User-restore (undelete) is een aparte workflow met een eigen reauthenticatie-grant (purpose
   `google_workspace_user_undelete`) en een eigen getypte bevestiging (`RESTORE <adres>`); delete-
   en restore-goedkeuringen zijn niet uitwisselbaar. Restore vereist de hoogste WGASuite-rol
@@ -107,7 +112,10 @@
   terugkomen (onbekende admin-flags worden als mogelijke admin behandeld; audit legt alleen de
   categorie vast). Het DWD-subject, de handelende beheerder en de connector-service-identity zijn
   beschermd; buiten het geschatte venster of bij onbekende
-  `deletionTime` wordt niets geprobeerd; een adres dat in gebruik of geclaimd is blokkeert. De
+  `deletionTime` wordt niets geprobeerd; een adres dat in gebruik is (user, user-alias, Google
+  group of group-alias via `groups.get` met de read-only group scope) of geclaimd is blokkeert.
+  Het verwijderde account wordt op immutable ID gevonden, met begrensde paging als Google de
+  `query` negeert (cap → fail-closed `google_deleted_user_lookup_incomplete`). De
   doel-OU wordt op ID geverifieerd (nooit Workspace Guests). Precies één `users.undelete` zonder
   retry; WGASuite claimt nooit dat data volledig is hersteld.
 

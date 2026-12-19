@@ -277,7 +277,10 @@ a fixed reason, an explicit acknowledgement that data transfer/export is the ope
 responsibility (WGASuite transfers nothing), a typed `DELETE <address>` confirmation and one
 `users.delete(...).execute(num_retries=0)` request. Ambiguous results remain **unknown** and are
 only observed through bounded read-only reconciliation. Implemented and mock-tested only—no live
-deletion is claimed. See [GW-006.3 recovery checkpoint](docs/GW-006.3_RECOVERY.md).
+deletion is claimed. Reconciliation is conclusive (no longer active → reconciled, still active →
+failed), and a platform administrator can close an unresolved delete, restore or password change
+by its correlation ID with a read-only observation and no retry. See
+[GW-006.3 recovery checkpoint](docs/GW-006.3_RECOVERY.md).
 
 Each eligible row on **Deleted users** has a separate **Restore** danger workflow (GW-006.3). It
 requires the highest WGASuite role (`platform_admin`); customer administrators see the inventory
@@ -287,7 +290,8 @@ The deleted account is resolved by immutable ID, must be within the estimated re
 must not be the admin subject, the acting WGASuite administrator or the connector service identity.
 Former administrators (and accounts whose admin flags Google does not report) can be restored, with
 an explicit warning that administrator privileges can return with the account. Its last
-address must be unused in Google and unclaimed by pending WGASuite changes, and the target
+address must be unused in Google (no user, user alias, group or group alias) and unclaimed by
+pending WGASuite changes, and the target
 Organizational Unit is chosen from the verified OU list (Workspace Guests excluded) and re-read by
 ID. Restore uses its own reauthentication grant, a fixed reason, an acknowledgement that a restore
 returns the account but not necessarily all data, licenses or memberships, a typed
