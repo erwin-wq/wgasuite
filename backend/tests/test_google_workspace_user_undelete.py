@@ -14,7 +14,10 @@ from httplib2 import Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.connectors.google_workspace_credentials import DIRECTORY_USER_WRITE_SCOPE
+from app.connectors.google_workspace_credentials import (
+    DIRECTORY_GROUP_READONLY_SCOPE,
+    DIRECTORY_USER_WRITE_SCOPE,
+)
 from app.connectors.google_workspace_errors import GoogleWorkspaceError, GoogleWorkspaceErrorCode
 from app.models import (
     AuditEvent,
@@ -160,10 +163,42 @@ class FakeOrgUnits:
         return self.unit
 
 
+class GroupAwareFactory(FakeFactory):
+    """Adds the read-only ``groups.get`` address check; by default no group holds the address."""
+
+    def __init__(self, responses: list[Any]) -> None:
+        super().__init__(responses)
+        self.group_response: Any = HttpError(Response({"status": "404"}), b"{}")
+        self.group_calls: list[dict[str, Any]] = []
+        self.group_scopes: list[Any] = []
+
+    def for_directory_groups(self, **kwargs: Any) -> Any:
+        self.group_scopes.append(kwargs["scopes"])
+        factory = self
+
+        class _Request:
+            def __init__(self, call: dict[str, Any]) -> None:
+                self.call = call
+
+            def execute(self, **execute_kwargs: Any) -> Any:
+                self.call["execute_kwargs"] = execute_kwargs
+                if isinstance(factory.group_response, Exception):
+                    raise factory.group_response
+                return factory.group_response
+
+        class _Groups:
+            def get(self, **get_kwargs: Any) -> _Request:
+                call = {"method": "groups.get", "kwargs": get_kwargs}
+                factory.group_calls.append(call)
+                return _Request(call)
+
+        return SimpleNamespace(groups=lambda: _Groups(), close=lambda: None)
+
+
 @dataclass
 class Setup:
     service: GoogleWorkspaceUserUndeleteService
-    factory: FakeFactory
+    factory: GroupAwareFactory
     lookup: FakeLookup
     roles: FakeRoles
     deleted: FakeDeletedUsers
@@ -179,7 +214,7 @@ def setup_service(db: Session, responses: list[Any]) -> Setup:
     db.commit()
     lookup = FakeLookup()
     roles = FakeRoles(lookup)
-    factory = FakeFactory(responses)
+    factory = GroupAwareFactory(responses)
     deleted = FakeDeletedUsers()
     orgunits = FakeOrgUnits()
     updates = GoogleWorkspaceUserUpdateService(
@@ -567,6 +602,59 @@ def test_address_in_use_blocks_restore(db_session: Session, configure: Any) -> N
         reauthenticate(setup)
 
     assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT
+
+
+@pytest.mark.parametrize(
+    "group",
+    [{"id": "group-7"}, {"id": "group-8", "email": "team@example.test"}],
+    ids=["group-primary-address", "group-alias"],
+)
+def test_google_group_or_group_alias_on_address_blocks_restore(
+    db_session: Session, group: dict[str, str]
+) -> None:
+    setup = setup_service(db_session, [])
+    setup.factory.group_response = group
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        reauthenticate(setup)
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT
+    assert setup.factory.group_scopes == [(DIRECTORY_GROUP_READONLY_SCOPE,)]
+    assert setup.factory.group_calls == [
+        {
+            "method": "groups.get",
+            "kwargs": {"groupKey": TARGET_EMAIL, "fields": "id"},
+            "execute_kwargs": {"num_retries": 0},
+        }
+    ]
+
+
+def test_group_address_check_failure_fails_closed(db_session: Session) -> None:
+    setup = setup_service(db_session, [])
+    setup.factory.group_response = HttpError(Response({"status": "503"}), b"{}")
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        reauthenticate(setup)
+
+    assert raised.value.code != GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT
+    assert db_session.query(WorkspaceTenantReauthenticationGrant).count() == 0
+
+
+def test_group_created_on_address_after_preview_rejects_execution_without_write(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session, [""])
+    preview = authorize(setup)
+    assert len(setup.factory.group_calls) == 2  # reauthenticate and preview both check
+    setup.factory.group_response = {"id": "group-7"}
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        execute(setup, preview)
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_STATE_CHANGED
+    assert setup.factory.write_calls() == []
+    confirmation = db_session.query(GoogleWorkspaceUserUpdateConfirmation).one()
+    assert confirmation.status == "rejected"
 
 
 def test_pending_creation_claim_for_address_blocks_restore_preview(db_session: Session) -> None:

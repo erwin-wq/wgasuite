@@ -16,7 +16,6 @@ from app.models import GoogleWorkspaceUserUpdateConfirmation, User
 from app.services.google_workspace_user_undelete import GoogleWorkspaceUserUndeleteService
 from app.services.google_workspace_user_update import GoogleWorkspaceUserUpdateService
 from tests.test_google_workspace_user_creation_postgres import _create_connector
-from tests.test_google_workspace_user_delete import FakeFactory
 from tests.test_google_workspace_user_undelete import (
     OU_ID,
     TARGET_EMAIL,
@@ -25,15 +24,16 @@ from tests.test_google_workspace_user_undelete import (
     FakeLookup,
     FakeOrgUnits,
     FakeRoles,
+    GroupAwareFactory,
 )
 
 POSTGRES_TEST_URL = os.getenv("WGASUITE_TEST_POSTGRES_URL")
 LOCAL_PASSWORD = "UserCreationPostgresPassword123!"
 
 
-def undelete_service(db: Session, responses: list[Any]) -> tuple[Any, FakeFactory]:
+def undelete_service(db: Session, responses: list[Any]) -> tuple[Any, GroupAwareFactory]:
     lookup = FakeLookup()
-    factory = FakeFactory(responses)
+    factory = GroupAwareFactory(responses)
     updates = GoogleWorkspaceUserUpdateService(
         db, factory, lookup, SimpleNamespace(), FakeRoles(lookup)  # type: ignore[arg-type]
     )
@@ -88,7 +88,7 @@ def test_postgres_concurrent_restore_execution_consumes_once_and_writes_once() -
             confirmation_id = db.query(GoogleWorkspaceUserUpdateConfirmation).one().id
 
         barrier = threading.Barrier(2)
-        factories: list[FakeFactory] = []
+        factories: list[GroupAwareFactory] = []
         lock = threading.Lock()
 
         def execute() -> str:

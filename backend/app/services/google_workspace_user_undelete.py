@@ -32,7 +32,10 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.api.deps import is_platform_admin
-from app.connectors.google_workspace_credentials import DIRECTORY_USER_WRITE_SCOPE
+from app.connectors.google_workspace_credentials import (
+    DIRECTORY_GROUP_READONLY_SCOPE,
+    DIRECTORY_USER_WRITE_SCOPE,
+)
 from app.connectors.google_workspace_errors import (
     GoogleWorkspaceError,
     GoogleWorkspaceErrorCode,
@@ -608,14 +611,44 @@ class GoogleWorkspaceUserUndeleteService:
                 actor=actor, organization_id=organization_id, email=email
             )
         except GoogleWorkspaceError as error:
-            if error.code == GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND:
-                return
             if error.code == GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH:
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT
                 ) from None
-            raise
+            if error.code != GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND:
+                raise
+            self._ensure_no_group_uses_address(actor, organization_id, email)
+            return
         # An active user (or alias) already answers to the deleted account's last address.
+        raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT)
+
+    def _ensure_no_group_uses_address(
+        self, actor: User, organization_id: UUID, email: str
+    ) -> None:
+        """A Google group or group alias on the last address also blocks the restore.
+
+        Mirrors the DIR-002.1 group-alias collision check: one read-only ``groups.get`` with the
+        group read-only scope and retries disabled; only a 404 means the address is free.
+        """
+
+        client: Any | None = None
+        try:
+            client = self.user_updates.client_factory.for_directory_groups(
+                actor=actor,
+                organization_id=organization_id,
+                scopes=(DIRECTORY_GROUP_READONLY_SCOPE,),
+            )
+            client.groups().get(groupKey=email, fields="id").execute(num_retries=0)
+        except HttpError as error:
+            if error.resp.status == 404:
+                return
+            raise map_google_api_error(error) from None
+        except GoogleWorkspaceError:
+            raise
+        except Exception as error:
+            raise map_google_api_error(error) from None
+        finally:
+            _close(client, organization_id)
         raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT)
 
     def _ensure_address_unclaimed(self, organization_id: UUID, email: str) -> None:
