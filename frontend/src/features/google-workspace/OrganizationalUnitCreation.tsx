@@ -36,6 +36,9 @@ function createErrorMessage(error: unknown): string {
   if (["missing_scope_or_permission", "delegation_rejected", "google_forbidden"].includes(error.code ?? "")) {
     return `Google denied creation. Authorize ${DIRECTORY_ORGUNIT_WRITE_SCOPE} for the connector's Domain-Wide Delegation client and verify the delegated administrator can create Organizational Units.`;
   }
+  if (error.code === "google_orgunit_privilege_required") {
+    return "The delegated administrator's verified Google role does not include creating Organizational Units. Assign the Organizational Units create privilege at customer scope, then try again.";
+  }
   if (error.code === "google_orgunit_already_exists") {
     return "An Organizational Unit with that name already exists under this parent.";
   }
