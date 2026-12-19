@@ -8103,3 +8103,23 @@ h4 {
   height: var(--icon-size-md);
   width: var(--icon-size-md);
 }
+
+/* DIR-003.6 follow-up: admin-coverage change in the user OU move preview */
+.ou-move-coverage {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: var(--space-3);
+  margin: 0 0 1rem;
+  padding: var(--space-3);
+}
+
+.ou-move-coverage h4,
+.ou-move-coverage h5 {
+  margin: 0;
+}
+
+.ou-move-coverage-group {
+  display: grid;
+  gap: var(--space-2);
+}

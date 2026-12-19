@@ -23,6 +23,7 @@ import type {
   GoogleWorkspaceUser,
   GoogleWorkspaceUserOrgUnitMovePreview
 } from "../../types";
+import { UserOrgUnitMoveAdminCoverage } from "./UserOrgUnitMoveAdminCoverage";
 
 interface UserOrgUnitMoveProps {
   organizationId: string;
@@ -376,6 +377,7 @@ export function UserOrgUnitMove({
                 <div><strong>{preview.source_org_unit_path} → {preview.destination_org_unit_path}</strong><p>{preview.effect}</p></div>
               </div>
             )}
+            {preview?.admin_coverage && <UserOrgUnitMoveAdminCoverage coverage={preview.admin_coverage} />}
             {preview && (
               <label className="confirmation-checkbox">
                 <input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />
