@@ -490,7 +490,7 @@ recommendations where they differ.
 
 | Increment | Status after the decisions |
 | --- | --- |
-| DIR-003.4 | Coordinator executes the restore; API clearing documented as unsupported. |
+| DIR-003.4 | Closed 2026-12-19. Clearing an OU description is unsupported by Google (API and Admin Console both ignore an empty value; non-empty edits apply). Owner accepted the non-empty description `WGASuite DIR-003.4 live acceptance` as the QA OU baseline. |
 | DIR-003.5 | Gate item, in progress (separate branch). |
 | DIR-003.6 | Recommended next, not gate-blocking. |
 | DIR-003.7 rename / DIR-003.8 reparent | Deferred beyond the gate; maybe later. |
