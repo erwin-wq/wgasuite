@@ -22,6 +22,22 @@ data model; WGASuite is the current product name.
   is designed in `docs/LIC-001_LICENSING.md`; no real license may be removed without explicit owner
   authorization.
 
+## 2026-12-19 — DIR-003.6 OU occupancy and admin-coverage impact (read-only)
+
+- Added an on-demand, read-only occupancy read for one selected OU: direct and subtree user counts,
+  child and descendant OU counts, and OU-scoped admin role assignments on the OU and its ancestors
+  (customer-wide and descendant-scoped assignments are counted). It composes `orgunits.list`,
+  bounded no-retry `users.list` pages with an always-quoted `orgUnitPath` query, and
+  `roles.list`/`roleAssignments.list`, using only the existing read-only OU, user and
+  role-management scopes; no new DWD grant.
+- Counts beyond the 20 x 500-user budget are an explicit `incomplete` lower bound. Counts and IDs
+  only: no user list is returned or persisted; the response is `no-store` and the audit event
+  carries counts and statuses only. A failed role-management read degrades admin coverage to
+  `unavailable` without hiding the user counts; tenant-context failures still fail closed.
+- Evidence is mocked (backend service/route tests incl. cross-tenant denial, vitest, Playwright
+  with axe). Live read-only acceptance against the QA OUs is owner-run and still pending. The
+  admin-coverage change in the user OU move preview remains a follow-up.
+
 ## 2026-12-19 — DIR-003.4 closure: OU descriptions cannot be cleared in Google
 
 - Owner-run check in the Google Admin Console on `/WGASuite-Create-QA`: saving an empty

@@ -819,6 +819,44 @@ export async function installApiHarness(
       });
     }
     if (path.endsWith("/google-workspace/orgunits/list")) return respond(hierarchy);
+    if (path.endsWith("/google-workspace/orgunits/occupancy") && method === "POST") {
+      const orgUnitId = String(request.postDataJSON()?.org_unit_id ?? "");
+      if (orgUnitId !== "id:root") rejectedWrites.push(`UNEXPECTED_OCCUPANCY_TARGET ${path}`);
+      return respond({
+        org_unit_id: "id:root",
+        name: "Northstar Workspace",
+        path: "/",
+        child_org_unit_count: 2,
+        descendant_org_unit_count: 2,
+        users: {
+          status: "incomplete",
+          direct_user_count: 9800,
+          subtree_user_count: 10000,
+          excluded_user_count: 0,
+          pages_read: 20,
+          page_budget: 20,
+          page_size: 500
+        },
+        admin_coverage: {
+          status: "complete",
+          unavailable_reason: null,
+          assignments: [{
+            assignment_id: "900000000000000001",
+            role_id: "900000000000000011",
+            role_name: "Fictional Help Desk Admin",
+            is_super_admin_role: false,
+            assignee_type: "USER",
+            assigned_to: "100000000000000000001",
+            org_unit_id: "root",
+            org_unit_path: "/",
+            inherited: false
+          }],
+          customer_scope_assignment_count: 1,
+          descendant_scope_assignment_count: 0
+        },
+        read_only: true
+      });
+    }
     if (path.endsWith("/google-workspace/gmail-delegates/list")) return respond({ owner_primary_email: directoryUser.primary_email, delegates: [] });
     if (path === "/api/v1/platform-admin/overview") return respond(platformOverview);
 

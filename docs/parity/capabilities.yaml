@@ -263,6 +263,14 @@
     "google.licensing.products": {
       "title": "Enterprise License Manager product and SKU IDs",
       "url": "https://developers.google.com/workspace/admin/licensing/v1/how-tos/products"
+    },
+    "wgasuite.dir0036.task": {
+      "title": "DIR-003.6 read-only OU occupancy and admin-coverage impact (DIR-003 Organizational Units epic)",
+      "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737"
+    },
+    "google.directory.users.list": {
+      "title": "Google Admin SDK Directory API users.list and user search",
+      "url": "https://developers.google.com/workspace/admin/directory/v1/guides/search-users"
     }
   },
   "inventory_counts": {
@@ -37365,11 +37373,19 @@
       },
       "google": {
         "api": "Admin SDK Directory API",
-        "methods": [],
-        "scopes": [],
-        "auth_context": "Requires capability-specific administrator or delegated-user authorization",
-        "feasibility": "unknown",
-        "limitation": "The pinned upstream evidence proves the administrative result but does not uniquely establish one current REST method/scope combination. Confirm it in PAR-003 before implementation."
+        "methods": [
+          "orgunits.list",
+          "users.list",
+          "roles.list",
+          "roleAssignments.list"
+        ],
+        "scopes": [
+          "https://www.googleapis.com/auth/admin.directory.orgunit.readonly",
+          "https://www.googleapis.com/auth/admin.directory.user.readonly",
+          "https://www.googleapis.com/auth/admin.directory.rolemanagement.readonly"
+        ],
+        "auth_context": "WGASuite service-account DWD with the existing read-only OU, user and role-management scope sets; no new grant",
+        "feasibility": "composed"
       },
       "execution": {
         "single": true,
@@ -37383,11 +37399,17 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_orgunit_occupancy.py",
+          "backend/app/api/v1/orgunit_occupancy.py",
+          "frontend/src/features/google-workspace/OrganizationalUnitOccupancy.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0036.task"
+        ],
+        "limitations": "Composed, on-demand count for one selected OU (DIR-003.6): direct and subtree user counts from bounded, no-retry users.list pages with an always-quoted orgUnitPath query (subtree semantics) and client-side direct filtering; counts beyond the 20 x 500-user page budget are reported as an explicit incomplete lower bound. Also child/descendant OU counts and OU-scoped admin role assignments on the OU and its ancestors. Counts and IDs only; no user list is returned or persisted. One OU at a time, not a tenant-wide per-OU table; no CSV. Mocked automated evidence only; live acceptance not performed."
       },
       "roadmap": {
         "epic": "DIR-003",
@@ -37395,13 +37417,18 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir0036.task"
+        ]
       },
       "evidence_refs": [
         "upstream.gam7.grammar",
-        "google.directory.reference"
+        "google.directory.reference",
+        "google.directory.users.list",
+        "google.directory.orgunits.list",
+        "wgasuite.dir0036.task"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },

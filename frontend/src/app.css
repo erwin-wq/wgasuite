@@ -4516,6 +4516,65 @@ h4 {
   margin: var(--space-2) 0 0;
 }
 
+.ou-occupancy {
+  border-bottom: 1px solid var(--color-line);
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4) 0;
+}
+
+.ou-occupancy-heading {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.ou-occupancy h4,
+.ou-occupancy-subheading {
+  margin: 0;
+}
+
+.ou-occupancy-hint {
+  align-items: center;
+  color: var(--color-ink-soft);
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.ou-occupancy-assignments {
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ou-occupancy-assignments li {
+  align-items: flex-start;
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  display: flex;
+  gap: var(--space-3);
+  justify-content: space-between;
+  padding: var(--space-3);
+}
+
+.ou-occupancy-assignments li > div {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.ou-occupancy-assignments span {
+  color: var(--color-ink-soft);
+  font-size: var(--font-size-xs);
+  overflow-wrap: anywhere;
+}
+
 .ou-current-path,
 .ou-mobile-back,
 .ou-mobile-view-switch {
@@ -5030,6 +5089,30 @@ h4 {
   display: grid;
   gap: var(--density-stack-gap);
   min-width: 0;
+}
+
+.group-alias-earlier-unknown,
+.group-alias-unknown,
+.group-alias-unknown form {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.group-alias-earlier-unknown > .ui-button {
+  justify-self: start;
+}
+
+.group-alias-unknown h4 {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.group-alias-unknown p {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .group-add-form {

@@ -94,6 +94,32 @@ test("login, logout, direct routes, history, reload and session expiry remain co
   await expect.poll(() => expired.evaluate(() => localStorage.getItem("wgasuite.authToken"))).toBeNull();
 });
 
+test("OU occupancy loads on demand with an accessible incomplete state", async ({ page }, testInfo) => {
+  test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover the occupancy panel.");
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await page.goto("/directory/org-units");
+  if (testInfo.project.name === "mobile") {
+    await page.getByRole("button", { name: "Details" }).click();
+  }
+  const panel = page.locator(".ou-occupancy");
+  await expect(panel.getByRole("heading", { name: "Occupancy and admin coverage" })).toBeVisible();
+  expect(api.calls.filter((call) => call.path.endsWith("/orgunits/occupancy"))).toHaveLength(0);
+  await panel.getByRole("button", { name: "Load occupancy" }).click();
+  await expect(panel.getByText("User count incomplete")).toBeVisible();
+  await expect(panel.getByText("at least 10000")).toBeVisible();
+  await expect(panel.getByText("Fictional Help Desk Admin")).toBeVisible();
+  await expectHealthyPage(page);
+  const accessibility = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
 test("guarded user creation preflight is responsive and remains read-only", async ({ page }, testInfo) => {
   test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover the creation dialog.");
   await authenticate(page);

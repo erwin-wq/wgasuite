@@ -36,6 +36,7 @@ import type {
   GoogleWorkspaceDomainAliasDetail,
   GoogleWorkspaceOrganizationalUnit,
   GoogleWorkspaceOrganizationalUnitHierarchy,
+  GoogleWorkspaceOrganizationalUnitOccupancy,
   GoogleWorkspaceCheck,
   GoogleWorkspaceUser,
   GoogleWorkspaceUserStatusMutationResult,
@@ -1372,6 +1373,25 @@ export function reconcileGoogleWorkspaceGroupAlias(
   );
 }
 
+export function resolveUnknownGoogleWorkspaceGroupAlias(
+  organizationId: string,
+  correlationId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupAliasReconciliationResult> {
+  return request<GoogleWorkspaceGroupAliasReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/groups/aliases/resolve-unknown`,
+    {
+      method: "POST",
+      cache: "no-store",
+      body: JSON.stringify({
+        correlation_id: correlationId,
+        typed_acknowledgement: "RESOLVE UNKNOWN"
+      }),
+      signal
+    }
+  );
+}
+
 export function listGoogleWorkspaceOrganizationalUnits(
   organizationId: string,
   signal?: AbortSignal
@@ -1508,6 +1528,22 @@ export function getGoogleWorkspaceOrganizationalUnit(
     `/api/v1/organizations/${organizationId}/google-workspace/orgunits/get`,
     {
       method: "POST",
+      body: JSON.stringify({ org_unit_id: orgUnitId }),
+      signal
+    }
+  );
+}
+
+export function getGoogleWorkspaceOrganizationalUnitOccupancy(
+  organizationId: string,
+  orgUnitId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceOrganizationalUnitOccupancy> {
+  return request<GoogleWorkspaceOrganizationalUnitOccupancy>(
+    `/api/v1/organizations/${organizationId}/google-workspace/orgunits/occupancy`,
+    {
+      method: "POST",
+      cache: "no-store",
       body: JSON.stringify({ org_unit_id: orgUnitId }),
       signal
     }

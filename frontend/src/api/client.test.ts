@@ -10,6 +10,7 @@ import {
   reauthenticateGoogleWorkspaceUserPassword,
   reauthenticateGoogleWorkspaceUserUndelete,
   resolveGoogleWorkspaceUserUnresolvedChange,
+  resolveUnknownGoogleWorkspaceGroupAlias,
   setStoredAuthToken
 } from "./client";
 
@@ -111,6 +112,26 @@ describe("API authentication handling", () => {
     expect(JSON.parse(String(init.body))).toEqual({
       correlation_id: "correlation-1",
       typed_acknowledgement: "ACKNOWLEDGE UNKNOWN"
+    });
+  });
+
+  it("sends the group alias unknown resolution by correlation ID with the fixed acknowledgement", async () => {
+    setStoredAuthToken("current-session-token");
+    const fetchMock = vi.fn().mockResolvedValue(new Response(JSON.stringify({ status: "observed_not_applied" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" }
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await resolveUnknownGoogleWorkspaceGroupAlias("organization-1", "correlation-1");
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toMatch(/\/organizations\/organization-1\/google-workspace\/groups\/aliases\/resolve-unknown$/);
+    expect(init.method).toBe("POST");
+    expect(init.cache).toBe("no-store");
+    expect(JSON.parse(String(init.body))).toEqual({
+      correlation_id: "correlation-1",
+      typed_acknowledgement: "RESOLVE UNKNOWN"
     });
   });
 

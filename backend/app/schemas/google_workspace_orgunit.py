@@ -124,3 +124,44 @@ class OrganizationalUnitDescriptionReconciliationRead(BaseModel):
     attempts: int
     correlation_id: str
     message: str
+
+
+class OrganizationalUnitOccupancyUsersRead(BaseModel):
+    status: Literal["complete", "incomplete"]
+    direct_user_count: int
+    subtree_user_count: int
+    excluded_user_count: int
+    pages_read: int
+    page_budget: int
+    page_size: int
+
+
+class OrganizationalUnitScopedAssignmentRead(BaseModel):
+    assignment_id: str
+    role_id: str
+    role_name: str | None
+    is_super_admin_role: bool
+    assignee_type: str
+    assigned_to: str
+    org_unit_id: str
+    org_unit_path: str
+    inherited: bool
+
+
+class OrganizationalUnitAdminCoverageRead(BaseModel):
+    status: Literal["complete", "unavailable"]
+    unavailable_reason: str | None
+    assignments: list[OrganizationalUnitScopedAssignmentRead]
+    customer_scope_assignment_count: int
+    descendant_scope_assignment_count: int
+
+
+class OrganizationalUnitOccupancyRead(BaseModel):
+    org_unit_id: str
+    name: str
+    path: str
+    child_org_unit_count: int
+    descendant_org_unit_count: int
+    users: OrganizationalUnitOccupancyUsersRead
+    admin_coverage: OrganizationalUnitAdminCoverageRead
+    read_only: bool = True
