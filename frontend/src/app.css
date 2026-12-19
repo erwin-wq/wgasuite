@@ -3831,6 +3831,23 @@ h4 {
   max-width: 36rem;
 }
 
+.licenses-inventory code {
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.license-product {
+  display: grid;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+.license-product code,
+.license-product small {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-xs);
+}
+
 .domain-name {
   color: var(--color-text-primary);
   overflow-wrap: anywhere;

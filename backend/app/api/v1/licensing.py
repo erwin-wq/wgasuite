@@ -144,7 +144,10 @@ def summarize_google_workspace_licenses(
         ) from None
 
     total = sum(product.assigned_count or 0 for product in result.products)
-    available = sum(product.availability != "not_available" for product in result.products)
+    available = sum(
+        product.availability in {"available", "incomplete"} for product in result.products
+    )
+    not_available = sum(product.availability == "not_available" for product in result.products)
     record_audit_event(
         db=db,
         actor=current_user,
@@ -157,7 +160,7 @@ def summarize_google_workspace_licenses(
             **requested,
             "product_count": len(result.products),
             "available_product_count": available,
-            "not_available_product_count": len(result.products) - available,
+            "not_available_product_count": not_available,
             "incomplete": result.incomplete,
             "total_assigned_count": total,
             "google_request_count": result.google_request_count,

@@ -11,6 +11,7 @@ const routes = [
   { path: "/directory/groups", title: "Groups", marker: ".group-management" },
   { path: "/directory/domains", title: "Domains", marker: ".domains-inventory" },
   { path: "/directory/admin-roles", title: "Admin roles & assignments", marker: ".admin-roles-inventory" },
+  { path: "/directory/licenses", title: "Licenses", marker: ".licenses-inventory" },
   { path: "/directory/org-units", title: "Organizational units", marker: ".organizational-units" },
   { path: "/gmail/delegations", title: "Gmail delegations", marker: ".gmail-mailbox-lookup" },
   { path: "/settings/connections", title: "Connections", marker: ".workspace-connection-overview" },
@@ -1149,6 +1150,36 @@ test("Domains inventory details, search and refresh remain read-only", async ({ 
   const callsBeforeRefresh = api.calls.filter((call) => call.path.endsWith("/google-workspace/domains/list")).length;
   await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect.poll(() => api.calls.filter((call) => call.path.endsWith("/google-workspace/domains/list")).length).toBe(callsBeforeRefresh + 1);
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
+test("License inventory loads on demand and stays read-only and accessible", async ({ page }, testInfo) => {
+  test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover license interactions.");
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await page.goto("/directory/licenses");
+  const summaryCalls = () => api.calls.filter((call) => call.path.endsWith("/google-workspace/licenses/summary")).length;
+  await expect(page.getByRole("heading", { name: "License summary not loaded" })).toBeVisible();
+  expect(summaryCalls()).toBe(0);
+
+  await page.getByRole("button", { name: "Load license summary" }).click();
+  await expect(page.getByRole("table", { name: "Google Workspace license assignments by product and SKU" })).toBeVisible();
+  await expect(page.getByText("Google Workspace Business Standard")).toBeVisible();
+  await expect(page.getByText("Google Voice")).toBeVisible();
+  expect(summaryCalls()).toBe(1);
+  await expectHealthyPage(page);
+  const accessibility = await new AxeBuilder({ page })
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
+  await expect.poll(summaryCalls).toBe(2);
   expect(consoleErrors).toEqual([]);
   expect(api.rejectedWrites).toEqual([]);
 });

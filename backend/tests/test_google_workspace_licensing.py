@@ -631,8 +631,9 @@ def test_summary_endpoint_returns_aggregates_no_store_and_audits_counts_only(
                 (LicenseSkuSummary("1010020028", "Google Workspace Business Standard", True, 3),),
             ),
             LicenseProductSummary("101033", "Google Voice", "not_available", "not_found", None, ()),
+            LicenseProductSummary("Google-Vault", "Google Vault", "not_checked", None, None, ()),
         ),
-        incomplete=False,
+        incomplete=True,
         google_request_count=2,
     )
     with patch("app.api.v1.licensing.GoogleWorkspaceLicensing.from_settings", return_value=service):
@@ -654,6 +655,8 @@ def test_summary_endpoint_returns_aggregates_no_store_and_audits_counts_only(
     assert event is not None
     assert event.outcome == "success"
     assert event.metadata_json["total_assigned_count"] == 3
+    assert event.metadata_json["not_available_product_count"] == 1
+    assert event.metadata_json["incomplete"] is True
     assert event.metadata_json["read_only"] is True
     assert "1010020028" not in json.dumps(event.metadata_json)
 

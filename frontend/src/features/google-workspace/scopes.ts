@@ -12,3 +12,6 @@ export const DIRECTORY_DOMAIN_READONLY_SCOPE =
 
 export const DIRECTORY_ROLE_MANAGEMENT_READONLY_SCOPE =
   "https://www.googleapis.com/auth/admin.directory.rolemanagement.readonly";
+
+// Enterprise License Manager has no read-only scope; WGASuite only issues license reads with it.
+export const LICENSING_SCOPE = "https://www.googleapis.com/auth/apps.licensing";

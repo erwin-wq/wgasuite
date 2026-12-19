@@ -5,6 +5,7 @@ import {
   Database,
   FolderTree,
   Globe2,
+  KeyRound,
   LayoutDashboard,
   MailCheck,
   PanelsTopLeft,
@@ -23,6 +24,7 @@ export type AppRouteId =
   | "groups"
   | "domains"
   | "adminRoles"
+  | "licenses"
   | "orgUnits"
   | "delegations"
   | "connections"
@@ -131,6 +133,17 @@ export const appRoutes = {
     breadcrumb: ["Directory", "Admin roles"],
     group: "directory",
     icon: ShieldCheck,
+    access: "tenant-operator"
+  },
+  licenses: {
+    id: "licenses",
+    path: "/directory/licenses",
+    title: "Licenses",
+    shortTitle: "Licenses",
+    description: "Review read-only license assignment counts per product and SKU.",
+    breadcrumb: ["Directory", "Licenses"],
+    group: "directory",
+    icon: KeyRound,
     access: "tenant-operator"
   },
   orgUnits: {
