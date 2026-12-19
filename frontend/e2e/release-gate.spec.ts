@@ -1325,54 +1325,6 @@ test("directory loading, empty and recoverable error states remain distinct", as
   }
 });
 
-test("license removal requires reauthentication and typed confirmation and is accessible without executing", async ({ page }, testInfo) => {
-  test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover license changes.");
-  const consoleErrors: string[] = [];
-  page.on("console", (message) => {
-    if (message.type() === "error") consoleErrors.push(message.text());
-  });
-  await authenticate(page);
-  const api = await installApiHarness(page);
-  await page.goto("/directory/users/lookup");
-  await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
-  await page.getByRole("button", { name: "Look up user" }).click();
-  await page.getByRole("button", { name: "Load licenses" }).click();
-  const remove = page.getByRole("button", { name: "Remove Google Workspace Business Standard" });
-  await expect(remove).toBeEnabled();
-  await remove.click();
-
-  const dialog = page.getByRole("dialog", { name: "Remove license" });
-  const prepare = dialog.getByRole("button", { name: "Reauthenticate and review" });
-  await dialog.getByLabel("Your WGASuite password").fill("fictional-local-auth-marker");
-  await expect(prepare).toBeDisabled();
-  const formAccessibility = await new AxeBuilder({ page })
-    .include(".user-lifecycle-modal")
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
-    .analyze();
-  expect(formAccessibility.violations).toEqual([]);
-
-  await dialog.getByRole("checkbox", { name: /access, data and billing impact/ }).check();
-  await prepare.click();
-  await expect(dialog.getByText("One no-retry license request")).toBeVisible();
-  const confirm = dialog.getByRole("button", { name: "Remove license once" });
-  await expect(confirm).toBeDisabled();
-  await dialog.getByLabel(/Type “REMOVE LICENSE alex@northstar\.example\.invalid”/).fill(
-    "REMOVE LICENSE alex@northstar.example.invalid"
-  );
-  await expect(confirm).toBeEnabled();
-  const previewAccessibility = await new AxeBuilder({ page })
-    .include(".user-lifecycle-modal")
-    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
-    .analyze();
-  expect(previewAccessibility.violations).toEqual([]);
-  await expectHealthyPage(page);
-  await dialog.getByRole("button", { name: "Cancel" }).click();
-  await expect(dialog).toBeHidden();
-  expect(consoleErrors).toEqual([]);
-  expect(api.rejectedWrites).toEqual([]);
-  expect(api.calls.some((call) => call.path.endsWith("/licenses/changes/execute"))).toBe(false);
-  expect(api.calls.filter((call) => call.path.endsWith("/licenses/changes/reauthenticate")).length).toBe(1);
-
 test("user OU move preview shows the admin coverage change accessibly without executing", async ({ page }, testInfo) => {
   test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover the move preview.");
   const consoleErrors: string[] = [];
@@ -1435,4 +1387,53 @@ test("user OU move preview shows the admin coverage change accessibly without ex
   expect(consoleErrors).toEqual([]);
   expect(api.rejectedWrites).toEqual([]);
   expect(api.calls.some((call) => call.path.endsWith("/users/orgunit"))).toBe(false);
+});
+
+test("license removal requires reauthentication and typed confirmation and is accessible without executing", async ({ page }, testInfo) => {
+  test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover license changes.");
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await page.goto("/directory/users/lookup");
+  await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
+  await page.getByRole("button", { name: "Look up user" }).click();
+  await page.getByRole("button", { name: "Load licenses" }).click();
+  const remove = page.getByRole("button", { name: "Remove Google Workspace Business Standard" });
+  await expect(remove).toBeEnabled();
+  await remove.click();
+
+  const dialog = page.getByRole("dialog", { name: "Remove license" });
+  const prepare = dialog.getByRole("button", { name: "Reauthenticate and review" });
+  await dialog.getByLabel("Your WGASuite password").fill("fictional-local-auth-marker");
+  await expect(prepare).toBeDisabled();
+  const formAccessibility = await new AxeBuilder({ page })
+    .include(".user-lifecycle-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(formAccessibility.violations).toEqual([]);
+
+  await dialog.getByRole("checkbox", { name: /access, data and billing impact/ }).check();
+  await prepare.click();
+  await expect(dialog.getByText("One no-retry license request")).toBeVisible();
+  const confirm = dialog.getByRole("button", { name: "Remove license once" });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel(/Type “REMOVE LICENSE alex@northstar\.example\.invalid”/).fill(
+    "REMOVE LICENSE alex@northstar.example.invalid"
+  );
+  await expect(confirm).toBeEnabled();
+  const previewAccessibility = await new AxeBuilder({ page })
+    .include(".user-lifecycle-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(previewAccessibility.violations).toEqual([]);
+  await expectHealthyPage(page);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+  expect(api.calls.some((call) => call.path.endsWith("/licenses/changes/execute"))).toBe(false);
+  expect(api.calls.filter((call) => call.path.endsWith("/licenses/changes/reauthenticate")).length).toBe(1);
 });
