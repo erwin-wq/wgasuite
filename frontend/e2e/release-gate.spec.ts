@@ -642,8 +642,9 @@ test("group alias errors fail closed and one confirmed mock mutation cannot doub
   dialog = await reviewAdd("uncertain");
   await dialog.getByLabel(/Type uncertain@northstar\.example\.invalid/).fill("uncertain@northstar.example.invalid");
   await dialog.getByRole("button", { name: "Confirm one add" }).click();
-  await expect(dialog.getByText("The approved group alias state was not verified. Do not retry automatically.")).toBeVisible();
-  await dialog.getByRole("button", { name: "Close dialog" }).click();
+  // The consumed preview closes; the unresolved outcome is a warning in the panel, not an error.
+  await expect(panel.getByText(/The approved group alias state was not verified\. Do not retry automatically\./)).toBeVisible();
+  await expect(dialog).toBeHidden();
 
   dialog = await reviewAdd("single");
   await dialog.getByLabel(/Type single@northstar\.example\.invalid/).fill("single@northstar.example.invalid");
