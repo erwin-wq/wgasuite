@@ -503,20 +503,24 @@ users.delete(userKey=<immutable user ID>).execute(num_retries=0)
 A timeout, network failure or 5xx is recorded as `unknown`. `POST .../users/delete/reconcile`
 performs only bounded `users.get` and exact deleted-inventory reads and never repeats the write.
 
-Each eligible deleted-user row offers a separate **Restore** danger workflow:
+Each eligible deleted-user row offers a separate **Restore** danger workflow. Every restore
+endpoint requires the WGASuite `platform_admin` role (tenant access is checked first); other roles
+get `google_user_undelete_platform_admin_required` (HTTP 403) before any Google call.
 
 1. `POST .../users/undelete/reauthenticate` verifies the WGASuite password, requires the delegated
    subject to be a super administrator (`isAdmin=true` *and* a customer-scoped super-admin role
    assignment), resolves the deleted record by immutable ID (narrowed by its last primary address
    through `users.list(showDeleted="true", query="email='…'")`) and issues a grant with purpose
    `google_workspace_user_undelete` and operation `user_undelete`.
-2. `POST .../users/undelete/preview` re-applies those checks, refuses former super/delegated
-   administrators (or unknown admin flags), the admin subject, the acting administrator, the
-   connector service identity, an unknown or expired estimated restore window, an address that an
+2. `POST .../users/undelete/preview` re-applies those checks, refuses the admin subject, the acting
+   administrator, the connector service identity, an unknown or expired estimated restore window, an address that an
    active user or alias holds (`users.get(userKey=<address>)`), and an address with a pending
    creation, rename or alias claim. It verifies the target OU with
    `orgunits.get(orgUnitPath=<orgUnitId>)` and rejects Workspace Guests and its descendants. A
-   fixed reason and a restore-limits acknowledgement are required.
+   fixed reason and a restore-limits acknowledgement are required. Former super or delegated
+   administrators are restorable; the preview returns `former_administrator`
+   (`super_admin`, `delegated_admin`, `unknown` or `none`) and a warning that administrator
+   privileges can return with the account. Unknown flags are treated as a possible administrator.
 3. `POST .../users/undelete` re-validates everything (tenant, connector ID and revision, deleted
    record fingerprint including deletion time, OU ID and path, session) and the typed
    `RESTORE <address>` confirmation, consumes the confirmation and sends exactly one request:

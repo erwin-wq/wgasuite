@@ -462,6 +462,8 @@ export type GoogleWorkspaceUserUndeleteReason =
   | "security_review_cleared"
   | "business_request";
 
+export type GoogleWorkspaceFormerAdministrator = "none" | "super_admin" | "delegated_admin" | "unknown";
+
 export interface GoogleWorkspaceUserUndeletePreview {
   operation: "user_undelete";
   target_google_id: string;
@@ -477,6 +479,7 @@ export interface GoogleWorkspaceUserUndeletePreview {
   confirmation_token: string;
   expires_at: string;
   effect: string;
+  former_administrator: GoogleWorkspaceFormerAdministrator;
   restore_warnings: string[];
 }
 
@@ -487,6 +490,7 @@ export interface GoogleWorkspaceUserUndeleteResult {
   org_unit_path: string;
   outcome: "restore_accepted";
   message: string;
+  former_administrator: GoogleWorkspaceFormerAdministrator;
 }
 
 export interface GoogleWorkspaceUserUndeleteReconciliationResult {

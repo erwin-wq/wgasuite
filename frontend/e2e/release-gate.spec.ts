@@ -550,6 +550,18 @@ test("user restore danger dialog is accessible, responsive and never executes wi
   expect(api.calls.some((call) => /\/users\/delete(\/|$)/.test(call.path))).toBe(false);
 });
 
+test("customer administrators see deleted users but no restore action", async ({ page }) => {
+  await authenticate(page);
+  const api = await installApiHarness(page, { role: "customer_admin" });
+
+  await page.goto("/directory/users/deleted");
+  await expect(page.getByText("former@northstar.example.invalid")).toBeVisible();
+  await expect(page.getByText("Restoring a deleted user requires the WGASuite platform administrator role.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Restore / })).toHaveCount(0);
+  await expectHealthyPage(page);
+  expect(api.calls.some((call) => /\/users\/undelete/.test(call.path))).toBe(false);
+});
+
 test("user alias add and remove previews are accessible, responsive and remain read-only", async ({ page }, testInfo) => {
   const consoleErrors: string[] = [];
   page.on("console", (message) => {

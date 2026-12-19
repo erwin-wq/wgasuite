@@ -394,18 +394,6 @@ def test_super_admin_loss_after_preview_rejects_execution_without_write(
     [
         (None, GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_NOT_DELETED),
         (
-            deleted_record(was_super_admin=True),
-            GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TARGET_PROTECTED,
-        ),
-        (
-            deleted_record(was_super_admin=None),
-            GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TARGET_PROTECTED,
-        ),
-        (
-            deleted_record(was_delegated_admin=True),
-            GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TARGET_PROTECTED,
-        ),
-        (
             deleted_record(primary_email="admin@example.com"),
             GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TARGET_PROTECTED,
         ),
@@ -428,9 +416,6 @@ def test_super_admin_loss_after_preview_rejects_execution_without_write(
     ],
     ids=[
         "not-deleted",
-        "was-super-admin",
-        "admin-flag-unknown",
-        "was-delegated-admin",
         "admin-subject",
         "service-identity",
         "window-expired",
@@ -449,6 +434,108 @@ def test_ineligible_deleted_records_are_refused_before_any_grant(
     assert raised.value.code == expected
     assert db_session.query(WorkspaceTenantReauthenticationGrant).count() == 0
     assert setup.factory.calls == []
+
+
+@pytest.mark.parametrize(
+    "flags, expected, phrase",
+    [
+        ({"was_super_admin": True}, "super_admin", "was a super administrator"),
+        ({"was_delegated_admin": True}, "delegated_admin", "was a delegated administrator"),
+        ({"was_super_admin": None}, "unknown", "did not report whether"),
+        (
+            {"was_super_admin": False, "was_delegated_admin": None},
+            "unknown",
+            "did not report whether",
+        ),
+    ],
+    ids=["former-super-admin", "former-delegated-admin", "super-flag-unknown", "delegated-unknown"],
+)
+def test_former_administrators_are_restorable_with_explicit_privilege_warning(
+    db_session: Session, flags: dict[str, Any], expected: str, phrase: str
+) -> None:
+    setup = setup_service(db_session, [""])
+    setup.deleted.record = deleted_record(**flags)
+
+    preview = authorize(setup)
+
+    assert preview.former_administrator == expected
+    assert phrase in preview.restore_warnings[0]
+    assert "can return with the account" in preview.restore_warnings[0]
+    result = execute(setup, preview)
+    assert result.outcome == "restore_accepted"
+    assert result.former_administrator == expected
+    assert len(setup.factory.write_calls()) == 1
+
+
+def test_standard_account_preview_has_no_admin_warning(db_session: Session) -> None:
+    setup = setup_service(db_session, [])
+
+    preview = authorize(setup)
+
+    assert preview.former_administrator == "none"
+    assert not any("administrator privileges" in warning for warning in preview.restore_warnings)
+
+
+def test_admin_flag_change_after_preview_rejects_execution(db_session: Session) -> None:
+    setup = setup_service(db_session, [""])
+    preview = authorize(setup)
+    assert setup.deleted.record is not None
+    setup.deleted.record = replace(setup.deleted.record, was_super_admin=True)
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        execute(setup, preview)
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_STATE_CHANGED
+    assert setup.factory.write_calls() == []
+
+
+@pytest.mark.parametrize("role", ["platform_support", "customer_user"])
+def test_service_requires_highest_wgasuite_role_before_google(
+    db_session: Session, role: str
+) -> None:
+    setup = setup_service(db_session, [""])
+    preview = authorize(setup)
+    setup.actor.role = role
+    db_session.commit()
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        reauthenticate(setup)
+    assert raised.value.code in {
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED,
+        GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED,
+    }
+    with pytest.raises(GoogleWorkspaceError):
+        execute(setup, preview)
+    with pytest.raises(GoogleWorkspaceError):
+        reconcile(setup, preview)
+    assert setup.factory.write_calls() == []
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "pending"
+
+
+def test_customer_admin_is_refused_by_the_service_with_platform_admin_code(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session, [])
+    customer_admin = add_user(db_session, "restore-service-customer-admin@example.test")
+    add_membership(
+        db_session, customer_admin, str(setup.organization.customer_id), "customer_admin"
+    )
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        setup.service.reauthenticate(
+            actor=customer_admin,
+            organization_id=setup.organization.id,
+            target_google_id=TARGET_ID,
+            primary_email=TARGET_EMAIL,
+            password="ChangeMe123!",
+            session_binding=SESSION,
+        )
+
+    assert (
+        raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED
+    )
+    assert setup.deleted.calls == []
+    assert db_session.query(WorkspaceTenantReauthenticationGrant).count() == 0
 
 
 def test_acting_wgasuite_administrator_account_is_protected(db_session: Session) -> None:
@@ -924,6 +1011,7 @@ def test_restore_endpoint_audits_without_secrets_or_identities(
     assert event.metadata_json == {
         "lifecycle_operation": "user_undelete",
         "reason_category": "deleted_in_error",
+        "former_administrator": "none",
         "org_unit_id": OU_ID,
         "outcome": "restore_accepted",
         "confirmation_consumed": True,
@@ -1032,8 +1120,8 @@ def test_super_admin_requirement_maps_to_forbidden(
         ),
     ],
 )
-@pytest.mark.parametrize("role", ["customer_user", "customer_viewer"])
-def test_restore_endpoints_require_customer_admin(
+@pytest.mark.parametrize("role", ["customer_user", "customer_viewer", "customer_admin"])
+def test_restore_endpoints_require_highest_wgasuite_role(
     client: TestClient,
     auth_headers: dict[str, str],
     db_session: Session,
@@ -1056,7 +1144,80 @@ def test_restore_endpoints_require_customer_admin(
         )
 
     assert response.status_code == 403
+    if role == "customer_admin":
+        assert response.json()["detail"]["code"] == "google_user_undelete_platform_admin_required"
+        event = db_session.scalar(
+            select(AuditEvent).where(
+                AuditEvent.reason == "google_user_undelete_platform_admin_required"
+            )
+        )
+        assert event is not None and event.outcome == "rejected"
     from_settings.assert_not_called()
+
+
+def test_platform_support_cannot_restore(
+    client: TestClient, auth_headers: dict[str, str], db_session: Session
+) -> None:
+    customer = create_customer(client, auth_headers, "Restore Support Customer")
+    organization = create_organization(client, auth_headers, customer["id"], "Restore Support")
+    support = add_user(db_session, "restore-support@example.test", role="platform_support")
+
+    with patch(
+        "app.api.v1.user_lifecycle.GoogleWorkspaceUserUndeleteService.from_settings"
+    ) as from_settings:
+        response = client.post(
+            f"/api/v1/organizations/{organization['id']}/google-workspace/users/undelete",
+            json={
+                "confirmation_token": "x" * 40,
+                "typed_confirmation": "RESTORE u@example.test",
+                "reason": "deleted_in_error",
+                "org_unit_id": OU_ID,
+                "restore_limits_acknowledged": True,
+            },
+            headers=login_headers(client, support.email),
+        )
+
+    assert response.status_code == 403
+    from_settings.assert_not_called()
+
+
+def test_customer_admin_keeps_delete_access(
+    client: TestClient, auth_headers: dict[str, str], db_session: Session
+) -> None:
+    customer = create_customer(client, auth_headers, "Delete Still Customer Admin")
+    organization = create_organization(client, auth_headers, customer["id"], "Delete Admin Org")
+    admin = add_user(db_session, "delete-still-admin@example.test")
+    add_membership(db_session, admin, customer["id"], "customer_admin")
+    from app.services.google_workspace_user_delete import UserDeleteResult
+
+    fake = type(
+        "FakeDelete",
+        (),
+        {
+            "execute": lambda self, **kwargs: UserDeleteResult(
+                target_google_id="u-1",
+                primary_email="u@example.test",
+                outcome="deleted",
+                message="Google accepted the deletion request.",
+            )
+        },
+    )()
+    with patch(
+        "app.api.v1.user_lifecycle.GoogleWorkspaceUserDeleteService.from_settings",
+        return_value=fake,
+    ):
+        response = client.post(
+            f"/api/v1/organizations/{organization['id']}/google-workspace/users/delete",
+            json={
+                "confirmation_token": "x" * 40,
+                "typed_confirmation": "DELETE u@example.test",
+                "reason": "offboarding",
+                "data_impact_acknowledged": True,
+            },
+            headers=login_headers(client, admin.email),
+        )
+
+    assert response.status_code == 200
 
 
 def test_restore_request_validation_never_reflects_password(

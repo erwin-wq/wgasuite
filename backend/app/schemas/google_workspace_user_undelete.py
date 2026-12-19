@@ -7,6 +7,7 @@ UserUndeleteReason = Literal[
     "deleted_in_error", "offboarding_reversed", "security_review_cleared", "business_request"
 ]
 ORGUNIT_ID_PATTERN = r"^[A-Za-z0-9:_-]+$"
+FormerAdministrator = Literal["none", "super_admin", "delegated_admin", "unknown"]
 
 
 class UserUndeleteReauthenticateRequest(BaseModel):
@@ -46,6 +47,7 @@ class UserUndeletePreviewRead(BaseModel):
     confirmation_token: str
     expires_at: datetime
     effect: str
+    former_administrator: FormerAdministrator
     restore_warnings: list[str]
 
 
@@ -65,6 +67,7 @@ class UserUndeleteRead(BaseModel):
     org_unit_path: str
     outcome: Literal["restore_accepted"]
     message: str
+    former_administrator: FormerAdministrator
 
 
 class UserUndeleteReconciliationRequest(BaseModel):

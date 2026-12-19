@@ -91,6 +91,7 @@ const preview: GoogleWorkspaceUserUndeletePreview = {
   confirmation_token: "confirmation-token-kept-only-in-memory-123456",
   expires_at: "2099-12-12T12:05:00Z",
   effect: "Ask Google to restore this account into /Returners with one users.undelete request.",
+  former_administrator: "none",
   restore_warnings: ["WGASuite does not claim that data is fully restored."]
 };
 
@@ -132,7 +133,8 @@ describe("UserRestore", () => {
       primary_email: deleted.primary_email,
       org_unit_path: "/Returners",
       outcome: "restore_accepted",
-      message: "Google accepted the restore request for the account."
+      message: "Google accepted the restore request for the account.",
+      former_administrator: "none"
     });
   });
 
@@ -264,8 +266,30 @@ describe("UserRestore", () => {
     expect(previewGoogleWorkspaceUserUndelete).not.toHaveBeenCalled();
   });
 
-  it("blocks protected or expired records and hides the action without mutation access", () => {
-    const { rerender } = renderRestore({ user: { ...deleted, was_super_admin: true } });
+  it("allows former administrators with an explicit privilege warning", async () => {
+    vi.mocked(previewGoogleWorkspaceUserUndelete).mockResolvedValue({
+      ...preview,
+      former_administrator: "super_admin",
+      restore_warnings: ["Its super-administrator privileges can return with the account.", ...preview.restore_warnings]
+    });
+    const user = userEvent.setup();
+    renderRestore({ user: { ...deleted, was_super_admin: true } });
+    const button = screen.getByRole("button", { name: "Restore casey@example.test" });
+    expect(button).toBeEnabled();
+    await user.click(button);
+    expect(await screen.findByText("Former administrator")).toBeInTheDocument();
+    expect(screen.getByText(/super-administrator privileges can return with the account/)).toBeInTheDocument();
+  });
+
+  it("treats unknown admin flags as a possible administrator", async () => {
+    const user = userEvent.setup();
+    renderRestore({ user: { ...deleted, was_delegated_admin: null } });
+    await user.click(screen.getByRole("button", { name: "Restore casey@example.test" }));
+    expect(await screen.findByText(/did not report whether this account was an administrator/)).toBeInTheDocument();
+  });
+
+  it("blocks expired records and hides the action without the platform administrator role", () => {
+    const { rerender } = renderRestore({ user: { ...deleted, within_estimated_restore_window: null } });
     expect(screen.getByRole("button", { name: "Restore casey@example.test" })).toBeDisabled();
     rerender(
       <UserRestore

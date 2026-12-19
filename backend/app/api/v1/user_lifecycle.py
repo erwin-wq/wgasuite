@@ -13,6 +13,7 @@ from fastapi import APIRouter, HTTPException, Response, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.deps import is_platform_admin
 from app.api.v1.router import (
     GOOGLE_USER_LOOKUP_HTTP_STATUS,
     CurrentSessionBinding,
@@ -23,7 +24,7 @@ from app.api.v1.router import (
     require_user_status_admin,
 )
 from app.connectors.google_workspace_errors import GoogleWorkspaceError, GoogleWorkspaceErrorCode
-from app.models import GoogleWorkspaceUserUpdateConfirmation
+from app.models import GoogleWorkspaceUserUpdateConfirmation, Organization, User
 from app.schemas.google_workspace_deleted_users import (
     GoogleWorkspaceDeletedUserListRead,
     GoogleWorkspaceDeletedUserListRequest,
@@ -185,6 +186,7 @@ PRIVILEGE_CODES = frozenset(
     {
         GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_PRIVILEGE_REQUIRED,
         GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_SUPER_ADMIN_REQUIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED,
         GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED,
     }
 )
@@ -457,6 +459,44 @@ def _undelete_audit_base(reason: str) -> dict[str, object]:
     return {"lifecycle_operation": "user_undelete", "reason_category": reason}
 
 
+def require_restore_admin(
+    *, db: Session, current_user: User, organization: Organization, action: str
+) -> None:
+    """Restore needs tenant access *and* the highest WGASuite role (owner decision 2026-12-19).
+
+    Applied to every restore endpoint, including the read-only reconcile: reconciliation is only
+    available on a confirmation the same actor created, so the stricter role costs nothing and
+    keeps one consistent authorization rule for the whole restore family.
+    """
+
+    require_user_status_admin(
+        db=db, current_user=current_user, organization=organization, action=action
+    )
+    if is_platform_admin(current_user):
+        return
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=organization.id,
+        customer_id=organization.customer_id,
+        outcome="rejected",
+        reason=GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED.value,
+    )
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail={
+            "code": GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED.value,
+            "message": str(
+                GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED
+                )
+            ),
+        },
+    )
+
+
 @user_lifecycle_router.post(
     "/organizations/{organization_id}/google-workspace/users/undelete/reauthenticate",
     response_model=UserUndeleteReauthenticateRead,
@@ -473,7 +513,7 @@ def reauthenticate_google_workspace_user_undelete(
     no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user_undelete.reauthenticated"
-    require_user_status_admin(
+    require_restore_admin(
         db=db, current_user=current_user, organization=organization, action=action
     )
     try:
@@ -528,7 +568,7 @@ def preview_google_workspace_user_undelete(
     no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user_undelete.previewed"
-    require_user_status_admin(
+    require_restore_admin(
         db=db, current_user=current_user, organization=organization, action=action
     )
     try:
@@ -561,6 +601,7 @@ def preview_google_workspace_user_undelete(
         metadata=mutation_audit_metadata(
             {
                 **_undelete_audit_base(result.reason),
+                "former_administrator": result.former_administrator,
                 "org_unit_id": result.org_unit_id,
                 "restore_limits_acknowledged": True,
                 "recent_reauthentication": True,
@@ -586,7 +627,7 @@ def undelete_google_workspace_user(
     no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.undeleted"
-    require_user_status_admin(
+    require_restore_admin(
         db=db, current_user=current_user, organization=organization, action=action
     )
     try:
@@ -637,6 +678,7 @@ def undelete_google_workspace_user(
         metadata=mutation_audit_metadata(
             {
                 **_undelete_audit_base(payload.reason),
+                "former_administrator": result.former_administrator,
                 "org_unit_id": payload.org_unit_id,
                 "outcome": result.outcome,
                 "confirmation_consumed": True,
@@ -661,7 +703,7 @@ def reconcile_google_workspace_user_undelete(
     no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user_undelete.reconciled"
-    require_user_status_admin(
+    require_restore_admin(
         db=db, current_user=current_user, organization=organization, action=action
     )
     try:

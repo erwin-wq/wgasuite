@@ -150,6 +150,7 @@ class GoogleWorkspaceErrorCode(StrEnum):
     )
     GOOGLE_USER_UNDELETE_INPUT_INVALID = "google_user_undelete_input_invalid"
     GOOGLE_USER_UNDELETE_SUPER_ADMIN_REQUIRED = "google_user_undelete_super_admin_required"
+    GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED = "google_user_undelete_platform_admin_required"
     GOOGLE_USER_UNDELETE_REAUTHENTICATION_FAILED = "google_user_undelete_reauthentication_failed"
     GOOGLE_USER_UNDELETE_REAUTHENTICATION_REQUIRED = (
         "google_user_undelete_reauthentication_required"
@@ -510,6 +511,9 @@ SAFE_ERROR_MESSAGES = {
     GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_SUPER_ADMIN_REQUIRED: (
         "Only a verified Google super administrator can restore a deleted user. The delegated "
         "administrator of this connection is not verified as a super administrator."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED: (
+        "Restoring a deleted user requires the WGASuite platform administrator role."
     ),
     GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_REAUTHENTICATION_FAILED: (
         "Recent reauthentication failed."

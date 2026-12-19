@@ -15,6 +15,8 @@ interface DeletedUserInventoryProps {
   canSearch: boolean;
   /** Optional per-row action, e.g. the separately approved restore workflow. */
   renderRowAction?: (user: GoogleWorkspaceDeletedUser, actions: DeletedUserRowActions) => ReactNode;
+  /** Explains why row actions are unavailable for the current role. */
+  actionRestriction?: string | null;
 }
 
 export interface DeletedUserRowActions {
@@ -54,7 +56,8 @@ export function DeletedUserInventory({
   organizationName,
   connectorConfig,
   canSearch,
-  renderRowAction
+  renderRowAction,
+  actionRestriction = null
 }: DeletedUserInventoryProps) {
   const [users, setUsers] = useState<GoogleWorkspaceDeletedUser[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -200,6 +203,9 @@ export function DeletedUserInventory({
           <Alert variant="info" icon={<Info aria-hidden="true" />} title="Read-only inventory">
             {notice ?? "Google lists recently deleted users. The restore window shown is an estimate; Google remains authoritative."}
           </Alert>
+          {actionRestriction ? (
+            <p className="deleted-user-restriction" role="note">{actionRestriction}</p>
+          ) : null}
           {actionNotice ? (
             <Alert variant="success" title="Restore request accepted">{actionNotice}</Alert>
           ) : null}

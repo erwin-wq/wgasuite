@@ -7843,6 +7843,12 @@ h4 {
   gap: var(--space-2);
 }
 
+.deleted-user-restriction {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  margin: 0;
+}
+
 /* GW-006.3 — guarded delete and restore */
 .user-lifecycle-danger {
   border: 1px solid var(--color-danger-action);

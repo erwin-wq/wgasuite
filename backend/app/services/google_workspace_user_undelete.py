@@ -1,12 +1,17 @@
-"""GW-006.3 guarded restore (undelete) of one deleted standard Directory user.
+"""GW-006.3 guarded restore (undelete) of one deleted Directory user.
 
-Contract: customer-administrator scope in WGASuite, a delegated administrator that Google reports
+Contract: the highest WGASuite role (``platform_admin``, owner decision 2026-12-19) with access to
+the tenant, a delegated administrator that Google reports
 as a super administrator (both the user record and the role-assignment inventory must agree),
 recent WGASuite reauthentication with a restore-only purpose bound to the exact session, tenant,
 connector revision and immutable target, the deleted record resolved by immutable ID inside the
 estimated restore window, an unclaimed and unused last primary address, a verified non-guest
 target organizational unit, an explicit restore-limits acknowledgement, a typed confirmation, a
 digest-only single-use confirmation and exactly one ``users.undelete`` with retries disabled.
+
+Former administrators may be restored (owner decision 2026-12-19). Their former role, or an
+unknown admin flag, is surfaced as an explicit warning that administrator privileges can return
+with the account; the restore itself stays limited to a Google super administrator.
 
 A successful restore is reported as Google accepting the request for the *account*. WGASuite never
 claims that mail, Drive, licenses, aliases, group memberships or app access were fully restored.
@@ -26,6 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.api.deps import is_platform_admin
 from app.connectors.google_workspace_credentials import DIRECTORY_USER_WRITE_SCOPE
 from app.connectors.google_workspace_errors import (
     GoogleWorkspaceError,
@@ -97,6 +103,35 @@ RESTORE_LIMIT_WARNINGS = (
     "it back to its owner.",
     RESTORE_WINDOW_NOTICE,
 )
+FormerAdministrator = Literal["none", "super_admin", "delegated_admin", "unknown"]
+FORMER_ADMIN_WARNINGS: dict[str, str] = {
+    "super_admin": (
+        "This account was a super administrator when it was deleted. Its super-administrator "
+        "privileges can return with the account; review its admin roles immediately after the "
+        "restore."
+    ),
+    "delegated_admin": (
+        "This account was a delegated administrator when it was deleted. Its administrator role "
+        "assignments can return with the account; review them immediately after the restore."
+    ),
+    "unknown": (
+        "Google did not report whether this account was an administrator. Treat it as a possible "
+        "administrator: privileges can return with the account; review its admin roles "
+        "immediately after the restore."
+    ),
+}
+
+
+def former_administrator(deleted: GoogleWorkspaceDeletedUser) -> FormerAdministrator:
+    """Classify the deleted record's admin flags; unknown flags are never assumed safe."""
+
+    if deleted.was_super_admin is True:
+        return "super_admin"
+    if deleted.was_delegated_admin is True:
+        return "delegated_admin"
+    if deleted.was_super_admin is False and deleted.was_delegated_admin is False:
+        return "none"
+    return "unknown"
 
 
 @dataclass(frozen=True)
@@ -120,6 +155,7 @@ class UserUndeletePreview:
     confirmation_token: str
     expires_at: datetime
     effect: str
+    former_administrator: FormerAdministrator = "none"
     restore_warnings: list[str] = field(default_factory=lambda: list(RESTORE_LIMIT_WARNINGS))
 
 
@@ -130,6 +166,7 @@ class UserUndeleteResult:
     org_unit_path: str
     outcome: Literal["restore_accepted"]
     message: str
+    former_administrator: FormerAdministrator = "none"
 
 
 @dataclass(frozen=True)
@@ -196,7 +233,7 @@ class GoogleWorkspaceUserUndeleteService:
         password: str,
         session_binding: str,
     ) -> UserUndeleteReauthenticationResult:
-        authorize_locally(self.db, self.settings, actor, organization_id)
+        self._authorize(actor, organization_id)
         if not verify_password(password, actor.hashed_password):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_REAUTHENTICATION_FAILED
@@ -307,6 +344,10 @@ class GoogleWorkspaceUserUndeleteService:
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
             ) from None
         assert deleted.deletion_time is not None and deleted.restore_window_ends_at is not None
+        former = former_administrator(deleted)
+        warnings = list(RESTORE_LIMIT_WARNINGS)
+        if former != "none":
+            warnings.insert(0, FORMER_ADMIN_WARNINGS[former])
         return UserUndeletePreview(
             target_google_id=deleted.id,
             primary_email=deleted.primary_email,
@@ -324,6 +365,8 @@ class GoogleWorkspaceUserUndeleteService:
                 f"Ask Google to restore this account into {unit.path} with one users.undelete "
                 "request. WGASuite does not retry and does not restore or transfer data."
             ),
+            former_administrator=former,
+            restore_warnings=warnings,
         )
 
     def execute(
@@ -338,6 +381,7 @@ class GoogleWorkspaceUserUndeleteService:
         restore_limits_acknowledged: bool,
         session_binding: str,
     ) -> UserUndeleteResult:
+        self._authorize(actor, organization_id)
         self._validate_intent(reason, org_unit_id, restore_limits_acknowledged)
         confirmation = self._pending_confirmation(
             actor,
@@ -401,6 +445,7 @@ class GoogleWorkspaceUserUndeleteService:
                 "all data, licenses, aliases or group memberships were restored; verify them in "
                 "Google Workspace."
             ),
+            former_administrator=former_administrator(resolved.deleted),
         )
 
     def reconcile(
@@ -413,7 +458,7 @@ class GoogleWorkspaceUserUndeleteService:
         org_unit_id: str,
         restore_limits_acknowledged: bool,
     ) -> UserUndeleteReconciliationResult:
-        authorize_locally(self.db, self.settings, actor, organization_id)
+        self._authorize(actor, organization_id)
         confirmation = self.db.scalar(
             select(GoogleWorkspaceUserUpdateConfirmation).where(
                 GoogleWorkspaceUserUpdateConfirmation.token_digest
@@ -481,7 +526,7 @@ class GoogleWorkspaceUserUndeleteService:
         primary_email: str,
         org_unit_id: str | None,
     ) -> _ResolvedRestore:
-        organization = authorize_locally(self.db, self.settings, actor, organization_id)
+        organization = self._authorize(actor, organization_id)
         connector = tenant_connector(self.db, organization_id)
         assert connector.admin_subject_email is not None
         lookup = self.user_updates.user_lookup
@@ -514,11 +559,11 @@ class GoogleWorkspaceUserUndeleteService:
         }
         if connector.service_account_email:
             protected_identities.add(connector.service_account_email.casefold())
+        # Former administrators are restorable (owner decision 2026-12-19) with an explicit
+        # privilege warning; the identities WGASuite itself depends on never are.
         if (
             deleted.id == administrator.id
             or deleted.primary_email.casefold() in protected_identities
-            or deleted.was_super_admin is not False
-            or deleted.was_delegated_admin is not False
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TARGET_PROTECTED
@@ -546,6 +591,15 @@ class GoogleWorkspaceUserUndeleteService:
             deleted=deleted,
             org_unit=unit,
         )
+
+    def _authorize(self, actor: User, organization_id: UUID) -> Organization:
+        organization = authorize_locally(self.db, self.settings, actor, organization_id)
+        # Owner decision 2026-12-19: restore requires the highest WGASuite role.
+        if not is_platform_admin(actor):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED
+            )
+        return organization
 
     def _ensure_address_unused(self, actor: User, organization_id: UUID, email: str) -> None:
         try:

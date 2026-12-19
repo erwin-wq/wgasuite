@@ -317,6 +317,8 @@ function App() {
             membership.role === "customer_admin"
         ))
   );
+  // Owner decision 2026-12-19: restoring deleted users requires the highest WGASuite role.
+  const canRestoreDeletedUsers = currentUser?.role === "platform_admin";
   const canOperateConnector = Boolean(
     currentUser?.role === "platform_admin" ||
       currentUser?.role === "platform_support" ||
@@ -1625,14 +1627,19 @@ function App() {
                   organizationName={selectedOrganization?.name ?? null}
                   connectorConfig={googleWorkspaceConnectorConfig}
                   canSearch={canOperateConnector}
-                  renderRowAction={canManageConnectorCredentials ? (deletedUser, actions) => (
+                  renderRowAction={canRestoreDeletedUsers ? (deletedUser, actions) => (
                     <UserRestore
                       organizationId={selectedOrganizationId}
                       user={deletedUser}
-                      canMutate={canManageConnectorCredentials}
+                      canMutate={canRestoreDeletedUsers}
                       onRestored={actions.completed}
                     />
                   ) : undefined}
+                  actionRestriction={
+                    !canRestoreDeletedUsers && canManageConnectorCredentials
+                      ? "Restoring a deleted user requires the WGASuite platform administrator role."
+                      : null
+                  }
                 />
             ) : currentRoute.id === "groups" ? (
                 <GroupManagement

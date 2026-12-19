@@ -261,7 +261,7 @@ export async function installApiHarness(
   page: Page,
   options: {
     expiredSession?: boolean;
-    role?: "platform_admin" | "customer_user";
+    role?: "platform_admin" | "customer_admin" | "customer_user";
     usersState?: "content" | "delayed" | "empty" | "error";
     workspaceTenantState?: "active" | "disconnected";
   } = {}
@@ -289,7 +289,8 @@ export async function installApiHarness(
     if (path === "/api/v1/auth/me") {
       if (options.expiredSession) return respond({ detail: "Session expired" }, 401);
       const isSecond = request.headers().authorization?.includes("fictional-second-token") === true;
-      const role = options.role ?? "platform_admin";
+      const harnessRole = options.role ?? "platform_admin";
+      const role = harnessRole === "platform_admin" ? "platform_admin" : "customer_user";
       return respond({
         id: isSecond ? "operator-second-fictional" : "operator-fictional",
         email: isSecond ? "second@example.invalid" : "operator@example.invalid",
@@ -297,7 +298,7 @@ export async function installApiHarness(
         role,
         is_active: true,
         created_at: now,
-        customer_memberships: role === "customer_user" ? [{ customer_id: customers[0].id, customer_name: customers[0].name, role: "customer_user", is_active: true }] : []
+        customer_memberships: harnessRole === "platform_admin" ? [] : [{ customer_id: customers[0].id, customer_name: customers[0].name, role: harnessRole, is_active: true }]
       });
     }
     if (path === "/api/v1/customers") return respond(customers);
@@ -485,6 +486,7 @@ export async function installApiHarness(
         confirmation_token: "fictional-restore-preview-token",
         expires_at: "2099-11-21T08:05:00Z",
         effect: "Ask Google to restore this account into /Engineering with one users.undelete request.",
+        former_administrator: "none",
         restore_warnings: [
           "WGASuite does not claim that mail, Drive, licenses or group memberships are fully restored.",
           "Google documents that a deleted user can be restored for up to 20 days after deletion."

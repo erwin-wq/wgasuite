@@ -194,4 +194,19 @@ describe("DeletedUserInventory", () => {
     expect(await screen.findByText("Accepted for former@primary.example")).toBeInTheDocument();
     await waitFor(() => expect(api.listGoogleWorkspaceDeletedUsers).toHaveBeenCalledTimes(2));
   });
+
+  it("explains when the current role cannot use row actions", async () => {
+    api.listGoogleWorkspaceDeletedUsers.mockResolvedValue(inventory);
+    render(
+      <DeletedUserInventory
+        organizationId="organization-1"
+        organizationName="Primary"
+        connectorConfig={connectedConfig}
+        canSearch
+        actionRestriction="Restoring a deleted user requires the WGASuite platform administrator role."
+      />
+    );
+    expect(await screen.findByText(/requires the WGASuite platform administrator role/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Restore/ })).not.toBeInTheDocument();
+  });
 });

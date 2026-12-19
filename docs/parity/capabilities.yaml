@@ -38499,7 +38499,7 @@
         "evidence_refs": [
           "wgasuite.gw0063.task"
         ],
-        "limitations": "Single deleted user by immutable ID to one verified, non-guest Organizational Unit, only when the delegated admin subject is a verified super administrator and the deletion is within Google's documented 20-day window (estimated). Requires a separate restore reauthentication and typed confirmation; exactly one no-retry users.undelete. Restores the account record, not necessarily all data, licenses, group memberships or services. Mocked automated evidence only; live acceptance not performed."
+        "limitations": "Single deleted user by immutable ID to one verified, non-guest Organizational Unit. Requires the highest WGASuite role (platform_admin) and a delegated admin subject verified as Google super administrator; deletion must be within Google's documented 20-day window (estimated). Former administrators are restorable with an explicit privilege-return warning (unknown admin flags are treated as possible administrators). Separate restore reauthentication and typed confirmation; exactly one no-retry users.undelete. Restores the account record, not necessarily all data, licenses, group memberships or services. Mocked automated evidence only; live acceptance not performed."
       },
       "roadmap": {
         "epic": "DIR-001",

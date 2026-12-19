@@ -42,8 +42,14 @@ const REASONS = [
   { value: "business_request", label: "Approved business request" }
 ] as const;
 
+const FORMER_ADMIN_LABELS = {
+  super_admin: "Super administrator",
+  delegated_admin: "Delegated administrator",
+  unknown: "Unknown — treat as administrator"
+} as const;
+
 const PREPARATION_WARNINGS = [
-  "Only a Google super administrator can restore a user. WGASuite verifies that the connection's delegated administrator is one.",
+  "Only a Google super administrator can restore a user, and only a WGASuite platform administrator can start it. WGASuite verifies both.",
   "Google restores the account into the organizational unit you choose. This does not mean that mail, Drive files, licenses, aliases or group memberships are fully restored.",
   "Data that was transferred, exported and removed, or already purged by Google is not returned.",
   "Restore is only offered within the estimated 20-day restore window; Google decides whether the restore is still possible."
@@ -98,10 +104,20 @@ function restoreError(error: unknown): string {
 }
 
 function eligibility(user: GoogleWorkspaceDeletedUser): string | null {
-  if (user.was_super_admin !== false || user.was_delegated_admin !== false) {
-    return "Administrator accounts are protected";
-  }
   if (user.within_estimated_restore_window !== true) return "Outside restore window";
+  return null;
+}
+
+function formerAdministratorWarning(user: GoogleWorkspaceDeletedUser): string | null {
+  if (user.was_super_admin === true) {
+    return "This account was a super administrator. Its super-administrator privileges can return with the account.";
+  }
+  if (user.was_delegated_admin === true) {
+    return "This account was a delegated administrator. Its administrator role assignments can return with the account.";
+  }
+  if (user.was_super_admin !== false || user.was_delegated_admin !== false) {
+    return "Google did not report whether this account was an administrator. Treat it as a possible administrator.";
+  }
   return null;
 }
 
@@ -123,6 +139,7 @@ export function UserRestore({ organizationId, user, canMutate, onRestored }: Use
   const trigger = useRef<HTMLButtonElement>(null);
   const firstField = useRef<HTMLSelectElement>(null);
   const blocked = useMemo(() => eligibility(user), [user]);
+  const adminWarning = useMemo(() => formerAdministratorWarning(user), [user]);
   const unitOptions = useMemo(
     () => [
       { value: "", label: units === null ? "Loading organizational units…" : "Select an organizational unit" },
@@ -346,6 +363,11 @@ export function UserRestore({ organizationId, user, canMutate, onRestored }: Use
               <div><dt>Deleted</dt><dd>{formatDeletedUserTimestamp(user.deletion_time)}</dd></div>
               <div><dt>Estimated window ends</dt><dd>{formatDeletedUserTimestamp(user.restore_window_ends_at)}</dd></div>
             </dl>
+            {adminWarning ? (
+              <Alert variant="danger" icon={<AlertTriangle aria-hidden="true" />} title="Former administrator">
+                {adminWarning} Review its admin roles immediately after the restore.
+              </Alert>
+            ) : null}
             <Alert variant="warning" icon={<AlertTriangle aria-hidden="true" />} title="What a restore does and does not do">
               <ul className="user-lifecycle-warnings">
                 {PREPARATION_WARNINGS.map((warning) => <li key={warning}>{warning}</li>)}
@@ -405,6 +427,9 @@ export function UserRestore({ organizationId, user, canMutate, onRestored }: Use
               <div><dt>Verified deleted account</dt><dd>{preview.primary_email}</dd></div>
               <div><dt>Immutable user ID</dt><dd>{preview.target_google_id}</dd></div>
               <div><dt>Restore into</dt><dd>{preview.org_unit_path}</dd></div>
+              {preview.former_administrator !== "none" ? (
+                <div><dt>Former administrator</dt><dd>{FORMER_ADMIN_LABELS[preview.former_administrator]}</dd></div>
+              ) : null}
               <div><dt>Estimated window ends</dt><dd>{formatDeletedUserTimestamp(preview.restore_window_ends_at)}</dd></div>
             </dl>
             <Alert variant="danger" icon={<AlertTriangle aria-hidden="true" />} title="One no-retry restore request">
