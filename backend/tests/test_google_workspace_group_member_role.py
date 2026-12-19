@@ -646,6 +646,7 @@ def test_in_flight_add_blocks_role_preview_and_in_flight_role_blocks_remove(
             actor=setup.actor,
             organization_id=setup.organization_id,
             operation="remove",
+            session_binding=SESSION,
             group_email="team@primary.example",
             member_email=PERSON,
         )
@@ -995,6 +996,7 @@ def test_remove_execute_rejects_when_role_change_started_after_preview(
         actor=setup.actor,
         organization_id=setup.organization_id,
         operation="remove",
+        session_binding=SESSION,
         group_email="team@primary.example",
         member_email=PERSON,
     )
@@ -1012,6 +1014,7 @@ def test_remove_execute_rejects_when_role_change_started_after_preview(
             actor=setup.actor,
             organization_id=setup.organization_id,
             operation="remove",
+            session_binding=SESSION,
             confirmation_token=previewed.confirmation_token,
         )
 

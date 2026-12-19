@@ -6994,6 +6994,7 @@ def preview_group_membership_change(
     payload: GroupMembershipPreviewRequest,
     db: Session,
     current_user: User,
+    session_binding: str,
 ) -> GroupMembershipPreviewRead:
     organization = get_organization_or_404(db, organization_id)
     action = f"google_workspace.group_membership.{operation}_previewed"
@@ -7003,6 +7004,7 @@ def preview_group_membership_change(
             actor=current_user,
             organization_id=organization.id,
             operation=operation,
+            session_binding=session_binding,
             group_email=payload.group_email,
             member_email=payload.member_email,
         )
@@ -7042,6 +7044,7 @@ def preview_google_workspace_group_member_add(
     payload: GroupMembershipPreviewRequest,
     db: DbSession,
     current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
 ) -> GroupMembershipPreviewRead:
     return preview_group_membership_change(
         operation="add",
@@ -7049,6 +7052,7 @@ def preview_google_workspace_group_member_add(
         payload=payload,
         db=db,
         current_user=current_user,
+        session_binding=session_binding,
     )
 
 
@@ -7062,6 +7066,7 @@ def preview_google_workspace_group_member_remove(
     payload: GroupMembershipPreviewRequest,
     db: DbSession,
     current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
 ) -> GroupMembershipPreviewRead:
     return preview_group_membership_change(
         operation="remove",
@@ -7069,6 +7074,7 @@ def preview_google_workspace_group_member_remove(
         payload=payload,
         db=db,
         current_user=current_user,
+        session_binding=session_binding,
     )
 
 
@@ -7079,6 +7085,7 @@ def execute_group_membership_change(
     payload: GroupMembershipMutationRequest,
     db: Session,
     current_user: User,
+    session_binding: str,
 ) -> GroupMembershipMutationRead:
     organization = get_organization_or_404(db, organization_id)
     action = f"google_workspace.group_membership.{'added' if operation == 'add' else 'removed'}"
@@ -7088,6 +7095,7 @@ def execute_group_membership_change(
             actor=current_user,
             organization_id=organization.id,
             operation=operation,
+            session_binding=session_binding,
             confirmation_token=payload.confirmation_token,
         )
     except GoogleWorkspaceError as error:
@@ -7144,6 +7152,7 @@ def add_google_workspace_group_member(
     payload: GroupMembershipMutationRequest,
     db: DbSession,
     current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
 ) -> GroupMembershipMutationRead:
     return execute_group_membership_change(
         operation="add",
@@ -7151,6 +7160,7 @@ def add_google_workspace_group_member(
         payload=payload,
         db=db,
         current_user=current_user,
+        session_binding=session_binding,
     )
 
 
@@ -7164,6 +7174,7 @@ def remove_google_workspace_group_member(
     payload: GroupMembershipMutationRequest,
     db: DbSession,
     current_user: CurrentUser,
+    session_binding: CurrentSessionBinding,
 ) -> GroupMembershipMutationRead:
     return execute_group_membership_change(
         operation="remove",
@@ -7171,6 +7182,7 @@ def remove_google_workspace_group_member(
         payload=payload,
         db=db,
         current_user=current_user,
+        session_binding=session_binding,
     )
 
 

@@ -846,11 +846,18 @@ recognized dynamic/special groups are read-only. If Google reports that a group 
 through Directory API, the operation returns `group_membership_unsupported` rather than trying a
 different API or broader scope.
 
-Both mutations require a five-minute, actor/organization/operation/group/user-bound confirmation.
-The server stores only a SHA-256 token digest, revalidates the canonical group, user and current
-direct relationship, then atomically consumes the confirmation before one write with
-`num_retries=0`. A timeout, network interruption or ambiguous Google 5xx never triggers another
-write. Reconciliation rebinds the original identities and performs at most four direct-member list
+Both mutations require a five-minute, actor/organization/operation/group/user-bound confirmation
+that is also bound to the WGASuite customer, the connector ID and `connection_config_revision`, the
+member's Google customer and the exact bearer session (keyed digest, never the token). The server
+stores only a SHA-256 token digest. Before any Google request it re-checks the connector, revision,
+customer and session bindings; a difference, or a legacy pending confirmation issued before these
+bindings existed, marks the confirmation `rejected` with `group_confirmation_invalid`. It then
+revalidates the canonical group, user, member customer and current direct relationship, re-reads
+the connector bindings under the membership lock and atomically consumes the confirmation before
+one write with `num_retries=0`. A timeout, network interruption or ambiguous Google 5xx never triggers another
+write. Reconciliation requires the bound connector ID and revision to be unchanged (the bearer session
+is not required, so a re-login can still observe an unknown outcome), rebinds the original
+identities and performs at most four direct-member list
 polls with the same 0/0.5/1/2-second backoff, five-second read timeout and 20-second overall ceiling.
 Presence verifies add state and absence verifies remove state; neither proves which request caused
 the observed state. The original failure audit remains separate from every reconciliation audit.

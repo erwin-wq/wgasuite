@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from googleapiclient.errors import HttpError
 from httplib2 import Response
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.connectors.google_workspace_credentials import (
@@ -20,14 +20,22 @@ from app.connectors.google_workspace_errors import (
     GoogleWorkspaceError,
     GoogleWorkspaceErrorCode,
 )
-from app.models import AuditEvent, GoogleWorkspaceGroupMembershipConfirmation
+from app.core.config import get_settings
+from app.models import (
+    AuditEvent,
+    ConnectorConfig,
+    GoogleWorkspaceGroupMembershipConfirmation,
+    Organization,
+)
 from app.services.google_workspace_groups import (
     GoogleWorkspaceGroupReconciliationService,
     GoogleWorkspaceGroupSearchResult,
     GoogleWorkspaceGroupsService,
     GroupMembershipMutationAmbiguousError,
+    GroupMembershipReconciliationError,
 )
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
+from app.services.tokens import access_token_session_binding, encode_access_token
 from tests.test_customer_data_scoping import (
     add_membership,
     add_user,
@@ -36,6 +44,8 @@ from tests.test_customer_data_scoping import (
     login_headers,
 )
 from tests.test_google_workspace_connection import create_connector
+
+SESSION = "session-binding-digest"
 
 
 class FakeRequest:
@@ -300,6 +310,7 @@ def test_add_canonicalizes_alias_uses_member_scope_and_never_retries(
         actor=actor,
         organization_id=organization_id,
         operation="add",
+        session_binding=SESSION,
         group_email="team@secondary.example",
         member_email="person.alias@secondary.example",
     )
@@ -308,6 +319,7 @@ def test_add_canonicalizes_alias_uses_member_scope_and_never_retries(
         actor=actor,
         organization_id=organization_id,
         operation="add",
+        session_binding=SESSION,
         confirmation_token=preview.confirmation_token,
     )
 
@@ -332,6 +344,7 @@ def test_add_canonicalizes_alias_uses_member_scope_and_never_retries(
             actor=actor,
             organization_id=organization_id,
             operation="add",
+            session_binding=SESSION,
             confirmation_token=preview.confirmation_token,
         )
     assert replay.value.code == GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED
@@ -348,6 +361,7 @@ def test_add_rejects_cross_tenant_user_before_member_listing(db_session: Session
             actor=actor,
             organization_id=organization_id,
             operation="add",
+            session_binding=SESSION,
             group_email="team@primary.example",
             member_email="person@primary.example",
         )
@@ -365,6 +379,7 @@ def test_expired_group_confirmation_never_reaches_google_write(db_session: Sessi
         actor=actor,
         organization_id=organization_id,
         operation="add",
+        session_binding=SESSION,
         group_email="team@primary.example",
         member_email="person@primary.example",
     )
@@ -378,6 +393,7 @@ def test_expired_group_confirmation_never_reaches_google_write(db_session: Sessi
             actor=actor,
             organization_id=organization_id,
             operation="add",
+            session_binding=SESSION,
             confirmation_token=preview.confirmation_token,
         )
 
@@ -399,6 +415,7 @@ def test_stale_group_preview_is_rejected_before_google_write(db_session: Session
         actor=actor,
         organization_id=organization_id,
         operation="add",
+        session_binding=SESSION,
         group_email="team@primary.example",
         member_email="person@primary.example",
     )
@@ -408,6 +425,7 @@ def test_stale_group_preview_is_rejected_before_google_write(db_session: Session
             actor=actor,
             organization_id=organization_id,
             operation="add",
+            session_binding=SESSION,
             confirmation_token=preview.confirmation_token,
         )
 
@@ -449,6 +467,7 @@ def test_group_write_error_outcomes_are_single_attempt_and_safely_classified(
         actor=actor,
         organization_id=organization_id,
         operation="add",
+        session_binding=SESSION,
         group_email="team@primary.example",
         member_email="person@primary.example",
     )
@@ -459,6 +478,7 @@ def test_group_write_error_outcomes_are_single_attempt_and_safely_classified(
             actor=actor,
             organization_id=organization_id,
             operation="add",
+            session_binding=SESSION,
             confirmation_token=preview.confirmation_token,
         )
 
@@ -510,6 +530,7 @@ def test_remove_protects_owner_and_nested_members(
             actor=actor,
             organization_id=organization_id,
             operation="remove",
+            session_binding=SESSION,
             group_email="team@primary.example",
             member_email=email,
         )
@@ -542,6 +563,7 @@ def test_ambiguous_add_is_consumed_and_reconciled_read_only(db_session: Session)
         actor=actor,
         organization_id=organization_id,
         operation="add",
+        session_binding=SESSION,
         group_email="team@primary.example",
         member_email="person@primary.example",
     )
@@ -550,6 +572,7 @@ def test_ambiguous_add_is_consumed_and_reconciled_read_only(db_session: Session)
             actor=actor,
             organization_id=organization_id,
             operation="add",
+            session_binding=SESSION,
             confirmation_token=preview.confirmation_token,
         )
     reconciled = GoogleWorkspaceGroupReconciliationService(
@@ -685,3 +708,334 @@ def test_cross_tenant_group_read_is_denied_before_service_creation(
 
     assert response.status_code == 403
     factory.assert_not_called()
+
+
+# --------------------------------------------------------------------------------------------
+# CORE-003 binding: add/remove approvals are bound to connector config, revision and session.
+
+
+def _preview_only(
+    db_session: Session, operation: str = "add"
+) -> tuple[GoogleWorkspaceGroupsService, FakeClientFactory, UUID, Any, str]:
+    listing = {"members": [member_response()]} if operation == "remove" else {"members": []}
+    service, factory, organization_id, actor = groups_service(
+        db_session, [group_resolution_client(), FakeDirectoryClient(listing)]
+    )
+    preview = service.preview_change(
+        actor=actor,
+        organization_id=organization_id,
+        operation=operation,  # type: ignore[arg-type]
+        session_binding=SESSION,
+        group_email="team@primary.example",
+        member_email="person@primary.example",
+    )
+    return service, factory, organization_id, actor, preview.confirmation_token
+
+
+def _connector(db_session: Session, organization_id: UUID) -> ConnectorConfig:
+    connector = db_session.scalar(
+        select(ConnectorConfig).where(ConnectorConfig.organization_id == organization_id)
+    )
+    assert connector is not None
+    return connector
+
+
+def _replace_connector(db_session: Session, organization_id: UUID) -> None:
+    old = _connector(db_session, organization_id)
+    values = {
+        column: getattr(old, column)
+        for column in (
+            "connector_type",
+            "auth_method",
+            "status",
+            "display_name",
+            "primary_domain",
+            "admin_subject_email",
+            "credential_provider",
+            "credential_ref",
+        )
+    }
+    db_session.delete(old)
+    db_session.flush()
+    db_session.add(ConnectorConfig(organization_id=organization_id, **values))
+    db_session.commit()
+
+
+def test_add_remove_preview_binds_connector_revision_customer_and_session(
+    db_session: Session,
+) -> None:
+    _, _, organization_id, _, _ = _preview_only(db_session, "remove")
+    connector = _connector(db_session, organization_id)
+    organization = db_session.get(Organization, organization_id)
+    assert organization is not None
+
+    confirmation = db_session.scalar(select(GoogleWorkspaceGroupMembershipConfirmation))
+    assert confirmation is not None
+    assert confirmation.connector_config_id == connector.id
+    assert confirmation.connector_config_revision == connector.connection_config_revision
+    assert confirmation.customer_id == organization.customer_id
+    assert confirmation.google_customer_id == "customer-google-1"
+    assert confirmation.session_binding_digest == SESSION
+    assert confirmation.target_role is None
+    assert confirmation.state_fingerprint is None
+
+
+@pytest.mark.parametrize("operation", ["add", "remove"])
+@pytest.mark.parametrize("change", ["revision", "connector_id", "session", "legacy_unbound"])
+def test_add_remove_execute_rejects_changed_binding_without_any_google_call(
+    db_session: Session, operation: str, change: str
+) -> None:
+    service, factory, organization_id, actor, token = _preview_only(db_session, operation)
+    calls_after_preview = len(factory.calls)
+    confirmation = db_session.scalar(select(GoogleWorkspaceGroupMembershipConfirmation))
+    assert confirmation is not None
+    session = SESSION
+    if change == "revision":
+        _connector(db_session, organization_id).connection_config_revision += 1
+        db_session.commit()
+    elif change == "connector_id":
+        _replace_connector(db_session, organization_id)
+    elif change == "session":
+        session = "another-bearer-session-digest"
+    else:
+        # A pending row issued before CORE-003 binding has NULL binding columns.
+        confirmation.customer_id = None
+        confirmation.connector_config_id = None
+        confirmation.connector_config_revision = None
+        confirmation.google_customer_id = None
+        confirmation.session_binding_digest = None
+        db_session.commit()
+
+    with pytest.raises(GoogleWorkspaceError) as exc_info:
+        service.execute_change(
+            actor=actor,
+            organization_id=organization_id,
+            operation=operation,  # type: ignore[arg-type]
+            session_binding=session,
+            confirmation_token=token,
+        )
+
+    assert exc_info.value.code == GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID
+    db_session.refresh(confirmation)
+    assert confirmation.status == "rejected"
+    assert confirmation.consumed_at is None
+    # Zero Google requests of any kind after the preview: no read and no write client.
+    assert len(factory.calls) == calls_after_preview
+    assert all(call["scopes"] != (DIRECTORY_GROUP_MEMBER_SCOPE,) for call in factory.calls)
+
+    with pytest.raises(GoogleWorkspaceError) as replay:
+        service.execute_change(
+            actor=actor,
+            organization_id=organization_id,
+            operation=operation,  # type: ignore[arg-type]
+            session_binding=SESSION,
+            confirmation_token=token,
+        )
+    assert replay.value.code == GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED
+
+
+class _RevisionBumpingListing(FakeDirectoryClient):
+    """Commits a connector reconfiguration while the execute-time member listing runs."""
+
+    def __init__(self, db: Session, organization_id: UUID) -> None:
+        super().__init__({"members": []})
+        self.db = db
+        self.organization_id = organization_id
+
+    def members(self) -> FakeResource:
+        self.db.execute(
+            update(ConnectorConfig)
+            .where(ConnectorConfig.organization_id == self.organization_id)
+            .values(connection_config_revision=ConnectorConfig.connection_config_revision + 1)
+        )
+        self.db.commit()
+        return super().members()
+
+
+def test_add_execute_rejects_reconfiguration_during_execute_reads(db_session: Session) -> None:
+    service, factory, organization_id, actor = groups_service(db_session, [])
+    factory.clients = [
+        group_resolution_client(),
+        FakeDirectoryClient({"members": []}),
+        group_resolution_client(),
+        _RevisionBumpingListing(db_session, organization_id),
+        FakeDirectoryClient(member_response()),
+    ]
+    preview = service.preview_change(
+        actor=actor,
+        organization_id=organization_id,
+        operation="add",
+        session_binding=SESSION,
+        group_email="team@primary.example",
+        member_email="person@primary.example",
+    )
+
+    with pytest.raises(GoogleWorkspaceError) as exc_info:
+        service.execute_change(
+            actor=actor,
+            organization_id=organization_id,
+            operation="add",
+            session_binding=SESSION,
+            confirmation_token=preview.confirmation_token,
+        )
+
+    assert exc_info.value.code == GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID
+    confirmation = db_session.scalar(select(GoogleWorkspaceGroupMembershipConfirmation))
+    assert confirmation is not None
+    assert confirmation.status == "rejected"
+    assert all(call["scopes"] != (DIRECTORY_GROUP_MEMBER_SCOPE,) for call in factory.calls)
+    assert len(factory.clients) == 1  # the write client was never requested
+
+
+def test_new_preview_rebinds_a_legacy_row_and_executes_exactly_once(
+    db_session: Session,
+) -> None:
+    write_client = FakeDirectoryClient(member_response())
+    service, factory, organization_id, actor = groups_service(
+        db_session,
+        [
+            group_resolution_client(),
+            FakeDirectoryClient({"members": []}),
+            group_resolution_client(),
+            FakeDirectoryClient({"members": []}),
+            group_resolution_client(),
+            FakeDirectoryClient({"members": []}),
+            write_client,
+        ],
+    )
+    first = service.preview_change(
+        actor=actor,
+        organization_id=organization_id,
+        operation="add",
+        session_binding=SESSION,
+        group_email="team@primary.example",
+        member_email="person@primary.example",
+    )
+    legacy = db_session.scalar(select(GoogleWorkspaceGroupMembershipConfirmation))
+    assert legacy is not None
+    legacy.connector_config_id = None
+    legacy.connector_config_revision = None
+    legacy.session_binding_digest = None
+    legacy.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+    db_session.commit()
+
+    second = service.preview_change(
+        actor=actor,
+        organization_id=organization_id,
+        operation="add",
+        session_binding=SESSION,
+        group_email="team@primary.example",
+        member_email="person@primary.example",
+    )
+    result = service.execute_change(
+        actor=actor,
+        organization_id=organization_id,
+        operation="add",
+        session_binding=SESSION,
+        confirmation_token=second.confirmation_token,
+    )
+
+    assert first.confirmation_token != second.confirmation_token
+    assert result.outcome == "added"
+    assert len(write_client.calls) == 1
+    assert sum(call["scopes"] == (DIRECTORY_GROUP_MEMBER_SCOPE,) for call in factory.calls) == 1
+    db_session.refresh(legacy)
+    assert legacy.status == "succeeded"
+    assert legacy.connector_config_id == _connector(db_session, organization_id).id
+    assert legacy.session_binding_digest == SESSION
+
+
+def test_reconcile_rejects_reconfigured_connector_but_not_a_new_session(
+    db_session: Session,
+) -> None:
+    service, factory, organization_id, actor, token = _preview_only(db_session, "add")
+    confirmation = db_session.scalar(select(GoogleWorkspaceGroupMembershipConfirmation))
+    assert confirmation is not None
+    confirmation.status = "unknown"
+    confirmation.consumed_at = datetime.now(UTC)
+    _connector(db_session, organization_id).connection_config_revision += 1
+    db_session.commit()
+    calls_before = len(factory.calls)
+    reconciler = GoogleWorkspaceGroupReconciliationService(db_session, service, poll_delays=(0,))
+
+    with pytest.raises(GroupMembershipReconciliationError) as exc_info:
+        reconciler.reconcile_change(
+            actor=actor,
+            organization_id=organization_id,
+            operation="add",
+            confirmation_token=token,
+        )
+    assert exc_info.value.code == GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID
+    assert len(factory.calls) == calls_before
+    db_session.refresh(confirmation)
+    assert confirmation.status == "unknown"
+
+    # Restoring the bound revision makes the read-only observation available again; the
+    # reconcile path carries no session binding, so a re-login can still resolve the outcome.
+    _connector(db_session, organization_id).connection_config_revision -= 1
+    db_session.commit()
+    factory.clients = [
+        group_resolution_client(),
+        FakeDirectoryClient({"members": [member_response()]}),
+    ]
+    reconciled = reconciler.reconcile_change(
+        actor=actor,
+        organization_id=organization_id,
+        operation="add",
+        confirmation_token=token,
+    )
+    assert reconciled.status == "verified"
+    assert all(call["scopes"] != (DIRECTORY_GROUP_MEMBER_SCOPE,) for call in factory.calls)
+
+
+def test_member_add_api_binds_the_bearer_session(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    db_session: Session,
+) -> None:
+    write_client = FakeDirectoryClient(member_response())
+    service, factory, organization_id, actor = groups_service(
+        db_session,
+        [
+            group_resolution_client(),
+            FakeDirectoryClient({"members": []}),
+            group_resolution_client(),
+            FakeDirectoryClient({"members": []}),
+            write_client,
+        ],
+    )
+    base = f"/api/v1/organizations/{organization_id}/google-workspace/groups/members/add"
+    secret = get_settings().auth_secret_key.get_secret_value()
+    bearer = auth_headers["Authorization"].split()[1]
+    other_bearer = encode_access_token(
+        str(actor.id), secret, 7, {"email": actor.email, "role": actor.role}
+    )
+    assert other_bearer != bearer
+
+    with patch(
+        "app.api.v1.router.GoogleWorkspaceGroupsService.from_settings",
+        return_value=service,
+    ):
+        previewed = client.post(
+            f"{base}/preview",
+            headers=auth_headers,
+            json={"group_email": "team@primary.example", "member_email": "person@primary.example"},
+        )
+        assert previewed.status_code == 200, previewed.text
+        token = previewed.json()["confirmation_token"]
+        confirmation = db_session.scalar(select(GoogleWorkspaceGroupMembershipConfirmation))
+        assert confirmation is not None
+        assert confirmation.session_binding_digest == access_token_session_binding(bearer, secret)
+        assert bearer not in confirmation.session_binding_digest
+
+        other_session = client.post(
+            base,
+            headers={"Authorization": f"Bearer {other_bearer}"},
+            json={"confirmation_token": token},
+        )
+
+    assert other_session.status_code in {400, 409}, other_session.text
+    assert other_session.json()["detail"]["code"] == "group_confirmation_invalid"
+    assert write_client.calls == []
+    db_session.refresh(confirmation)
+    assert confirmation.status == "rejected"

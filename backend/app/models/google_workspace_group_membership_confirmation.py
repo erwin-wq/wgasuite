@@ -57,7 +57,9 @@ class GoogleWorkspaceGroupMembershipConfirmation(UUIDPrimaryKeyMixin, Base):
     group_primary_email: Mapped[str] = mapped_column(String(255), nullable=False)
     member_google_id: Mapped[str] = mapped_column(String(255), nullable=False)
     member_primary_email: Mapped[str] = mapped_column(String(255), nullable=False)
-    # Role-change bindings (GW-007.1). Add/remove rows leave these NULL. The identifiers are
+    # Bindings (GW-007.1 role changes; add/remove since the CORE-003 binding fix). Role-only
+    # columns (roles, fingerprint, grant) stay NULL for add/remove, and add/remove rows issued
+    # before that fix have NULL bindings and are rejected at execution. The identifiers are
     # bound values compared at execution, not foreign keys, so tenant removal and connection
     # replacement keep their existing cascade inventory.
     customer_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
