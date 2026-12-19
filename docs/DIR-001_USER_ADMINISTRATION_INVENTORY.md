@@ -189,7 +189,7 @@ DWD. A future scope reduction may use the alias-only scope only after the whole 
 | Add/remove direct group MEMBER | **Implemented and independently live verified** | Exactly one guarded add and removal restored the baseline; CORE-003 / GROUP-VERIFY-002. OWNER removal and role changes remain protected/absent. |
 | Administrator-role information | **Implemented with partial live evidence** | Direct assignments were independently observed; non-empty group-derived assignment remains unobserved. Effective permissions are explicitly not calculated; DIR-004. |
 | License information | **Implemented read-only, mock-tested (LIC-001.1, 2026-12-19)** | Tenant summary and per-user lookup via License Manager `listForProduct`/`get`; `apps.licensing` (no read-only variant); see `docs/LIC-001_LICENSING.md`. |
-| License assignment/removal | **Not implemented** | LIC-001.2 safety design in `docs/LIC-001_LICENSING.md`; not built. |
+| License assignment/removal | **Implemented, mock-tested (LIC-001.2, 2026-12-19)** | Guarded single-user assign/reassign/remove via License Manager `insert`/`patch`/`delete`; `apps.licensing`; see `docs/LIC-001_LICENSING.md`. No live write performed. |
 
 ## Security architecture review
 

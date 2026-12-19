@@ -77,7 +77,13 @@ Implemented today:
 - read-only Google Workspace license inventory (LIC-001.1): on-demand per-product/SKU assignment
   counts for a bounded, documented catalogue and per-user license lookup through the Enterprise
   License Manager API, with not-available and incomplete-over-budget states (mock-tested only;
-  requires the `apps.licensing` DWD grant, which has no read-only variant; no license writes);
+  requires the `apps.licensing` DWD grant, which has no read-only variant);
+- guarded single-user license assign, reassign within a product and remove (LIC-001.2) for
+  reviewed per-user SKUs: customer-administrator scope, five-minute digest-only confirmation bound
+  to tenant, connector revision, session, target and the user's current assignments, SKU-bound
+  reauthentication plus typed confirmation for remove/reassign, exactly one no-retry
+  `licenseAssignments` insert/patch/delete and read-only reconciliation of unknown outcomes
+  (mock-tested only; no live license write performed);
 - read-only, customer-scoped Organizational Units hierarchy and identifier-based details, with
   fail-closed parent/cycle validation and no persisted Directory data;
 - on-demand, read-only OU occupancy for one selected unit (direct and subtree user counts with an
@@ -346,8 +352,12 @@ no read-only licensing scope, so WGASuite enforces read-only use in code: it onl
 `licenseAssignments.get` (one verified user, by immutable ID), with `num_retries=0`, bounded page,
 request and time budgets, and an explicit incomplete state. Products the tenant does not have are
 shown as not available; a missing DWD grant is shown as a scope message. Nothing is persisted.
-License assignment, reassignment and removal are designed in
-[LIC-001 licensing](docs/LIC-001_LICENSING.md) but not implemented. Mock-tested only.
+Guarded single-user license assignment, reassignment within one product and removal (LIC-001.2)
+use a separate, customer-administrator-gated write client and the mutation-safety kernel: one
+`licenseAssignments.insert`, `patch` or `delete` per confirmation, `num_retries=0`, and only for
+reviewed per-user SKUs. Remove and reassign also need SKU-bound WGASuite reauthentication and a
+typed confirmation. Bulk, CSV, selectors and SKU synchronization are not implemented. See
+[LIC-001 licensing](docs/LIC-001_LICENSING.md). Mock-tested only.
 
 See [Google Workspace connector](docs/GOOGLE_WORKSPACE_CONNECTOR.md) for setup, scope,
 security and live-verification instructions, and [mutation safety](docs/MUTATION_SAFETY.md) for the

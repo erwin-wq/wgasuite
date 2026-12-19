@@ -260,6 +260,10 @@
       "title": "LIC-001.1 read-only license inventory implementation task",
       "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699"
     },
+    "wgasuite.lic0012.task": {
+      "title": "LIC-001.2 guarded single-user license assign, reassign and remove (LIC-001 licensing task)",
+      "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699"
+    },
     "google.licensing.products": {
       "title": "Enterprise License Manager product and SKU IDs",
       "url": "https://developers.google.com/workspace/admin/licensing/v1/how-tos/products"
@@ -49019,11 +49023,18 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_license_changes.py",
+          "backend/app/api/v1/license_changes.py",
+          "frontend/src/features/google-workspace/UserLicenseChanges.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.lic0012.task",
+          "google.licensing.reference"
+        ],
+        "limitations": "Single user by immutable ID: exactly one no-retry licenseAssignments.insert of one SKU into a product the user does not hold yet; seat shortages (HTTP 412) are reported as license_seats_unavailable. Requires the apps.licensing DWD grant, a customer administrator, a five-minute digest-only confirmation bound to tenant, connector ID and revision, bearer session, target and a fingerprint of the user's assignments for the product, and an explicit impact acknowledgement. Only reviewed per-user SKUs of WGASuite's catalogue are writable (Google Workspace business/enterprise/frontline editions, Vault, Voice, Additional Storage, Cloud Identity, AppSheet); archived-user, education and Gemini SKUs stay read-only. No bulk, CSV, selectors or sync. Timeouts, network errors and 5xx are recorded as unknown and only reconciled read-only. Mocked automated evidence only; live acceptance not performed (synthetic test user only, see docs/LIC-001_LICENSING.md)."
       },
       "roadmap": {
         "epic": "LIC-001",
@@ -49082,11 +49093,18 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_license_changes.py",
+          "backend/app/api/v1/license_changes.py",
+          "frontend/src/features/google-workspace/UserLicenseChanges.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.lic0012.task",
+          "google.licensing.reference"
+        ],
+        "limitations": "Single user by immutable ID: exactly one no-retry licenseAssignments.delete of one held SKU, after SKU-bound WGASuite password reauthentication and a typed REMOVE LICENSE <address> confirmation; administrators, the delegated admin subject, the acting administrator and the service identity are protected. Requires the apps.licensing DWD grant, a customer administrator, a five-minute digest-only confirmation bound to tenant, connector ID and revision, bearer session, target and a fingerprint of the user's assignments for the product, and an explicit impact acknowledgement. Only reviewed per-user SKUs of WGASuite's catalogue are writable (Google Workspace business/enterprise/frontline editions, Vault, Voice, Additional Storage, Cloud Identity, AppSheet); archived-user, education and Gemini SKUs stay read-only. No bulk, CSV, selectors or sync. Timeouts, network errors and 5xx are recorded as unknown and only reconciled read-only. Mocked automated evidence only; live acceptance not performed (synthetic test user only, see docs/LIC-001_LICENSING.md)."
       },
       "roadmap": {
         "epic": "LIC-001",
@@ -49461,11 +49479,18 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_license_changes.py",
+          "backend/app/api/v1/license_changes.py",
+          "frontend/src/features/google-workspace/UserLicenseChanges.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.lic0012.task",
+          "google.licensing.reference"
+        ],
+        "limitations": "Reassign within one product only: exactly one no-retry licenseAssignments.patch (skuId body) from the held SKU to another reviewed SKU, after SKU-bound reauthentication and a typed CHANGE LICENSE <address> confirmation; administrators are protected. licenseAssignments.update itself is not called. Requires the apps.licensing DWD grant, a customer administrator, a five-minute digest-only confirmation bound to tenant, connector ID and revision, bearer session, target and a fingerprint of the user's assignments for the product, and an explicit impact acknowledgement. Only reviewed per-user SKUs of WGASuite's catalogue are writable (Google Workspace business/enterprise/frontline editions, Vault, Voice, Additional Storage, Cloud Identity, AppSheet); archived-user, education and Gemini SKUs stay read-only. No bulk, CSV, selectors or sync. Timeouts, network errors and 5xx are recorded as unknown and only reconciled read-only. Mocked automated evidence only; live acceptance not performed (synthetic test user only, see docs/LIC-001_LICENSING.md)."
       },
       "roadmap": {
         "epic": "LIC-001",

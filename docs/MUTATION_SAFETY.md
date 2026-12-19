@@ -158,5 +158,18 @@ Alembic migration is required.
   compare-and-set to `reconciled` or `failed`. It never writes to Google or retries and is
   audited.
 
+- License changes (LIC-001.2) live in their own table (`google_workspace_license_change_confirmations`,
+  revision `0033`), one row per user, and send exactly one `licenseAssignments.insert` (assign),
+  `patch` (reassign within one product) or `delete` (remove) through the customer-admin-gated
+  `for_licensing_writes` factory. Only reviewed per-user SKUs are writable. The confirmation binds
+  customer, connector ID and revision, bearer session, target ID and primary email, product/SKU(s),
+  the intent and a fingerprint of the user's observed assignments for the product (one
+  `licenseAssignments.get` per catalogued SKU of that product). Remove and reassign also require a
+  reauthentication grant whose purpose embeds a digest of the exact product/SKU change and a typed
+  `REMOVE LICENSE`/`CHANGE LICENSE <address>` confirmation; administrators are protected from both.
+  Local bindings are checked before any Google client and again under the per-user claim lock.
+  412 seat shortages, 400/404/409 rejections and 429 are definitive failures; reconciliation and
+  the customer-admin resolve-unknown use `licenseAssignments.get` only.
+
 Automated regression tests use mocked Google clients. Running the test suite does not authorize or
 perform live Google Workspace writes.
