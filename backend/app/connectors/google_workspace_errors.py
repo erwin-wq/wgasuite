@@ -232,6 +232,8 @@ class GoogleWorkspaceErrorCode(StrEnum):
     )
     GOOGLE_ORGUNIT_CREATE_RECONCILIATION_EXPIRED = "google_orgunit_create_reconciliation_expired"
     GOOGLE_ORGUNIT_DESCRIPTION_UNCHANGED = "google_orgunit_description_unchanged"
+    GOOGLE_ORGUNIT_DESCRIPTION_CLEAR_UNSUPPORTED = "google_orgunit_description_clear_unsupported"
+    GOOGLE_ORGUNIT_PRIVILEGE_REQUIRED = "google_orgunit_privilege_required"
     GOOGLE_ORGUNIT_DESCRIPTION_TARGET_PROTECTED = "google_orgunit_description_target_protected"
     GOOGLE_ORGUNIT_DESCRIPTION_STATE_CHANGED = "google_orgunit_description_state_changed"
     GOOGLE_ORGUNIT_DESCRIPTION_CONFIRMATION_INVALID = (
@@ -834,6 +836,14 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_UNCHANGED: (
         "The proposed description is unchanged. Enter a different description."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_CLEAR_UNSUPPORTED: (
+        "Clearing an organizational-unit description is not supported: Google does not apply "
+        "an empty description through the Directory API. Enter a new description instead."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_PRIVILEGE_REQUIRED: (
+        "The delegated administrator's verified role evidence does not authorize this "
+        "organizational-unit operation."
     ),
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_TARGET_PROTECTED: (
         "The root and Workspace Guests organizational units cannot be edited."

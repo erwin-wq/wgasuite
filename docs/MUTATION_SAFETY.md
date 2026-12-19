@@ -107,6 +107,24 @@ Alembic migration is required.
   outcome by correlation id after one fresh read-only observation, so an unresolved write cannot
   lock the group's aliases forever.
 
+- Organizational Unit writes (DIR-003.5 retrofit): OU creation, OU description update and the
+  single-user OU move bind their confirmation at preview to the connector ID, its
+  `connection_config_revision` and the exact bearer session (additive nullable columns, revision
+  `0032`). Execution re-checks these bindings from the database before any Google client is built
+  and again after the read-only revalidation; any difference — including a legacy row issued
+  before `0032` without bindings — marks the confirmation `rejected` with the family's
+  state-changed error and sends no Google write. Reconciliation stays read-only and only requires
+  the same connector record, so a revision change cannot strand an unknown outcome. Previews and
+  executions also run a shared, read-only privilege preflight
+  (`google_workspace_privilege_preflight.py`, also used by password and delete): customer-scoped
+  role evidence of the delegated subject must grant `ORGANIZATION_UNITS_CREATE` (creation) or
+  `ORGANIZATION_UNITS_UPDATE` (description), each with `ORGANIZATION_UNITS_RETRIEVE`, or
+  `USERS_UPDATE` + `USERS_RETRIEVE` + `ORGANIZATION_UNITS_RETRIEVE` (user move); a super-admin
+  role satisfies any set, OU-scoped assignments never do, and missing evidence fails closed with
+  `google_orgunit_privilege_required`. An empty or whitespace-only description is refused at
+  preview (`google_orgunit_description_clear_unsupported`) because Google was live-observed to
+  ignore both `""` and `null`, so a clear could only end as an unknown outcome.
+
 - User deletion (GW-006.3) reuses the shared protected-standard-user policy (admins and role
   holders, the delegated subject, the acting administrator, service identities, guests and archived
   users are protected), requires `USERS_DELETE` evidence, a separate `google_workspace_user_delete`

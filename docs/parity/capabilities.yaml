@@ -35607,7 +35607,7 @@
           "wgasuite.dir0034.task",
           "google.directory.orgunits.patch"
         ],
-        "limitations": "WGASuite implements a guarded single-OU description-only patch with stale-state protection, protected root and Workspace Guests paths, confirmation, no-retry execution and read-only reconciliation. Automated tests use fakes; no live Google description update has yet been authorized or verified. Rename, reparent, selector expansion, CSV and bulk updates are not implemented."
+        "limitations": "WGASuite implements a guarded single-OU description-only patch with stale-state protection, protected root and Workspace Guests paths, connector-revision and bearer-session bound confirmation, verified customer-scoped ORGANIZATION_UNITS_UPDATE privilege preflight, no-retry execution and read-only reconciliation. One live non-empty description update was verified (DIR-003.4, PROJECT_LOG 2026-11-22). Clearing is not supported: two live restorations with {\"description\": \"\"} and {\"description\": null} were accepted by Google without clearing the value, so WGASuite refuses an empty description at preview (DIR-003.5). Rename, reparent, selector expansion, CSV and bulk updates are not implemented."
       },
       "roadmap": {
         "epic": "DIR-003",

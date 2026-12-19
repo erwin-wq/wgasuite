@@ -20,6 +20,9 @@ import type {
 } from "../../types";
 import { DIRECTORY_ORGUNIT_WRITE_SCOPE } from "./OrganizationalUnitCreation";
 
+export const DESCRIPTION_CLEAR_UNSUPPORTED_MESSAGE =
+  "Clearing a description is not supported: Google does not apply an empty description through the Directory API. Enter a new description instead.";
+
 interface OrganizationalUnitDescriptionProps {
   organizationId: string;
   unit: GoogleWorkspaceOrganizationalUnitTreeNode;
@@ -32,6 +35,12 @@ function descriptionErrorMessage(error: unknown): string {
   }
   if (["missing_scope_or_permission", "delegation_rejected", "google_forbidden"].includes(error.code ?? "")) {
     return `Google denied the update. Authorize ${DIRECTORY_ORGUNIT_WRITE_SCOPE} for this connector and verify that the delegated administrator can update Organizational Units.`;
+  }
+  if (error.code === "google_orgunit_description_clear_unsupported") {
+    return DESCRIPTION_CLEAR_UNSUPPORTED_MESSAGE;
+  }
+  if (error.code === "google_orgunit_privilege_required") {
+    return "The delegated administrator's verified Google role does not include updating Organizational Units. Assign the Organizational Units update privilege at customer scope, then try again.";
   }
   if (error.code === "google_orgunit_description_unchanged") {
     return "Enter a description that differs from the current value.";
@@ -126,6 +135,12 @@ export function OrganizationalUnitDescription({
   async function requestPreview(event: FormEvent) {
     event.preventDefault();
     if (busy || unchanged) return;
+    if (!normalizedDescription) {
+      // Google ignores an empty description (live-verified), so a clear is refused before any
+      // request; the backend refuses it too.
+      setError(DESCRIPTION_CLEAR_UNSUPPORTED_MESSAGE);
+      return;
+    }
     const nextController = new AbortController();
     controller.current?.abort();
     controller.current = nextController;
@@ -243,7 +258,7 @@ export function OrganizationalUnitDescription({
                 </div>
                 <Textarea
                   label="New description"
-                  hint="Leave empty to clear the current description."
+                  hint="Enter the new description. Clearing a description is not supported."
                   ref={textarea}
                   value={description}
                   maxLength={4096}

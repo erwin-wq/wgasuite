@@ -33,6 +33,7 @@ from app.services.google_workspace_orgunits import (
     OrganizationalUnitTreeNode,
 )
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
+from tests.orgunit_write_fakes import SESSION, FakeAdminRoles
 from tests.test_customer_data_scoping import (
     add_membership,
     add_user,
@@ -194,6 +195,7 @@ def service(
         factory,
         FakeLookup(),
         orgunits,  # type: ignore[arg-type]
+        FakeAdminRoles(),
     )
     return creation, factory, orgunits, connector, actor
 
@@ -204,6 +206,7 @@ def test_create_root_child_uses_verified_customer_minimal_payload_and_one_write(
     creation, factory, _, connector, actor = service(db_session)
     preview = creation.preview_creation(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         parent_org_unit_id="id:root",
         name=" Security ",
@@ -211,6 +214,7 @@ def test_create_root_child_uses_verified_customer_minimal_payload_and_one_write(
     )
     result = creation.execute_creation(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         confirmation_token=preview.confirmation_token,
     )
@@ -248,6 +252,7 @@ def test_create_nested_child_and_omit_empty_description(db_session: Session) -> 
     )
     preview = creation.preview_creation(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         parent_org_unit_id="id:engineering",
         name="Platform",
@@ -255,6 +260,7 @@ def test_create_nested_child_and_omit_empty_description(db_session: Session) -> 
     )
     creation.execute_creation(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         confirmation_token=preview.confirmation_token,
     )
@@ -271,6 +277,7 @@ def test_invalid_names_fail_before_google(db_session: Session, name: str) -> Non
     with pytest.raises(GoogleWorkspaceError) as error:
         creation.preview_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             parent_org_unit_id="id:root",
             name=name,
@@ -291,6 +298,7 @@ def test_duplicate_name_is_case_insensitive_and_fails_before_confirmation(
     with pytest.raises(GoogleWorkspaceError) as error:
         creation.preview_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             parent_org_unit_id="id:root",
             name="security",
@@ -306,6 +314,7 @@ def test_unknown_parent_fails_before_confirmation_or_google_write(db_session: Se
     with pytest.raises(GoogleWorkspaceError) as error:
         creation.preview_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             parent_org_unit_id="id:missing",
             name="Security",
@@ -326,6 +335,7 @@ def test_workspace_guests_parent_is_protected(db_session: Session) -> None:
     with pytest.raises(GoogleWorkspaceError) as error:
         creation.preview_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             parent_org_unit_id="id:guests",
             name="Unsafe",
@@ -354,6 +364,7 @@ def test_workspace_guests_protection_is_segment_aware(
         with pytest.raises(GoogleWorkspaceError) as error:
             creation.preview_creation(
                 actor=actor,
+                session_binding=SESSION,
                 organization_id=connector.organization_id,
                 parent_org_unit_id=parent.id,
                 name="Child",
@@ -363,6 +374,7 @@ def test_workspace_guests_protection_is_segment_aware(
     else:
         preview = creation.preview_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             parent_org_unit_id=parent.id,
             name="Child",
@@ -381,6 +393,7 @@ def test_cross_tenant_actor_cannot_preview_creation(db_session: Session) -> None
     with pytest.raises(GoogleWorkspaceError) as error:
         creation.preview_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             parent_org_unit_id="id:root",
             name="Security",
@@ -395,6 +408,7 @@ def test_parent_rename_rejects_confirmation_without_write(db_session: Session) -
     creation, factory, orgunits, connector, actor = service(db_session)
     preview = creation.preview_creation(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         parent_org_unit_id="id:root",
         name="Security",
@@ -406,6 +420,7 @@ def test_parent_rename_rejects_confirmation_without_write(db_session: Session) -
     with pytest.raises(GoogleWorkspaceError) as error:
         creation.execute_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -417,6 +432,7 @@ def test_deleted_parent_rejects_confirmation_without_write(db_session: Session) 
     creation, factory, orgunits, connector, actor = service(db_session)
     preview = creation.preview_creation(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         parent_org_unit_id="id:root",
         name="Security",
@@ -429,6 +445,7 @@ def test_deleted_parent_rejects_confirmation_without_write(db_session: Session) 
     with pytest.raises(GoogleWorkspaceError) as error:
         creation.execute_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -441,6 +458,7 @@ def test_creation_confirmation_consumption_is_atomic(db_session: Session) -> Non
     creation, _, _, connector, actor = service(db_session)
     preview = creation.preview_creation(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         parent_org_unit_id="id:root",
         name="Security",
@@ -469,6 +487,7 @@ def test_confirmation_is_single_use_even_when_write_fails(db_session: Session) -
     creation, factory, _, connector, actor = service(db_session, write_response=denied)
     preview = creation.preview_creation(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         parent_org_unit_id="id:root",
         name="Security",
@@ -477,12 +496,14 @@ def test_confirmation_is_single_use_even_when_write_fails(db_session: Session) -
     with pytest.raises(GoogleWorkspaceError) as first:
         creation.execute_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
     with pytest.raises(GoogleWorkspaceError) as replay:
         creation.execute_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -540,6 +561,7 @@ def test_google_insert_errors_are_mapped_without_retry_or_duplicate_write(
     creation, factory, _, connector, actor = service(db_session, write_response=write_error)
     preview = creation.preview_creation(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         parent_org_unit_id="id:root",
         name="Security",
@@ -549,6 +571,7 @@ def test_google_insert_errors_are_mapped_without_retry_or_duplicate_write(
     with pytest.raises(GoogleWorkspaceError) as error:
         creation.execute_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -571,6 +594,7 @@ def test_google_error_content_and_confirmation_token_are_not_logged(
     )
     preview = creation.preview_creation(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         parent_org_unit_id="id:root",
         name="Security",
@@ -580,6 +604,7 @@ def test_google_error_content_and_confirmation_token_are_not_logged(
     with pytest.raises(GoogleWorkspaceError):
         creation.execute_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -592,6 +617,7 @@ def test_stale_confirmation_expires_without_write(db_session: Session) -> None:
     creation, factory, _, connector, actor = service(db_session)
     preview = creation.preview_creation(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         parent_org_unit_id="id:root",
         name="Security",
@@ -604,6 +630,7 @@ def test_stale_confirmation_expires_without_write(db_session: Session) -> None:
     with pytest.raises(GoogleWorkspaceError) as error:
         creation.execute_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -618,6 +645,7 @@ def test_timeout_is_ambiguous_and_read_only_reconciliation_finds_created_unit(
     creation, factory, orgunits, connector, actor = service(db_session, write_response=timeout)
     preview = creation.preview_creation(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         parent_org_unit_id="id:root",
         name="Security",
@@ -626,6 +654,7 @@ def test_timeout_is_ambiguous_and_read_only_reconciliation_finds_created_unit(
     with pytest.raises(OrgUnitCreateAmbiguousError):
         creation.execute_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
@@ -662,6 +691,7 @@ def test_read_only_reconciliation_reports_unknown_when_creation_is_not_observed(
     creation, factory, _, connector, actor = service(db_session, write_response=timeout)
     preview = creation.preview_creation(
         actor=actor,
+        session_binding=SESSION,
         organization_id=connector.organization_id,
         parent_org_unit_id="id:root",
         name="Security",
@@ -670,6 +700,7 @@ def test_read_only_reconciliation_reports_unknown_when_creation_is_not_observed(
     with pytest.raises(OrgUnitCreateAmbiguousError):
         creation.execute_creation(
             actor=actor,
+            session_binding=SESSION,
             organization_id=connector.organization_id,
             confirmation_token=preview.confirmation_token,
         )
