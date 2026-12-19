@@ -645,7 +645,7 @@ export interface GoogleWorkspaceGroupAliasMutationResult {
 
 export interface GoogleWorkspaceGroupAliasReconciliationResult {
   operation: GoogleWorkspaceGroupAliasOperation;
-  status: "observed_unattributed" | "unknown";
+  status: "observed_unattributed" | "observed_not_applied" | "unknown";
   group_google_id: string;
   alias: string;
   alias_present: boolean | null;
