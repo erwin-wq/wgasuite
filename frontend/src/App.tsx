@@ -63,6 +63,7 @@ import type {
 } from "./types";
 import { ConnectionWizard } from "./features/google-workspace/ConnectionWizard";
 import { DomainsInventory } from "./features/google-workspace/DomainsInventory";
+import { LicensesInventory } from "./features/google-workspace/LicensesInventory";
 import { AdminRolesInventory } from "./features/google-workspace/AdminRolesInventory";
 import { GmailDelegationAuthorization } from "./features/google-workspace/GmailDelegationAuthorization";
 import { GmailDelegationManagement } from "./features/google-workspace/GmailDelegationManagement";
@@ -1677,6 +1678,14 @@ function App() {
             ) : currentRoute.id === "adminRoles" ? (
                 <AdminRolesInventory
                   key={`${selectedOrganizationId}:${tenantEpoch}:admin-roles`}
+                  organizationId={selectedOrganizationId}
+                  organizationName={selectedOrganization?.name ?? null}
+                  connectorConfig={googleWorkspaceConnectorConfig}
+                  canRead={canOperateConnector}
+                />
+            ) : currentRoute.id === "licenses" ? (
+                <LicensesInventory
+                  key={`${selectedOrganizationId}:${tenantEpoch}:licenses`}
                   organizationId={selectedOrganizationId}
                   organizationName={selectedOrganization?.name ?? null}
                   connectorConfig={googleWorkspaceConnectorConfig}

@@ -74,6 +74,10 @@ Implemented today:
   confirmation for rename, no-retry writes and read-only ambiguous-outcome reconciliation;
 - read-only, customer-scoped domain and domain-alias inventory with primary/secondary/alias
   classification, verification metadata and duplicate-safe alias reconciliation;
+- read-only Google Workspace license inventory (LIC-001.1): on-demand per-product/SKU assignment
+  counts for a bounded, documented catalogue and per-user license lookup through the Enterprise
+  License Manager API, with not-available and incomplete-over-budget states (mock-tested only;
+  requires the `apps.licensing` DWD grant, which has no read-only variant; no license writes);
 - read-only, customer-scoped Organizational Units hierarchy and identifier-based details, with
   fail-closed parent/cycle validation and no persisted Directory data;
 - on-demand, read-only OU occupancy for one selected unit (direct and subtree user counts with an
@@ -334,6 +338,16 @@ and a failed OU lookup is shown as unavailable rather than hiding the assignment
 privilege catalogue (`privileges.list`, same read-only role-management scope) shows readable
 service names and which privileges can be OU-scoped. These DIR-004.8 enrichments are mock-tested
 only. No role or assignment mutation is implemented.
+
+The **Licenses** tool (LIC-001.1) reads Google's Enterprise License Manager API with only the
+`https://www.googleapis.com/auth/apps.licensing` scope, isolated in its own scope set. Google offers
+no read-only licensing scope, so WGASuite enforces read-only use in code: it only calls
+`licenseAssignments.listForProduct` (tenant summary, aggregate counts only) and
+`licenseAssignments.get` (one verified user, by immutable ID), with `num_retries=0`, bounded page,
+request and time budgets, and an explicit incomplete state. Products the tenant does not have are
+shown as not available; a missing DWD grant is shown as a scope message. Nothing is persisted.
+License assignment, reassignment and removal are designed in
+[LIC-001 licensing](docs/LIC-001_LICENSING.md) but not implemented. Mock-tested only.
 
 See [Google Workspace connector](docs/GOOGLE_WORKSPACE_CONNECTOR.md) for setup, scope,
 security and live-verification instructions, and [mutation safety](docs/MUTATION_SAFETY.md) for the

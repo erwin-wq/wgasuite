@@ -194,6 +194,34 @@ export const domainInventory = {
   read_only: true
 };
 
+export const licenseSummary = {
+  products: [
+    {
+      product_id: "Google-Apps",
+      product_name: "Google Workspace",
+      availability: "available",
+      unavailable_reason: null,
+      assigned_count: 12,
+      skus: [
+        { sku_id: "1010020028", sku_name: "Google Workspace Business Standard", catalogued: true, assigned_count: 12 }
+      ]
+    },
+    {
+      product_id: "101033",
+      product_name: "Google Voice",
+      availability: "not_available",
+      unavailable_reason: "not_found",
+      assigned_count: null,
+      skus: []
+    }
+  ],
+  incomplete: false,
+  total_assigned_count: 12,
+  available_product_count: 1,
+  google_request_count: 2,
+  read_only: true
+};
+
 export const adminRoleInventory = {
   roles: [
     {
@@ -774,6 +802,21 @@ export async function installApiHarness(
       const alias = domainInventory.aliases.find((item) => item.name === name);
       if (!alias) return respond({ detail: { code: "google_domain_alias_not_found", message: "Domain alias not found." } }, 404);
       return respond({ alias });
+    }
+    if (path.endsWith("/google-workspace/licenses/summary")) return respond(licenseSummary);
+    if (path.endsWith("/google-workspace/users/licenses/list")) {
+      return respond({
+        user: { id: directoryUser.id, primary_email: directoryUser.primary_email, display_name: directoryUser.full_name },
+        assignments: [
+          { product_id: "Google-Apps", product_name: "Google Workspace", sku_id: "1010020028", sku_name: "Google Workspace Business Standard" }
+        ],
+        unavailable_product_ids: [],
+        incomplete: false,
+        unchecked_sku_count: 0,
+        checked_product_count: 20,
+        google_request_count: 60,
+        read_only: true
+      });
     }
     if (path.endsWith("/google-workspace/orgunits/list")) return respond(hierarchy);
     if (path.endsWith("/google-workspace/orgunits/occupancy") && method === "POST") {

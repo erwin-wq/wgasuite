@@ -145,6 +145,21 @@ list is shown as "Unknown OU (id)" and a failed OU lookup is shown as unavailabl
 hiding the assignment. Tenant-context failures (recovery lockdown, lifecycle block, access
 denied) are never downgraded.
 
+The read-only license inventory (LIC-001.1) needs one additional, optional grant and the
+**Enterprise License Manager API** enabled in the service account's Cloud project:
+
+```text
+https://www.googleapis.com/auth/apps.licensing
+```
+
+Google has no read-only licensing scope: this grant would also allow license writes. WGASuite
+isolates it in its own scope set (`LICENSING_ALLOWED_SCOPE_SETS`), builds the client through the
+dedicated `for_licensing_reads` factory method and only calls `licenseAssignments.listForProduct`
+and `licenseAssignments.get` with `num_retries=0`. Without the grant the license views report
+`licensing_scope_not_granted`; all other features keep working. See
+[LIC-001 licensing](LIC-001_LICENSING.md) for the product/SKU catalogue, budgets and the LIC-001.2
+write design.
+
 For Google Groups, add both Directory scopes below while preserving the user and Gmail scopes:
 
 ```text

@@ -12,6 +12,7 @@ describe("typed application routes", () => {
       "/directory/groups",
       "/directory/domains",
       "/directory/admin-roles",
+      "/directory/licenses",
       "/directory/org-units",
       "/gmail/delegations",
       "/settings/connections",

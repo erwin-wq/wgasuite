@@ -27,6 +27,7 @@ import type {
 } from "../../types";
 import { MailboxDelegates } from "./MailboxDelegates";
 import { UserAdminRoleAssignments } from "./UserAdminRoleAssignments";
+import { UserLicenses } from "./UserLicenses";
 import { UserAliasManagement } from "./UserAliasManagement";
 import { UserDeletion } from "./UserDeletion";
 import { UserGroupMemberships } from "./UserGroupMemberships";
@@ -374,6 +375,7 @@ export function UserLookup({
 
                   <UserGroupMemberships organizationId={organizationId} user={result} onOpenGroup={onOpenGroup} />
                   <UserAdminRoleAssignments organizationId={organizationId} user={result} />
+                  <UserLicenses organizationId={organizationId} user={result} />
                 </div>
 
                 <aside className="user-administration-actions" aria-labelledby="user-actions-heading">

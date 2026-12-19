@@ -256,6 +256,14 @@
       "title": "Admin SDK Directory API privileges.list reference",
       "url": "https://developers.google.com/workspace/admin/directory/reference/rest/v1/privileges/list"
     },
+    "wgasuite.lic0011.task": {
+      "title": "LIC-001.1 read-only license inventory implementation task",
+      "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699"
+    },
+    "google.licensing.products": {
+      "title": "Enterprise License Manager product and SKU IDs",
+      "url": "https://developers.google.com/workspace/admin/licensing/v1/how-tos/products"
+    },
     "wgasuite.dir0036.task": {
       "title": "DIR-003.6 read-only OU occupancy and admin-coverage impact (DIR-003 Organizational Units epic)",
       "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737"
@@ -49133,11 +49141,18 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_licensing.py",
+          "backend/app/api/v1/licensing.py",
+          "frontend/src/features/google-workspace/UserLicenses.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.lic0011.task",
+          "google.licensing.products"
+        ],
+        "limitations": "Read-only per-user lookup by immutable user ID: one licenseAssignments.get per SKU of WGASuite's bounded catalogue (20 products, 70 SKUs), with not-available products skipped and an explicit incomplete state over budget. Requires the apps.licensing DWD grant, which has no read-only variant; WGASuite issues reads only. No bulk/CSV selectors. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "LIC-001",
@@ -49145,9 +49160,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.lic0011.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
@@ -49170,11 +49187,14 @@
       },
       "google": {
         "api": "Enterprise License Manager API",
-        "methods": [],
-        "scopes": [],
-        "auth_context": "Requires capability-specific administrator or delegated-user authorization",
-        "feasibility": "unknown",
-        "limitation": "The pinned upstream evidence proves the administrative result but does not uniquely establish one current REST method/scope combination. Confirm it in PAR-003 before implementation."
+        "methods": [
+          "LicenseAssignments.ListForProduct"
+        ],
+        "scopes": [
+          "https://www.googleapis.com/auth/apps.licensing"
+        ],
+        "auth_context": "Service-account DWD as reviewed by the WGASuite LIC-001.1 implementation",
+        "feasibility": "direct"
       },
       "execution": {
         "single": true,
@@ -49188,11 +49208,18 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "partial",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_licensing.py",
+          "backend/app/api/v1/licensing.py",
+          "frontend/src/features/google-workspace/LicensesInventory.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.lic0011.task",
+          "google.licensing.products"
+        ],
+        "limitations": "Aggregate per-product/SKU counts for the bounded catalogue instead of GAM's per-user license listing; per-user detail is available for one user at a time. Requires the apps.licensing DWD grant (no read-only variant); reads only. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "LIC-001",
@@ -49200,9 +49227,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.lic0011.task"
+        ]
       },
       "evidence_refs": [
         "upstream.gam7.grammar",
@@ -49216,7 +49245,7 @@
       "object": "license_assignments",
       "action": "list_for_product",
       "description": "List For Product license assignments.",
-      "access": "write",
+      "access": "read",
       "upstream": {
         "source_ids": [
           "psgsuite:get_gsuser_license"
@@ -49246,11 +49275,18 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "partial",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_licensing.py",
+          "backend/app/api/v1/licensing.py",
+          "frontend/src/features/google-workspace/LicensesInventory.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.lic0011.task",
+          "google.licensing.products"
+        ],
+        "limitations": "Tenant summary pages listForProduct per catalogued product and returns per-SKU assignment counts only (no per-user rows), with not-available and incomplete-over-budget states. Requires the apps.licensing DWD grant (no read-only variant); reads only. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "LIC-001",
@@ -49258,9 +49294,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.lic0011.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
@@ -49274,7 +49312,7 @@
       "object": "license_assignments",
       "action": "list_for_product_and_sku",
       "description": "List For Product And Sku license assignments.",
-      "access": "write",
+      "access": "read",
       "upstream": {
         "source_ids": [
           "psgsuite:get_gsuser_license"

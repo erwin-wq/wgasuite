@@ -64,6 +64,11 @@ DIRECTORY_ROLE_MANAGEMENT_READONLY_SCOPE = (
     "https://www.googleapis.com/auth/admin.directory.rolemanagement.readonly"
 )
 DIRECTORY_ROLE_MANAGEMENT_ALLOWED_SCOPE_SETS = {(DIRECTORY_ROLE_MANAGEMENT_READONLY_SCOPE,)}
+# Enterprise License Manager has no read-only scope: apps.licensing also authorizes license
+# insert/patch/update/delete. LIC-001.1 isolates it in its own scope set and only issues the
+# read methods licenseAssignments.get/listForProduct; writes need a separately reviewed path.
+LICENSING_SCOPE = "https://www.googleapis.com/auth/apps.licensing"
+LICENSING_ALLOWED_SCOPE_SETS = {(LICENSING_SCOPE,)}
 
 
 class CredentialProvider(Protocol):
@@ -289,6 +294,24 @@ class DelegatedCredentialFactory:
 
         normalized_scopes = normalize_scopes(scopes)
         if normalized_scopes not in DIRECTORY_ROLE_MANAGEMENT_ALLOWED_SCOPE_SETS:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.MISSING_SCOPE_OR_PERMISSION)
+        if not is_valid_admin_subject(connector_config.admin_subject_email):
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.INVALID_ADMIN_SUBJECT)
+        return self._create_with_subject(
+            connector_config,
+            normalized_scopes,
+            connector_config.admin_subject_email,
+        )
+
+    def create_for_licensing(
+        self,
+        connector_config: ConnectorConfig,
+        scopes: Sequence[str],
+    ) -> tuple[Credentials, tuple[str, ...]]:
+        """Create an Enterprise License Manager client limited to the licensing scope set."""
+
+        normalized_scopes = normalize_scopes(scopes)
+        if normalized_scopes not in LICENSING_ALLOWED_SCOPE_SETS:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.MISSING_SCOPE_OR_PERMISSION)
         if not is_valid_admin_subject(connector_config.admin_subject_email):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.INVALID_ADMIN_SUBJECT)

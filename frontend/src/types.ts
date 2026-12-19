@@ -865,6 +865,55 @@ export interface GoogleWorkspaceDomainInventory {
   read_only: true;
 }
 
+export type GoogleWorkspaceLicenseAvailability =
+  | "available"
+  | "not_available"
+  | "incomplete"
+  | "not_checked";
+
+export interface GoogleWorkspaceLicenseSku {
+  sku_id: string;
+  sku_name: string;
+  catalogued: boolean;
+  assigned_count: number;
+}
+
+export interface GoogleWorkspaceLicenseProduct {
+  product_id: string;
+  product_name: string;
+  availability: GoogleWorkspaceLicenseAvailability;
+  unavailable_reason: "not_found" | "forbidden" | null;
+  assigned_count: number | null;
+  skus: GoogleWorkspaceLicenseSku[];
+}
+
+export interface GoogleWorkspaceLicenseSummary {
+  products: GoogleWorkspaceLicenseProduct[];
+  incomplete: boolean;
+  total_assigned_count: number;
+  available_product_count: number;
+  google_request_count: number;
+  read_only: true;
+}
+
+export interface GoogleWorkspaceUserLicenseAssignment {
+  product_id: string;
+  product_name: string;
+  sku_id: string;
+  sku_name: string;
+}
+
+export interface GoogleWorkspaceUserLicenseInventory {
+  user: { id: string; primary_email: string; display_name: string | null };
+  assignments: GoogleWorkspaceUserLicenseAssignment[];
+  unavailable_product_ids: string[];
+  incomplete: boolean;
+  unchecked_sku_count: number;
+  checked_product_count: number;
+  google_request_count: number;
+  read_only: true;
+}
+
 export interface GoogleWorkspaceDomainDetail {
   domain: GoogleWorkspaceDomain;
   aliases: GoogleWorkspaceDomainAlias[];
