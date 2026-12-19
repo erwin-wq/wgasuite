@@ -6,7 +6,8 @@ import {
   executeGoogleWorkspaceGroupAlias,
   getGoogleWorkspaceGroupAliasInventory,
   previewGoogleWorkspaceGroupAlias,
-  reconcileGoogleWorkspaceGroupAlias
+  reconcileGoogleWorkspaceGroupAlias,
+  resolveUnknownGoogleWorkspaceGroupAlias
 } from "../../api/client";
 import type {
   GoogleWorkspaceGroup,
@@ -22,7 +23,8 @@ vi.mock("../../api/client", async (loadOriginal) => {
     executeGoogleWorkspaceGroupAlias: vi.fn(),
     getGoogleWorkspaceGroupAliasInventory: vi.fn(),
     previewGoogleWorkspaceGroupAlias: vi.fn(),
-    reconcileGoogleWorkspaceGroupAlias: vi.fn()
+    reconcileGoogleWorkspaceGroupAlias: vi.fn(),
+    resolveUnknownGoogleWorkspaceGroupAlias: vi.fn()
   };
 });
 
@@ -290,6 +292,81 @@ describe("GroupAliasManagement", () => {
     const notice = await screen.findByText(/The outcome remains unknown and was not resubmitted/);
     expect(notice.closest(".ui-alert")).toHaveClass("ui-alert--warning");
     expect(executeGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no resolve-unknown action once reconciliation observed the outcome", async () => {
+    ambiguousExecute("uncertain@example.test");
+    vi.mocked(reconcileGoogleWorkspaceGroupAlias).mockResolvedValue(reconciliation("observed_unattributed"));
+    renderPanel();
+    await confirmAmbiguousAdd();
+
+    expect(await screen.findByText(/Reconciliation finished with observed_unattributed/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Check Google and resolve" })).not.toBeInTheDocument();
+  });
+
+  it("resolves a still-unknown outcome read-only by correlation ID and refreshes the aliases", async () => {
+    ambiguousExecute("uncertain@example.test");
+    vi.mocked(reconcileGoogleWorkspaceGroupAlias).mockResolvedValue(reconciliation("unknown"));
+    vi.mocked(resolveUnknownGoogleWorkspaceGroupAlias).mockResolvedValue({
+      ...reconciliation("observed_not_applied"),
+      message: "Google does not show the approved group alias state."
+    });
+    const { onAliasesChanged } = renderPanel();
+    await confirmAmbiguousAdd();
+
+    const section = await screen.findByRole("region", { name: /Resolve the unknown group alias add/ });
+    expect(section).toHaveTextContent("uncertain@example.test");
+    await waitFor(() => expect(onAliasesChanged).toHaveBeenCalledTimes(1));
+    const resolve = screen.getByRole("button", { name: "Check Google and resolve" });
+    expect(resolve).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Type “RESOLVE UNKNOWN”/), { target: { value: "resolve unknown" } });
+    expect(resolve).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Type “RESOLVE UNKNOWN”/), { target: { value: "RESOLVE UNKNOWN" } });
+    expect(resolve).toBeEnabled();
+    fireEvent.click(resolve);
+
+    const notice = await screen.findByText(/Google does not show the approved group alias state\. Reference: correlation-1\./);
+    expect(notice.closest(".ui-alert")).toHaveClass("ui-alert--info");
+    expect(resolveUnknownGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+    expect(resolveUnknownGoogleWorkspaceGroupAlias).toHaveBeenCalledWith(
+      "organization-1",
+      "correlation-1",
+      expect.any(AbortSignal)
+    );
+    expect(screen.queryByRole("region", { name: /Resolve the unknown group alias/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(onAliasesChanged).toHaveBeenCalledTimes(2));
+    expect(getGoogleWorkspaceGroupAliasInventory).toHaveBeenCalledTimes(3);
+    expect(executeGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the resolve-unknown action with the write's correlation ID when reconciliation fails", async () => {
+    ambiguousExecute("uncertain@example.test");
+    vi.mocked(reconcileGoogleWorkspaceGroupAlias).mockRejectedValue(
+      new ApiError("Expired.", 409, "google_group_alias_reconciliation_expired")
+    );
+    vi.mocked(resolveUnknownGoogleWorkspaceGroupAlias).mockRejectedValue(
+      new ApiError("Not available.", 409, "google_group_alias_reconciliation_not_available")
+    );
+    const { onAliasesChanged } = renderPanel();
+    await confirmAmbiguousAdd();
+
+    await screen.findByRole("region", { name: /Resolve the unknown group alias add/ });
+    await waitFor(() => expect(onAliasesChanged).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByLabelText(/Type “RESOLVE UNKNOWN”/), { target: { value: "RESOLVE UNKNOWN" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check Google and resolve" }));
+
+    expect(await screen.findByText(/No unresolved group alias change with this reference exists/)).toBeVisible();
+    expect(resolveUnknownGoogleWorkspaceGroupAlias).toHaveBeenCalledWith(
+      "organization-1",
+      "correlation-1",
+      expect.any(AbortSignal)
+    );
+    expect(screen.getByRole("button", { name: "Check Google and resolve" })).toBeEnabled();
+    expect(onAliasesChanged).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Leave unresolved" }));
+    expect(screen.queryByRole("region", { name: /Resolve the unknown group alias/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/The outcome remains unknown and was not resubmitted/)).toBeVisible();
   });
 
   it("ignores a late reconciliation result after switching group and clears busy", async () => {
