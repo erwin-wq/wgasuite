@@ -507,7 +507,7 @@ still reserves the address, and active WGASuite address claims from user creatio
 rename, user aliases or another group's alias change. Remove accepts only a current editable alias.
 
 Each preview issues a five-minute, digest-only, single-use confirmation stored in
-`google_workspace_group_alias_confirmations` (revision `0029`). It binds the actor, the exact bearer
+`google_workspace_group_alias_confirmations` (revision `0030`). It binds the actor, the exact bearer
 session, organization, customer, connector ID and `connection_config_revision`, verified Google
 customer, immutable group ID, expected primary address, the alias and a fingerprint of the alias
 state. One active claim is allowed per group; PostgreSQL advisory locks serialize previews per

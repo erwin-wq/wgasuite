@@ -1,7 +1,7 @@
 """add guarded Google group alias confirmations
 
-Revision ID: 0029_group_alias_lifecycle
-Revises: 0028_user_password_lifecycle
+Revision ID: 0030_group_alias_lifecycle
+Revises: 0029_google_group_member_role
 """
 
 from collections.abc import Sequence
@@ -10,8 +10,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0029_group_alias_lifecycle"
-down_revision: str | None = "0028_user_password_lifecycle"
+revision: str = "0030_group_alias_lifecycle"
+down_revision: str | None = "0029_google_group_member_role"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -78,7 +78,7 @@ def downgrade() -> None:
     evidence_count = bind.execute(sa.text(f"SELECT count(*) FROM {TABLE}")).scalar_one()
     if evidence_count:
         raise RuntimeError(
-            "Downgrade blocked: retain guarded group-alias evidence before removing revision 0029."
+            "Downgrade blocked: retain guarded group-alias evidence before removing revision 0030."
         )
     for column in (
         "alias_key",

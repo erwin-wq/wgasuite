@@ -20,19 +20,22 @@
 - Scope decision: reads keep `admin.directory.group.readonly`; alias writes request the broader
   `admin.directory.group` scope alone. The tenant's domain-wide delegation grant must be
   extended by the owner before live use.
-- Migration: additive revision `0029_group_alias_lifecycle` (down revision
-  `0028_user_password_lifecycle`) creates `google_workspace_group_alias_confirmations`; downgrade
-  refuses to drop a non-empty table. Renumber if a parallel branch takes `0029` first.
+- Migration: additive revision `0030_group_alias_lifecycle` (down revision
+  `0029_google_group_member_role` from GW-007.1) creates `google_workspace_group_alias_confirmations`;
+  downgrade refuses to drop a non-empty table. Originally numbered `0029`; renumbered to `0030`
+  after merging GW-007.1 (#78), which took `0029` first.
 - Shared code: address-normalization, eligible-domain and deleted-user checks were extracted to
   `google_workspace_address_claims.py`; user aliases delegate to it without behavior change.
-- Validation: `make backend-checks` passed (816 passed, 14 opt-in PostgreSQL skips, 709-capability
-  parity valid); 14 PostgreSQL-only tests passed against disposable PostgreSQL 16; revision 0029
-  passed `upgrade head -> downgrade -1 -> upgrade head` on a fresh disposable database. ESLint,
-  TypeScript, 276 frontend unit tests and the production build passed; Playwright passed 76 tests
-  with 20 intentional skips, including axe checks on the group alias panel and dialog.
+- Validation (after merging GW-007.1 and renumbering): `make backend-checks` passed (848 passed,
+  16 opt-in PostgreSQL skips, 709-capability parity valid); 16 PostgreSQL-only tests passed against
+  disposable PostgreSQL 16; on a fresh disposable database `upgrade head -> downgrade -1 -> upgrade
+  head` and `downgrade 0028_user_password_lifecycle -> upgrade head` both passed across 0029 and
+  0030 with a single head. ESLint, TypeScript, 282 frontend unit tests and the production build
+  passed; Playwright passed 80 tests with 22 intentional skips, including axe checks on the group
+  alias panel and dialog.
 - Known limits: user creation, rename and user-alias previews do not yet check pending group
   alias claims (Google conflict responses remain authoritative); synthetic cleanup tooling does
   not cover the new table.
 - Live boundary: mocked writes only; no Google Workspace write was performed or authorized.
-- Next action: owner decision on the `admin.directory.group` delegation grant, merge after
-  GW-007 with migration renumbering if needed, then complete DIR-002.1 in Asana.
+- Next action: owner decision on the `admin.directory.group` delegation grant, merge (GW-007.1
+  already merged and migration renumbered to 0030), then complete DIR-002.1 in Asana.
