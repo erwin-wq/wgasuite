@@ -228,6 +228,37 @@ describe("UserPasswordManagement", () => {
     expect(executeGoogleWorkspaceUserPasswordReset).not.toHaveBeenCalled();
   });
 
+  it("never carries a typed confirmation into a replacement preview after a failed submission", async () => {
+    const user = userEvent.setup();
+    const settingPreview = {
+      ...resetPreview,
+      operation: "password_change_required" as const,
+      typed_confirmation: target.primary_email
+    };
+    vi.mocked(previewGoogleWorkspaceUserPassword).mockResolvedValue(settingPreview);
+    vi.mocked(executeGoogleWorkspaceUserPasswordSetting).mockRejectedValue(
+      new ApiError("The target changed after preview.", 409, "google_user_password_state_changed")
+    );
+    renderManagement();
+
+    await user.click(screen.getByRole("button", { name: "Change next-login setting" }));
+    await user.selectOptions(screen.getByLabelText("Approved reason"), "security_policy");
+    await user.type(screen.getByLabelText("Your WGASuite password"), "local-password");
+    await user.click(screen.getByRole("button", { name: "Reauthenticate and review" }));
+    await screen.findByText("One no-retry submission");
+    await user.type(screen.getByLabelText(`Type “${target.primary_email}” to confirm`), target.primary_email);
+    await user.click(screen.getByRole("button", { name: "Confirm and submit once" }));
+    await screen.findByRole("button", { name: "Reauthenticate and review" });
+
+    await user.type(screen.getByLabelText("Your WGASuite password"), "local-password");
+    await user.click(screen.getByRole("button", { name: "Reauthenticate and review" }));
+    await screen.findByText("One no-retry submission");
+
+    expect(screen.getByLabelText(`Type “${target.primary_email}” to confirm`)).toHaveValue("");
+    expect(screen.getByRole("button", { name: "Confirm and submit once" })).toBeDisabled();
+    expect(executeGoogleWorkspaceUserPasswordSetting).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps an ambiguous reset unknown and requires an explicit non-success disposition", async () => {
     const user = userEvent.setup();
     vi.mocked(executeGoogleWorkspaceUserPasswordReset).mockRejectedValue(

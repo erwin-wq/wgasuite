@@ -55,3 +55,18 @@
 - Live boundary: no Google Workspace write was performed or authorized.
 - Next action: publish through the protected PR, then complete DIR-001.3 in Asana; keep DIR-001,
   GW-006, AUTH-001, HARD-001, MT-001 and the Administration release gate open.
+- Post-release fixes (branch `fix/password-lifecycle-runtime`, from `342fcbd`): the password routes
+  passed the sensitive-looking audit key `password_operation` to the fail-closed mutation metadata
+  validator, so every password route returned HTTP 500 (on reset/change-required after the Google
+  write). The key is now `operation`, and route-level tests cover success and failure of all six
+  endpoints plus a static guard over every router `mutation_audit_metadata` key. Also fixed:
+  orphaned `executing` password confirmations are moved to `unknown` and the reconcile finalize
+  result is checked; password errors use the shared Directory HTTP mapping (429/503/504/409);
+  reconcile/resolve-unknown failures are audited; all API error responses carry
+  `Cache-Control: no-store`; profile/rename reconcile is scoped to its own operations; the
+  password preview keeps the session on a 401 reauthentication response; and the typed
+  confirmation is cleared whenever a preview is discarded or replaced. No migration; mocks only.
+  The reported `release-gate.spec.ts:152` timeout (one occurrence, default port 4174 in the shared
+  checkout during a concurrent isolated Docker smoke build) did not reproduce in repeated desktop
+  runs under CPU stress, randomized API latency, 20x browser CPU throttling or a cold Vite cache;
+  the spec was left unchanged rather than adding speculative waits.

@@ -86,7 +86,14 @@ success. Any later reset requires a new authorization, reauthentication and conf
 
 For the independent next-login setting, bounded read-only lookup may show the requested flag. Such
 evidence is labelled `observed_unattributed`: it proves the observed state, not that the uncertain
-WGASuite request caused it.
+WGASuite request caused it. The confirmation is finalized atomically; if another request already
+finalized it, the result stays `unknown` instead of claiming the observation.
+
+A confirmation left in `executing` (for example after a worker stopped mid-request) is moved to
+`unknown` by reconciliation, so it can be reconciled or acknowledged instead of blocking the target
+user in every guarded workflow. Reconciliation and acknowledgement failures are audited like other
+password events, and every password error response (like every API error response) is sent with
+`Cache-Control: no-store`.
 
 ## Deliberate exclusions
 
