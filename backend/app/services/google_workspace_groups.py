@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hmac
 import logging
 import time
 from collections.abc import Callable, Sequence
@@ -26,6 +27,7 @@ from app.connectors.google_workspace_errors import (
 from app.models import (
     ConnectorConfig,
     GoogleWorkspaceGroupMembershipConfirmation,
+    Organization,
     User,
 )
 from app.services.google_workspace_mutation_safety import (
@@ -128,6 +130,13 @@ class GroupMembershipReconciliationResult:
     attempts: int
     correlation_id: str
     message: str
+
+
+@dataclass(frozen=True)
+class _LocalBinding:
+    customer_id: UUID | None
+    connector_config_id: UUID
+    connector_config_revision: int
 
 
 class GroupMembershipMutationAmbiguousError(GoogleWorkspaceError):
@@ -271,7 +280,11 @@ class GoogleWorkspaceGroupsService:
         operation: GroupMembershipOperation,
         group_email: str,
         member_email: str,
+        session_binding: str,
     ) -> GroupMembershipChangePreview:
+        # CORE-003 binding: snapshot the connector configuration before any Google read, so a
+        # reconfiguration during or after the preview invalidates the approval at execution.
+        binding = self._local_binding(organization_id)
         group, member = self._resolve_change_identities(
             actor, organization_id, group_email, member_email, operation=operation
         )
@@ -315,16 +328,13 @@ class GoogleWorkspaceGroupsService:
                 member_primary_email=member.primary_email,
                 token_digest=grant.token_digest,
                 expires_at=grant.expires_at,
+                **self._binding_values(binding, member, session_binding),
             )
             self.db.add(confirmation)
         else:
-            confirmation.actor_user_id = actor.id
-            confirmation.group_primary_email = group.primary_email
-            confirmation.member_primary_email = member.primary_email
-            confirmation.token_digest = grant.token_digest
-            confirmation.status = "pending"
-            confirmation.expires_at = grant.expires_at
-            confirmation.consumed_at = None
+            self._rebind_confirmation(
+                confirmation, actor, group, member, grant, binding, session_binding
+            )
         try:
             self.db.commit()
         except IntegrityError:
@@ -334,13 +344,9 @@ class GoogleWorkspaceGroupsService:
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED
                 ) from None
-            confirmation.actor_user_id = actor.id
-            confirmation.group_primary_email = group.primary_email
-            confirmation.member_primary_email = member.primary_email
-            confirmation.token_digest = grant.token_digest
-            confirmation.status = "pending"
-            confirmation.expires_at = grant.expires_at
-            confirmation.consumed_at = None
+            self._rebind_confirmation(
+                confirmation, actor, group, member, grant, binding, session_binding
+            )
             self.db.commit()
         existing_role: Literal["MEMBER", "MANAGER", "OWNER"] = "MEMBER"
         if existing is not None and existing.role in {"MEMBER", "MANAGER", "OWNER"}:
@@ -367,6 +373,7 @@ class GoogleWorkspaceGroupsService:
         organization_id: UUID,
         operation: GroupMembershipOperation,
         confirmation_token: str,
+        session_binding: str,
     ) -> GroupMembershipMutationResult:
         digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
@@ -385,6 +392,9 @@ class GoogleWorkspaceGroupsService:
             confirmation.status = "expired"
             self.db.commit()
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_EXPIRED)
+        # Local bindings first: no Google request (read or write) for an approval issued under
+        # another connector configuration or bearer session, or for a legacy unbound row.
+        self._validate_local_binding(confirmation, organization_id, session_binding)
         group, member = self._resolve_change_identities(
             actor,
             organization_id,
@@ -395,6 +405,7 @@ class GoogleWorkspaceGroupsService:
         if (
             group.id != confirmation.group_google_id
             or member.id != confirmation.member_google_id
+            or member.customer_id != confirmation.google_customer_id
             or group.primary_email.casefold() != confirmation.group_primary_email.casefold()
             or member.primary_email.casefold() != confirmation.member_primary_email.casefold()
         ):
@@ -429,6 +440,9 @@ class GoogleWorkspaceGroupsService:
             confirmation.status = "rejected"
             self.db.commit()
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED)
+        # Fresh re-read in the consuming transaction: a reconfiguration committed while the
+        # Directory reads above were running must still invalidate the approval.
+        self._validate_local_binding(confirmation, organization_id, session_binding)
         if not consume_confirmation(
             self.db,
             GoogleWorkspaceGroupMembershipConfirmation,
@@ -464,6 +478,94 @@ class GoogleWorkspaceGroupsService:
                 else f"{member.primary_email} was removed from {group.primary_email}."
             ),
         )
+
+    def _local_binding(self, organization_id: UUID) -> _LocalBinding:
+        """Read the bound local state fresh from the database (never the identity map)."""
+
+        connector = self.db.execute(
+            select(ConnectorConfig.id, ConnectorConfig.connection_config_revision).where(
+                ConnectorConfig.organization_id == organization_id,
+                ConnectorConfig.connector_type == "google_workspace",
+            )
+        ).first()
+        if connector is None:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED)
+        customer_id = self.db.scalar(
+            select(Organization.customer_id).where(Organization.id == organization_id)
+        )
+        return _LocalBinding(
+            customer_id=customer_id,
+            connector_config_id=connector.id,
+            connector_config_revision=connector.connection_config_revision,
+        )
+
+    @staticmethod
+    def _binding_values(
+        binding: _LocalBinding,
+        member: GoogleWorkspaceUserLookupResult,
+        session_binding: str,
+    ) -> dict[str, Any]:
+        if not session_binding:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID)
+        return {
+            "customer_id": binding.customer_id,
+            "connector_config_id": binding.connector_config_id,
+            "connector_config_revision": binding.connector_config_revision,
+            "google_customer_id": member.customer_id,
+            "session_binding_digest": session_binding,
+        }
+
+    def _rebind_confirmation(
+        self,
+        confirmation: GoogleWorkspaceGroupMembershipConfirmation,
+        actor: User,
+        group: GoogleWorkspaceGroup,
+        member: GoogleWorkspaceUserLookupResult,
+        grant: Any,
+        binding: _LocalBinding,
+        session_binding: str,
+    ) -> None:
+        confirmation.actor_user_id = actor.id
+        confirmation.group_primary_email = group.primary_email
+        confirmation.member_primary_email = member.primary_email
+        confirmation.token_digest = grant.token_digest
+        confirmation.status = "pending"
+        confirmation.expires_at = grant.expires_at
+        confirmation.consumed_at = None
+        for key, value in self._binding_values(binding, member, session_binding).items():
+            setattr(confirmation, key, value)
+
+    def _validate_local_binding(
+        self,
+        confirmation: GoogleWorkspaceGroupMembershipConfirmation,
+        organization_id: UUID,
+        session_binding: str,
+    ) -> None:
+        """Reject an add/remove approval whose connector, tenant or session binding differs.
+
+        A legacy row issued before CORE-003 binding (NULL connector or session columns) is
+        never executed unbound: it is rejected like any other binding mismatch.
+        """
+
+        try:
+            current = self._local_binding(organization_id)
+        except GoogleWorkspaceError:
+            current = None
+        bound_session = confirmation.session_binding_digest
+        if (
+            current is None
+            or confirmation.connector_config_id is None
+            or confirmation.connector_config_revision is None
+            or not bound_session
+            or not session_binding
+            or current.connector_config_id != confirmation.connector_config_id
+            or current.connector_config_revision != confirmation.connector_config_revision
+            or current.customer_id != confirmation.customer_id
+            or not hmac.compare_digest(bound_session, session_binding)
+        ):
+            confirmation.status = "rejected"
+            self.db.commit()
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID)
 
     def _verified_customer_id(self, actor: User, organization_id: UUID) -> str:
         connector = self.db.scalar(
@@ -935,6 +1037,26 @@ class GoogleWorkspaceGroupReconciliationService:
                 confirmation.id,
                 0,
             )
+        if confirmation.connector_config_id is not None:
+            # Read-only, so the bearer session is not required to match (a re-login must still
+            # be able to observe an unknown outcome), but an observation through a reconfigured
+            # connector would not describe the approved change. Legacy unbound rows keep the
+            # previous identity-only check; the write itself is never repeated.
+            try:
+                current = self.groups_service._local_binding(organization_id)
+            except GoogleWorkspaceError:
+                current = None
+            if (
+                current is None
+                or current.connector_config_id != confirmation.connector_config_id
+                or current.connector_config_revision != confirmation.connector_config_revision
+                or current.customer_id != confirmation.customer_id
+            ):
+                raise GroupMembershipReconciliationError(
+                    GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID,
+                    confirmation.id,
+                    0,
+                )
         group, member = self.groups_service._resolve_change_identities(
             actor,
             organization_id,
