@@ -1313,9 +1313,11 @@ def _tenant_removal_error(error: TenantRemovalError) -> HTTPException:
 def create_workspace_tenant_removal_plan(
     tenant_id: UUID,
     payload: WorkspaceTenantRemovalPlanRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentPlatformAdmin,
 ) -> WorkspaceTenantRemovalPlanRead:
+    no_store(response)
     try:
         return WorkspaceTenantRemovalService(db).create_plan(
             current_user, tenant_id, payload.variant, payload.backup_readiness
@@ -1347,9 +1349,11 @@ def get_active_workspace_tenant_removal_plan(
 )
 def reauthenticate_workspace_tenant_removal(
     payload: WorkspaceTenantReauthenticateRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentPlatformAdmin,
 ) -> WorkspaceTenantReauthenticateRead:
+    no_store(response)
     try:
         return WorkspaceTenantRemovalService(db).reauthenticate(current_user, payload.password)
     except TenantRemovalError as error:
@@ -1364,9 +1368,11 @@ def reauthenticate_workspace_tenant_removal(
 def approve_workspace_tenant_removal(
     plan_id: UUID,
     payload: WorkspaceTenantRemovalApprovalRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentPlatformAdmin,
 ) -> WorkspaceTenantRemovalApprovalRead:
+    no_store(response)
     try:
         return WorkspaceTenantRemovalService(db).approve(
             current_user,
@@ -1387,9 +1393,11 @@ def approve_workspace_tenant_removal(
 def execute_workspace_tenant_removal(
     plan_id: UUID,
     payload: WorkspaceTenantRemovalExecuteRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentPlatformAdmin,
 ) -> WorkspaceTenantRemovalReceiptRead:
+    no_store(response)
     try:
         return WorkspaceTenantRemovalService(db).execute(
             current_user,
@@ -3509,10 +3517,12 @@ def require_orgunit_admin(
 def preview_google_workspace_organizational_unit_creation(
     organization_id: UUID,
     payload: OrganizationalUnitCreatePreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
     session_binding: CurrentSessionBinding,
 ) -> OrganizationalUnitCreatePreviewRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.orgunit.create_previewed"
     require_orgunit_admin(
@@ -3573,10 +3583,12 @@ def preview_google_workspace_organizational_unit_creation(
 def create_google_workspace_organizational_unit(
     organization_id: UUID,
     payload: OrganizationalUnitCreateRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
     session_binding: CurrentSessionBinding,
 ) -> OrganizationalUnitCreateRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.orgunit.created"
     require_orgunit_admin(
@@ -3644,9 +3656,11 @@ def create_google_workspace_organizational_unit(
 def reconcile_google_workspace_organizational_unit_creation(
     organization_id: UUID,
     payload: OrganizationalUnitCreateRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> OrganizationalUnitCreateReconciliationRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.orgunit.create_reconciled"
     require_orgunit_admin(
@@ -3717,10 +3731,12 @@ def reconcile_google_workspace_organizational_unit_creation(
 def preview_google_workspace_organizational_unit_description(
     organization_id: UUID,
     payload: OrganizationalUnitDescriptionPreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
     session_binding: CurrentSessionBinding,
 ) -> OrganizationalUnitDescriptionPreviewRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.orgunit.description_update_previewed"
     require_orgunit_admin(
@@ -3780,10 +3796,12 @@ def preview_google_workspace_organizational_unit_description(
 def update_google_workspace_organizational_unit_description(
     organization_id: UUID,
     payload: OrganizationalUnitDescriptionUpdateRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
     session_binding: CurrentSessionBinding,
 ) -> OrganizationalUnitDescriptionUpdateRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.orgunit.description_updated"
     require_orgunit_admin(
@@ -3853,9 +3871,11 @@ def update_google_workspace_organizational_unit_description(
 def reconcile_google_workspace_organizational_unit_description(
     organization_id: UUID,
     payload: OrganizationalUnitDescriptionUpdateRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> OrganizationalUnitDescriptionReconciliationRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.orgunit.description_update_reconciled"
     require_orgunit_admin(
@@ -4100,9 +4120,11 @@ def user_creation_http_error(
 def preview_google_workspace_user_creation(
     organization_id: UUID,
     payload: GoogleWorkspaceUserCreationPreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GoogleWorkspaceUserCreationPreviewRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.create_previewed"
     require_user_status_admin(
@@ -4157,9 +4179,11 @@ def preview_google_workspace_user_creation(
 def create_google_workspace_user(
     organization_id: UUID,
     payload: GoogleWorkspaceUserCreationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GoogleWorkspaceUserCreationRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.created"
     require_user_status_admin(
@@ -4222,9 +4246,11 @@ def create_google_workspace_user(
 def reconcile_google_workspace_user_creation(
     organization_id: UUID,
     payload: UserStatusMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GoogleWorkspaceUserCreationReconciliationRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.create_reconciled"
     require_user_status_admin(
@@ -4431,9 +4457,11 @@ def _preview_user_alias_change(
 def preview_google_workspace_user_alias_add(
     organization_id: UUID,
     payload: UserAliasPreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> UserAliasPreviewRead:
+    no_store(response)
     return _preview_user_alias_change(
         operation="add",
         organization_id=organization_id,
@@ -4451,9 +4479,11 @@ def preview_google_workspace_user_alias_add(
 def preview_google_workspace_user_alias_remove(
     organization_id: UUID,
     payload: UserAliasPreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> UserAliasPreviewRead:
+    no_store(response)
     return _preview_user_alias_change(
         operation="remove",
         organization_id=organization_id,
@@ -4529,9 +4559,11 @@ def _execute_user_alias_change(
 def add_google_workspace_user_alias(
     organization_id: UUID,
     payload: UserAliasMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> UserAliasMutationRead:
+    no_store(response)
     return _execute_user_alias_change(
         operation="add",
         organization_id=organization_id,
@@ -4549,9 +4581,11 @@ def add_google_workspace_user_alias(
 def remove_google_workspace_user_alias(
     organization_id: UUID,
     payload: UserAliasMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> UserAliasMutationRead:
+    no_store(response)
     return _execute_user_alias_change(
         operation="remove",
         organization_id=organization_id,
@@ -4569,9 +4603,11 @@ def remove_google_workspace_user_alias(
 def reconcile_google_workspace_user_alias(
     organization_id: UUID,
     payload: UserAliasReconciliationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> UserAliasReconciliationRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user_alias.reconciled"
     require_user_status_admin(
@@ -4919,10 +4955,12 @@ def remove_google_workspace_group_alias(
 def resolve_unknown_google_workspace_group_alias(
     organization_id: UUID,
     payload: GroupAliasUnknownResolutionRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GroupAliasReconciliationRead:
     """Customer-admin escape for an unresolved outcome whose token or window is gone."""
+    no_store(response)
 
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.group_alias.unknown_resolved"
@@ -4975,9 +5013,11 @@ def resolve_unknown_google_workspace_group_alias(
 def reconcile_google_workspace_group_alias(
     organization_id: UUID,
     payload: GroupAliasReconciliationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GroupAliasReconciliationRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.group_alias.reconciled"
     require_groups_admin(db=db, current_user=current_user, organization=organization, action=action)
@@ -5495,9 +5535,11 @@ def user_update_http_error(
 def preview_google_workspace_user_profile_update(
     organization_id: UUID,
     payload: GoogleWorkspaceUserProfilePreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GoogleWorkspaceUserProfilePreviewRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.profile_update_previewed"
     require_user_status_admin(
@@ -5546,9 +5588,11 @@ def preview_google_workspace_user_profile_update(
 def update_google_workspace_user_profile(
     organization_id: UUID,
     payload: GoogleWorkspaceUserProfileMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GoogleWorkspaceUserProfileMutationRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.profile_updated"
     require_user_status_admin(
@@ -5602,9 +5646,11 @@ def update_google_workspace_user_profile(
 def preview_google_workspace_user_rename(
     organization_id: UUID,
     payload: GoogleWorkspaceUserRenamePreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GoogleWorkspaceUserRenamePreviewRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.rename_previewed"
     require_user_status_admin(
@@ -5652,9 +5698,11 @@ def preview_google_workspace_user_rename(
 def rename_google_workspace_user(
     organization_id: UUID,
     payload: GoogleWorkspaceUserRenameRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GoogleWorkspaceUserRenameRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.renamed"
     require_user_status_admin(
@@ -5712,9 +5760,11 @@ def rename_google_workspace_user(
 def reconcile_google_workspace_user_update(
     organization_id: UUID,
     payload: GoogleWorkspaceUserUpdateReconciliationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GoogleWorkspaceUserUpdateReconciliationRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.update_reconciled"
     require_user_status_admin(
@@ -5889,9 +5939,11 @@ def preview_user_status_change(
 def preview_google_workspace_user_suspend(
     organization_id: UUID,
     payload: UserStatusPreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> UserStatusPreviewRead:
+    no_store(response)
     return preview_user_status_change(
         operation="suspend",
         organization_id=organization_id,
@@ -5909,9 +5961,11 @@ def preview_google_workspace_user_suspend(
 def preview_google_workspace_user_reactivate(
     organization_id: UUID,
     payload: UserStatusPreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> UserStatusPreviewRead:
+    no_store(response)
     return preview_user_status_change(
         operation="reactivate",
         organization_id=organization_id,
@@ -5992,9 +6046,11 @@ def execute_user_status_change(
 def suspend_google_workspace_user(
     organization_id: UUID,
     payload: UserStatusMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> UserStatusMutationRead:
+    no_store(response)
     return execute_user_status_change(
         operation="suspend",
         organization_id=organization_id,
@@ -6012,9 +6068,11 @@ def suspend_google_workspace_user(
 def reactivate_google_workspace_user(
     organization_id: UUID,
     payload: UserStatusMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> UserStatusMutationRead:
+    no_store(response)
     return execute_user_status_change(
         operation="reactivate",
         organization_id=organization_id,
@@ -6094,9 +6152,11 @@ def reconcile_user_status_change(
 def reconcile_google_workspace_user_suspend(
     organization_id: UUID,
     payload: UserStatusMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> UserStatusReconciliationRead:
+    no_store(response)
     return reconcile_user_status_change(
         operation="suspend",
         organization_id=organization_id,
@@ -6114,9 +6174,11 @@ def reconcile_google_workspace_user_suspend(
 def reconcile_google_workspace_user_reactivate(
     organization_id: UUID,
     payload: UserStatusMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> UserStatusReconciliationRead:
+    no_store(response)
     return reconcile_user_status_change(
         operation="reactivate",
         organization_id=organization_id,
@@ -6134,10 +6196,12 @@ def reconcile_google_workspace_user_reactivate(
 def preview_google_workspace_user_orgunit_move(
     organization_id: UUID,
     payload: UserOrgUnitMovePreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
     session_binding: CurrentSessionBinding,
 ) -> UserOrgUnitMovePreviewRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.orgunit_move_previewed"
     require_user_status_admin(
@@ -6190,10 +6254,12 @@ def preview_google_workspace_user_orgunit_move(
 def move_google_workspace_user_orgunit(
     organization_id: UUID,
     payload: UserOrgUnitMoveRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
     session_binding: CurrentSessionBinding,
 ) -> UserOrgUnitMoveRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.orgunit_moved"
     require_user_status_admin(
@@ -6258,9 +6324,11 @@ def move_google_workspace_user_orgunit(
 def reconcile_google_workspace_user_orgunit_move(
     organization_id: UUID,
     payload: UserOrgUnitMoveRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> UserOrgUnitMoveReconciliationRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.user.orgunit_move_reconciled"
     require_user_status_admin(
@@ -6476,9 +6544,11 @@ def preview_gmail_delegate_change(
 def preview_google_workspace_gmail_delegate_create(
     organization_id: UUID,
     payload: GmailDelegateChangePreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GmailDelegateChangePreviewRead:
+    no_store(response)
     return preview_gmail_delegate_change(
         operation="create",
         organization_id=organization_id,
@@ -6496,9 +6566,11 @@ def preview_google_workspace_gmail_delegate_create(
 def preview_google_workspace_gmail_delegate_remove(
     organization_id: UUID,
     payload: GmailDelegateChangePreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GmailDelegateChangePreviewRead:
+    no_store(response)
     return preview_gmail_delegate_change(
         operation="remove",
         organization_id=organization_id,
@@ -6583,9 +6655,11 @@ def execute_gmail_delegate_change(
 def create_google_workspace_gmail_delegate(
     organization_id: UUID,
     payload: GmailDelegateMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GmailDelegateMutationRead:
+    no_store(response)
     return execute_gmail_delegate_change(
         operation="create",
         organization_id=organization_id,
@@ -6603,9 +6677,11 @@ def create_google_workspace_gmail_delegate(
 def remove_google_workspace_gmail_delegate(
     organization_id: UUID,
     payload: GmailDelegateMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GmailDelegateMutationRead:
+    no_store(response)
     return execute_gmail_delegate_change(
         operation="remove",
         organization_id=organization_id,
@@ -6693,9 +6769,11 @@ def reconcile_gmail_delegate_change(
 def reconcile_google_workspace_gmail_delegate_create(
     organization_id: UUID,
     payload: GmailDelegateMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GmailDelegateReconciliationRead:
+    no_store(response)
     return reconcile_gmail_delegate_change(
         operation="create",
         organization_id=organization_id,
@@ -6713,9 +6791,11 @@ def reconcile_google_workspace_gmail_delegate_create(
 def reconcile_google_workspace_gmail_delegate_remove(
     organization_id: UUID,
     payload: GmailDelegateMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GmailDelegateReconciliationRead:
+    no_store(response)
     return reconcile_gmail_delegate_change(
         operation="remove",
         organization_id=organization_id,
@@ -7126,10 +7206,12 @@ def preview_group_membership_change(
 def preview_google_workspace_group_member_add(
     organization_id: UUID,
     payload: GroupMembershipPreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
     session_binding: CurrentSessionBinding,
 ) -> GroupMembershipPreviewRead:
+    no_store(response)
     return preview_group_membership_change(
         operation="add",
         organization_id=organization_id,
@@ -7148,10 +7230,12 @@ def preview_google_workspace_group_member_add(
 def preview_google_workspace_group_member_remove(
     organization_id: UUID,
     payload: GroupMembershipPreviewRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
     session_binding: CurrentSessionBinding,
 ) -> GroupMembershipPreviewRead:
+    no_store(response)
     return preview_group_membership_change(
         operation="remove",
         organization_id=organization_id,
@@ -7234,10 +7318,12 @@ def execute_group_membership_change(
 def add_google_workspace_group_member(
     organization_id: UUID,
     payload: GroupMembershipMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
     session_binding: CurrentSessionBinding,
 ) -> GroupMembershipMutationRead:
+    no_store(response)
     return execute_group_membership_change(
         operation="add",
         organization_id=organization_id,
@@ -7256,10 +7342,12 @@ def add_google_workspace_group_member(
 def remove_google_workspace_group_member(
     organization_id: UUID,
     payload: GroupMembershipMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
     session_binding: CurrentSessionBinding,
 ) -> GroupMembershipMutationRead:
+    no_store(response)
     return execute_group_membership_change(
         operation="remove",
         organization_id=organization_id,
@@ -7338,9 +7426,11 @@ def reconcile_group_membership_change(
 def reconcile_google_workspace_group_member_add(
     organization_id: UUID,
     payload: GroupMembershipMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GroupMembershipReconciliationRead:
+    no_store(response)
     return reconcile_group_membership_change(
         operation="add",
         organization_id=organization_id,
@@ -7358,9 +7448,11 @@ def reconcile_google_workspace_group_member_add(
 def reconcile_google_workspace_group_member_remove(
     organization_id: UUID,
     payload: GroupMembershipMutationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GroupMembershipReconciliationRead:
+    no_store(response)
     return reconcile_group_membership_change(
         operation="remove",
         organization_id=organization_id,
@@ -7572,9 +7664,11 @@ def change_google_workspace_group_member_role(
 def reconcile_google_workspace_group_member_role(
     organization_id: UUID,
     payload: GroupMemberRoleReconciliationRequest,
+    response: Response,
     db: DbSession,
     current_user: CurrentUser,
 ) -> GroupMemberRoleReconciliationRead:
+    no_store(response)
     organization = get_organization_or_404(db, organization_id)
     action = "google_workspace.group_member_role.reconciled"
     require_groups_admin(db=db, current_user=current_user, organization=organization, action=action)

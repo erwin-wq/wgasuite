@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -26,6 +26,7 @@ from app.models import (
 from app.services.google_workspace_group_member_role import (
     GoogleWorkspaceGroupMemberRoleService,
     GroupMemberRoleAmbiguousError,
+    GroupMemberRoleReconciliationError,
 )
 from app.services.google_workspace_groups import GoogleWorkspaceGroupsService
 from tests.conftest import DEMO_PASSWORD
@@ -1066,3 +1067,68 @@ def test_reconcile_authorizes_before_returning_reconciled_state(db_session: Sess
         with pytest.raises(GoogleWorkspaceError) as denied:
             setup.service.reconcile(**reconcile_kwargs)
     assert denied.value.code == GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED
+
+
+def _unknown_role_change(db: Session) -> tuple[Setup, str]:
+    write = FakeDirectoryClient(TimeoutError("private timeout"))
+    setup = setup_service(
+        db,
+        [*resolution(member_response()), *resolution(member_response()), write],
+    )
+    previewed = preview(setup, "MANAGER")
+    with pytest.raises(GroupMemberRoleAmbiguousError):
+        execute(setup, previewed.confirmation_token, "MANAGER")
+    assert only_confirmation(db).status == "unknown"
+    return setup, previewed.confirmation_token
+
+
+def _reconcile(setup: Setup, token: str):
+    return setup.service.reconcile(
+        actor=setup.actor,
+        organization_id=setup.organization_id,
+        confirmation_token=token,
+        target_role="MANAGER",
+    )
+
+
+def test_reconcile_rejects_reconfigured_connector_and_recovers_once_restored(
+    db_session: Session,
+) -> None:
+    setup, token = _unknown_role_change(db_session)
+    setup.connector.connection_config_revision += 1
+    db_session.commit()
+    calls_before = len(setup.factory.calls)
+
+    with pytest.raises(GroupMemberRoleReconciliationError) as raised:
+        _reconcile(setup, token)
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID
+    assert raised.value.attempts == 0
+    assert len(setup.factory.calls) == calls_before
+    assert only_confirmation(db_session).status == "unknown"
+
+    # Restoring the bound revision makes the read-only observation available again; the
+    # reconcile path carries no session binding, so a re-login can still resolve the outcome.
+    setup.connector.connection_config_revision -= 1
+    db_session.commit()
+    setup.factory.clients = [group_resolution_client(), members(member_response(role="MANAGER"))]
+
+    result = _reconcile(setup, token)
+
+    assert result.status == "verified"
+    assert len(write_calls(setup)) == 1
+    assert only_confirmation(db_session).status == "reconciled"
+
+
+def test_reconcile_rejects_replaced_connector_without_google_reads(db_session: Session) -> None:
+    setup, token = _unknown_role_change(db_session)
+    only_confirmation(db_session).connector_config_id = uuid4()
+    db_session.commit()
+    calls_before = len(setup.factory.calls)
+
+    with pytest.raises(GroupMemberRoleReconciliationError) as raised:
+        _reconcile(setup, token)
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID
+    assert len(setup.factory.calls) == calls_before
+    assert only_confirmation(db_session).status == "unknown"

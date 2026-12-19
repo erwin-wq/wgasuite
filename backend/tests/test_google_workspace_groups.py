@@ -1039,3 +1039,52 @@ def test_member_add_api_binds_the_bearer_session(
     assert write_client.calls == []
     db_session.refresh(confirmation)
     assert confirmation.status == "rejected"
+
+
+NO_STORE = "no-store, max-age=0"
+
+
+@pytest.mark.parametrize("operation", ["add", "remove"])
+def test_member_change_preview_and_execute_responses_are_no_store(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    db_session: Session,
+    operation: str,
+) -> None:
+    current = [] if operation == "add" else [member_response()]
+    write_client = FakeDirectoryClient(member_response() if operation == "add" else {})
+    service, _factory, organization_id, _actor = groups_service(
+        db_session,
+        [
+            group_resolution_client(),
+            FakeDirectoryClient({"members": current}),
+            group_resolution_client(),
+            FakeDirectoryClient({"members": current}),
+            write_client,
+        ],
+    )
+    base = f"/api/v1/organizations/{organization_id}/google-workspace/groups/members/{operation}"
+
+    with patch(
+        "app.api.v1.router.GoogleWorkspaceGroupsService.from_settings",
+        return_value=service,
+    ):
+        previewed = client.post(
+            f"{base}/preview",
+            headers=auth_headers,
+            json={"group_email": "team@primary.example", "member_email": "person@primary.example"},
+        )
+        assert previewed.status_code == 200, previewed.text
+        assert previewed.json()["confirmation_token"]
+        assert previewed.headers["cache-control"] == NO_STORE
+        assert previewed.headers["pragma"] == "no-cache"
+
+        executed = client.post(
+            base,
+            headers=auth_headers,
+            json={"confirmation_token": previewed.json()["confirmation_token"]},
+        )
+
+    assert executed.status_code in {200, 201}, executed.text
+    assert executed.headers["cache-control"] == NO_STORE
+    assert len(write_client.calls) == 1
