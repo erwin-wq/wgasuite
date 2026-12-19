@@ -37409,7 +37409,7 @@
         "evidence_refs": [
           "wgasuite.dir0036.task"
         ],
-        "limitations": "Composed, on-demand count for one selected OU (DIR-003.6): direct and subtree user counts from bounded, no-retry users.list pages with an always-quoted orgUnitPath query (subtree semantics) and client-side direct filtering; counts beyond the 20 x 500-user page budget are reported as an explicit incomplete lower bound. Also child/descendant OU counts and OU-scoped admin role assignments on the OU and its ancestors. Counts and IDs only; no user list is returned or persisted. One OU at a time, not a tenant-wide per-OU table; no CSV. Mocked automated evidence only; live acceptance not performed."
+        "limitations": "Composed, on-demand count for one selected OU (DIR-003.6): direct and subtree user counts from bounded, no-retry users.list pages with an always-quoted orgUnitPath query (subtree semantics) and client-side direct filtering; counts beyond the 20 x 500-user page budget are reported as an explicit incomplete lower bound. Also child/descendant OU counts and OU-scoped admin role assignments on the OU and its ancestors. Counts and IDs only; no user list is returned or persisted. One OU at a time, not a tenant-wide per-OU table; no CSV. Mocked automated evidence only; live acceptance not performed. Owner-run live read-only acceptance on 2026-12-19: user and OU counts for / and /WGASuite-Create-QA matched the Admin Console user list; OU-scoped admin coverage was not independently cross-checked."
       },
       "roadmap": {
         "epic": "DIR-003",
@@ -37418,7 +37418,7 @@
       },
       "verification": {
         "automated_tests": true,
-        "live_google": false,
+        "live_google": true,
         "evidence_refs": [
           "wgasuite.dir0036.task"
         ]
@@ -49152,7 +49152,7 @@
           "wgasuite.lic0011.task",
           "google.licensing.products"
         ],
-        "limitations": "Read-only per-user lookup by immutable user ID: one licenseAssignments.get per SKU of WGASuite's bounded catalogue (20 products, 70 SKUs), with not-available products skipped and an explicit incomplete state over budget. Requires the apps.licensing DWD grant, which has no read-only variant; WGASuite issues reads only. No bulk/CSV selectors. Automated evidence uses mocked Google clients and does not establish live acceptance."
+        "limitations": "Read-only per-user lookup by immutable user ID: one licenseAssignments.get per SKU of WGASuite's bounded catalogue (20 products, 70 SKUs), with not-available products skipped and an explicit incomplete state over budget. Requires the apps.licensing DWD grant, which has no read-only variant; WGASuite issues reads only. No bulk/CSV selectors. Owner-run live read-only acceptance on 2026-12-19 matched Admin Console Billing (2 Business Starter assignments) and a per-user lookup."
       },
       "roadmap": {
         "epic": "LIC-001",
@@ -49161,7 +49161,7 @@
       },
       "verification": {
         "automated_tests": true,
-        "live_google": false,
+        "live_google": true,
         "evidence_refs": [
           "wgasuite.lic0011.task"
         ]
@@ -49219,7 +49219,7 @@
           "wgasuite.lic0011.task",
           "google.licensing.products"
         ],
-        "limitations": "Aggregate per-product/SKU counts for the bounded catalogue instead of GAM's per-user license listing; per-user detail is available for one user at a time. Requires the apps.licensing DWD grant (no read-only variant); reads only. Automated evidence uses mocked Google clients and does not establish live acceptance."
+        "limitations": "Aggregate per-product/SKU counts for the bounded catalogue instead of GAM's per-user license listing; per-user detail is available for one user at a time. Requires the apps.licensing DWD grant (no read-only variant); reads only. Owner-run live read-only acceptance on 2026-12-19 matched Admin Console Billing (2 Business Starter assignments) and a per-user lookup."
       },
       "roadmap": {
         "epic": "LIC-001",
@@ -49228,7 +49228,7 @@
       },
       "verification": {
         "automated_tests": true,
-        "live_google": false,
+        "live_google": true,
         "evidence_refs": [
           "wgasuite.lic0011.task"
         ]
@@ -49286,7 +49286,7 @@
           "wgasuite.lic0011.task",
           "google.licensing.products"
         ],
-        "limitations": "Tenant summary pages listForProduct per catalogued product and returns per-SKU assignment counts only (no per-user rows), with not-available and incomplete-over-budget states. Requires the apps.licensing DWD grant (no read-only variant); reads only. Automated evidence uses mocked Google clients and does not establish live acceptance."
+        "limitations": "Tenant summary pages listForProduct per catalogued product and returns per-SKU assignment counts only (no per-user rows), with not-available and incomplete-over-budget states. Requires the apps.licensing DWD grant (no read-only variant); reads only. Owner-run live read-only acceptance on 2026-12-19 matched Admin Console Billing (2 Business Starter assignments) and a per-user lookup."
       },
       "roadmap": {
         "epic": "LIC-001",
@@ -49295,7 +49295,7 @@
       },
       "verification": {
         "automated_tests": true,
-        "live_google": false,
+        "live_google": true,
         "evidence_refs": [
           "wgasuite.lic0011.task"
         ]

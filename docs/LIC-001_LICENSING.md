@@ -1,7 +1,7 @@
 # LIC-001 — Google Workspace licensing
 
 Status (2026-12-19): **LIC-001.1 read-only license inventory implemented and covered by automated
-tests with mocked Google clients. Not live verified.** No WGASuite code assigns, changes or removes
+tests with mocked Google clients, and live read-only verified by the owner on 2026-12-19 (see §6).** No WGASuite code assigns, changes or removes
 a license. LIC-001.2 (guarded single-user assign/reassign/remove) is designed below but not built.
 
 Asana: LIC-001 `1218820050773699` — "read-only SKU and assignment inventory first; safe
@@ -181,3 +181,12 @@ Follows `docs/MUTATION_SAFETY.md`. Bulk, CSV, selectors and SKU synchronization 
    panel. Record which catalogue IDs were observed live.
 
 Read-only acceptance performs no license write.
+
+**Result (2026-12-19):** steps 1–4 done. The summary reported 2 assignments of Google Workspace
+Business Starter (`Google-Apps` / `1010020027`) and 0 for the other catalogued products (all 20
+products readable), matching Admin console → Billing → Subscriptions ("2 assigned"). A per-user
+lookup returned Business Starter for a test user; one product was skipped as not available. Only
+`1010020027` was observed live; the other catalogue IDs remain unconfirmed. Observation: the
+per-user lookup issues one `licenseAssignments.get` per catalogued SKU and took roughly 30–40
+seconds; a faster lookup (e.g. `listForProduct` filtered client-side, or fewer SKUs per product)
+is a follow-up.
