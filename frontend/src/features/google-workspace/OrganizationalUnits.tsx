@@ -25,6 +25,7 @@ import type {
 import { DIRECTORY_ORGUNIT_READONLY_SCOPE } from "./scopes";
 import { OrganizationalUnitCreation } from "./OrganizationalUnitCreation";
 import { OrganizationalUnitDescription } from "./OrganizationalUnitDescription";
+import { OrganizationalUnitOccupancy } from "./OrganizationalUnitOccupancy";
 
 export { DIRECTORY_ORGUNIT_READONLY_SCOPE } from "./scopes";
 
@@ -463,6 +464,7 @@ export function OrganizationalUnits({
                     </ul>
                   ) : <p>No direct child units.</p>}
                 </section>
+                <OrganizationalUnitOccupancy organizationId={organizationId} unit={selectedUnit} />
                 <Alert variant="warning" title="Effective inherited policies are unknown.">
                   Google Directory does not expose the effective inherited policy configuration in this view.
                 </Alert>

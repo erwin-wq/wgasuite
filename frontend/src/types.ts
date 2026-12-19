@@ -801,6 +801,45 @@ export interface GoogleWorkspaceOrganizationalUnitHierarchy {
   total: number;
 }
 
+export interface GoogleWorkspaceOrganizationalUnitOccupancyUsers {
+  status: "complete" | "incomplete";
+  direct_user_count: number;
+  subtree_user_count: number;
+  excluded_user_count: number;
+  pages_read: number;
+  page_budget: number;
+  page_size: number;
+}
+
+export interface GoogleWorkspaceOrganizationalUnitScopedAssignment {
+  assignment_id: string;
+  role_id: string;
+  role_name: string | null;
+  is_super_admin_role: boolean;
+  assignee_type: string;
+  assigned_to: string;
+  org_unit_id: string;
+  org_unit_path: string;
+  inherited: boolean;
+}
+
+export interface GoogleWorkspaceOrganizationalUnitOccupancy {
+  org_unit_id: string;
+  name: string;
+  path: string;
+  child_org_unit_count: number;
+  descendant_org_unit_count: number;
+  users: GoogleWorkspaceOrganizationalUnitOccupancyUsers;
+  admin_coverage: {
+    status: "complete" | "unavailable";
+    unavailable_reason: string | null;
+    assignments: GoogleWorkspaceOrganizationalUnitScopedAssignment[];
+    customer_scope_assignment_count: number;
+    descendant_scope_assignment_count: number;
+  };
+  read_only: true;
+}
+
 export type GoogleWorkspaceDomainKind = "primary" | "secondary" | "domain";
 
 export interface GoogleWorkspaceDomain {

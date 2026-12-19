@@ -189,33 +189,12 @@ class GoogleWorkspaceAdminRoles:
         request_timeout_seconds: float | None = None,
     ) -> WorkspaceAdminRoleInventory:
         customer_id = self._verified_customer_id(actor, organization_id)
-        arguments: dict[str, Any] = {
-            "actor": actor,
-            "organization_id": organization_id,
-            "scopes": (DIRECTORY_ROLE_MANAGEMENT_READONLY_SCOPE,),
-        }
-        if request_timeout_seconds is not None:
-            arguments["request_timeout_seconds"] = request_timeout_seconds
-        client: Any | None = None
-        try:
-            client = self.client_factory.for_directory_role_management(**arguments)
-            raw_roles = self._paginate(
-                client.roles(), "items", customer_id, ROLE_FIELDS, max_results=100
-            )
-            raw_assignments = self._paginate(
-                client.roleAssignments(),
-                "items",
-                customer_id,
-                ASSIGNMENT_FIELDS,
-                max_results=200,
-            )
-            inventory = self._normalize(raw_roles, raw_assignments)
-        except GoogleWorkspaceError:
-            raise
-        except Exception as error:
-            raise map_google_api_error(error) from None
-        finally:
-            self._close_client(client)
+        inventory = self.list_inventory_for_verified_customer(
+            actor=actor,
+            organization_id=organization_id,
+            customer_id=customer_id,
+            request_timeout_seconds=request_timeout_seconds,
+        )
         return replace(
             inventory,
             assignments=self._with_org_unit_paths(
@@ -226,6 +205,40 @@ class GoogleWorkspaceAdminRoles:
                 request_timeout_seconds=request_timeout_seconds,
             ),
         )
+
+    def list_inventory_for_verified_customer(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        customer_id: str,
+        request_timeout_seconds: float | None = None,
+    ) -> WorkspaceAdminRoleInventory:
+        """Read roles and direct assignments for an already verified customer ID.
+
+        The caller must have verified ``customer_id`` for this organization. OU paths are not
+        resolved here, so no additional ``orgunits.list`` call is made.
+        """
+        client: Any | None = None
+        try:
+            client = self._role_client(actor, organization_id, request_timeout_seconds)
+            raw_roles = self._paginate(
+                client.roles(), "items", customer_id, ROLE_FIELDS, max_results=100
+            )
+            raw_assignments = self._paginate(
+                client.roleAssignments(),
+                "items",
+                customer_id,
+                ASSIGNMENT_FIELDS,
+                max_results=200,
+            )
+            return self._normalize(raw_roles, raw_assignments)
+        except GoogleWorkspaceError:
+            raise
+        except Exception as error:
+            raise map_google_api_error(error) from None
+        finally:
+            self._close_client(client)
 
     def list_privileges(
         self,

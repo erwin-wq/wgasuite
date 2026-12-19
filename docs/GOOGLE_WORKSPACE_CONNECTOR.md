@@ -435,6 +435,42 @@ Google customer ID, disable client retries and emit privacy-safe audit metadata.
 explicit about which actions are guarded writes. OU rename, reparent, deletion, device movement
 and bulk/CSV workflows remain future DIR-003 work.
 
+## Read-only OU occupancy and admin-coverage impact (DIR-003.6)
+
+The OU detail panel can load, on demand, how many users and OU-scoped administrator assignments
+one selected OU carries. No new scope or DWD grant is needed; each read uses its existing
+read-only scope set:
+
+```text
+POST:       /api/v1/organizations/{organization_id}/google-workspace/orgunits/occupancy
+Body:       {"org_unit_id":"<immutable Google OU ID>"}
+Methods:    orgunits.list (allIncludingParent)        admin.directory.orgunit.readonly
+            users.list (query=orgUnitPath='<path>',   admin.directory.user.readonly
+                        viewType=admin_view,
+                        fields=users(customerId,orgUnitPath),nextPageToken)
+            roles.list, roleAssignments.list          admin.directory.rolemanagement.readonly
+Retries:    0 on every call
+Budget:     users.list at most 20 pages x 500 users
+```
+
+- The OU is resolved by immutable ID in the validated hierarchy (an unknown ID is a 404 before any
+  user read); the path sent to Google always comes from that hierarchy, never from the caller.
+- Google's `orgUnitPath` search matches the OU and every descendant. The path is always wrapped in
+  single quotes with backslashes and single quotes escaped (`\\`, `\'`), so names with spaces or
+  quotes cannot end the value or add query clauses. Direct members are filtered client-side
+  (case-insensitive path comparison); users returned outside the subtree are not counted and are
+  reported as `excluded_user_count`. A user with a different `customerId` fails the read closed.
+- When the page budget is exhausted the result is `users.status = "incomplete"` and the counts are
+  lower bounds; the UI says "at least". Repeated page tokens fail closed.
+- Admin coverage lists only `ORG_UNIT`-scoped assignments on the OU itself or an ancestor
+  (`inherited`), with role names from `roles.list`; customer-wide and descendant-scoped assignments
+  are counted. If the role-management read fails (for example the scope is not granted) coverage is
+  `unavailable` while the user counts are still returned; tenant-context failures are never
+  downgraded. Group-derived and effective permissions are not evaluated.
+- Counts and identifiers only: no user list is returned or persisted. The response is `no-store`,
+  authorization matches the other OU reads (connector-operation access to the customer), and the
+  audit event `google_workspace.orgunit.occupancy_viewed` records counts and statuses only.
+
 ## Guarded Organizational Unit creation and description editing
 
 Customer administrators can create one child OU beneath a verified ordinary parent or update only
