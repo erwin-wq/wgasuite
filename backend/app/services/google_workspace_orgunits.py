@@ -116,6 +116,23 @@ class GoogleWorkspaceOrganizationalUnits:
             request_timeout_seconds=request_timeout_seconds,
         )
 
+    def list_hierarchy_for_verified_customer(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        customer_id: str,
+        request_timeout_seconds: float | None = None,
+    ) -> OrganizationalUnitHierarchy:
+        """Return the validated hierarchy for a customer ID the caller already verified."""
+
+        return self._list_hierarchy_for_customer(
+            actor=actor,
+            organization_id=organization_id,
+            customer_id=customer_id,
+            request_timeout_seconds=request_timeout_seconds,
+        )
+
     def list_path_index(
         self,
         *,
