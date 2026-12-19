@@ -5,6 +5,20 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-19 — DIR-003.6 follow-up: admin-coverage change in the user OU move preview
+
+- The guarded single-user OU move preview now shows which OU-scoped admin role assignments gain,
+  lose or keep scope over the user (current OU chain versus destination chain), with role name,
+  assignee type/ID and scope path, plus the customer-wide count. It reuses the DIR-003.6 hierarchy
+  and role-inventory reads with existing read-only scopes; no new scope.
+- Decision: the coverage is informational and **not** part of the confirmation bindings. Role
+  assignments change independently of WGASuite and are not written by the move; binding them would
+  only let unrelated role churn or a failing role read block a move. Any failure of the read
+  (missing role-management scope, Google error) yields "Admin coverage unavailable" with the error
+  code; the preview and confirmation still work.
+- Audit metadata carries counts and status only; the response stays `no-store`. Mock-tested
+  (backend unit and endpoint tests, vitest, Playwright axe); live check pending.
+
 ## 2026-12-19 — Live read-only acceptance of LIC-001.1 and DIR-003.6
 
 - The owner added `https://www.googleapis.com/auth/apps.licensing` to the DWD client and enabled the
