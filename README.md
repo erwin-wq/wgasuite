@@ -343,7 +343,8 @@ The **Licenses** tool (LIC-001.1) reads Google's Enterprise License Manager API 
 `https://www.googleapis.com/auth/apps.licensing` scope, isolated in its own scope set. Google offers
 no read-only licensing scope, so WGASuite enforces read-only use in code: it only calls
 `licenseAssignments.listForProduct` (tenant summary, aggregate counts only) and
-`licenseAssignments.get` (one verified user, by immutable ID), with `num_retries=0`, bounded page,
+`licenseAssignments.get` (one verified user, by immutable ID, sent as batch requests), without
+retries, bounded page,
 request and time budgets, and an explicit incomplete state. Products the tenant does not have are
 shown as not available; a missing DWD grant is shown as a scope message. Nothing is persisted.
 License assignment, reassignment and removal are designed in

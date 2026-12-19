@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -11,6 +12,7 @@ from uuid import UUID, uuid4
 import pytest
 from fastapi.testclient import TestClient
 from google.auth.exceptions import RefreshError
+from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from httplib2 import Response
 from sqlalchemy import select
@@ -100,10 +102,47 @@ class FakeLicenseAssignments:
         return request
 
 
+class FakeBatch:
+    """Mimics googleapiclient BatchHttpRequest: one callback per item, in request order."""
+
+    def __init__(self, client: FakeLicensingClient, callback: Any) -> None:
+        self.client = client
+        self.callback = callback
+        self.items: list[tuple[str, FakeRequest]] = []
+        self.executed = 0
+
+    def add(
+        self, request: FakeRequest, callback: Any = None, request_id: str | None = None
+    ) -> None:
+        assert callback is None
+        assert request_id is not None
+        self.items.append((request_id, request))
+
+    def execute(self, http: Any = None) -> None:
+        self.executed += 1
+        if self.client.batch_error is not None:
+            raise self.client.batch_error
+        for request_id, request in self.items:
+            if request_id in self.client.drop_request_ids:
+                continue
+            if isinstance(request.response, Exception):
+                self.callback(request_id, None, request.response)
+            else:
+                self.callback(request_id, request.response, None)
+
+
 class FakeLicensingClient:
     def __init__(self, resource: FakeLicenseAssignments) -> None:
         self.resource = resource
         self.closed = False
+        self.batches: list[FakeBatch] = []
+        self.batch_error: Exception | None = None
+        self.drop_request_ids: set[str] = set()
+
+    def new_batch_http_request(self, callback: Any = None) -> FakeBatch:
+        batch = FakeBatch(self, callback)
+        self.batches.append(batch)
+        return batch
 
     def licenseAssignments(self) -> FakeLicenseAssignments:  # noqa: N802 - Google client
         return self.resource
@@ -525,7 +564,7 @@ def test_summary_maps_client_construction_scope_failure(db_session: Session) -> 
 # --- per-user lookup ----------------------------------------------------------------------
 
 
-def test_user_lookup_verifies_user_and_gets_each_catalogued_sku(db_session: Session) -> None:
+def test_user_lookup_verifies_user_and_batches_each_catalogued_sku(db_session: Session) -> None:
     resource = FakeLicenseAssignments(
         assignments={
             ("Google-Apps", "1010020028"): {
@@ -537,7 +576,7 @@ def test_user_lookup_verifies_user_and_gets_each_catalogued_sku(db_session: Sess
             ("Google-Vault", "Google-Vault"): http_error(403, "forbidden"),
         }
     )
-    service, _, lookup, organization_id, actor = licensing_service(db_session, resource)
+    service, factory, lookup, organization_id, actor = licensing_service(db_session, resource)
 
     result = service.list_user_licenses(
         actor=actor,
@@ -560,7 +599,14 @@ def test_user_lookup_verifies_user_and_gets_each_catalogued_sku(db_session: Sess
     assert result.incomplete is False
     assert result.checked_product_count == 2
     assert all(call["userId"] == USER_EMAIL for call in resource.get_calls)
-    assert all(request.execute_kwargs == {"num_retries": 0} for request in resource.requests)
+    # Gets are only sent inside batches (phase 1: first SKUs, phase 2: the rest of Google-Apps).
+    assert all(request.execute_kwargs is None for request in resource.requests)
+    client = factory.client
+    assert [len(batch.items) for batch in client.batches] == [2, workspace_skus - 1]
+    assert all(batch.executed == 1 for batch in client.batches)
+    assert factory.calls[0]["request_timeout_seconds"] == (
+        licensing_module.USER_LOOKUP_BATCH_TIMEOUT_SECONDS
+    )
     assert resource.list_calls == []
 
 
@@ -593,6 +639,240 @@ def test_user_lookup_reports_incomplete_when_request_budget_is_exhausted(
     assert result.incomplete is True
     assert result.unchecked_sku_count == len(LICENSE_CATALOGUE[0].skus) - 3
     assert result.checked_product_count == 0
+
+
+def user_lookup(service: GoogleWorkspaceLicensing, organization_id: UUID, actor: Any, **kw: Any):
+    return service.list_user_licenses(
+        actor=actor, organization_id=organization_id, user_id="1", **kw
+    )
+
+
+def test_user_lookup_full_catalogue_needs_two_round_trips(db_session: Session) -> None:
+    service, factory, _, organization_id, actor = licensing_service(
+        db_session, FakeLicenseAssignments()
+    )
+    result = user_lookup(service, organization_id, actor)
+
+    total_skus = sum(len(product.skus) for product in LICENSE_CATALOGUE)
+    # Before batching this was one HTTP round trip per SKU (70); now one batch for the first
+    # SKU of every product and one for the remaining SKUs.
+    assert [len(batch.items) for batch in factory.client.batches] == [
+        len(LICENSE_CATALOGUE),
+        total_skus - len(LICENSE_CATALOGUE),
+    ]
+    assert all(
+        len(batch.items) <= licensing_module.USER_LOOKUP_BATCH_SIZE
+        for batch in factory.client.batches
+    )
+    assert result.google_request_count == total_skus
+    assert result.incomplete is False
+    assert result.unchecked_sku_count == 0
+    assert result.checked_product_count == len(LICENSE_CATALOGUE)
+    assert result.assignments == ()
+    assert result.unavailable_product_ids == ()
+
+
+def test_user_lookup_splits_batches_at_the_batch_size(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(licensing_module, "USER_LOOKUP_BATCH_SIZE", 8)
+    service, factory, _, organization_id, actor = licensing_service(
+        db_session, FakeLicenseAssignments()
+    )
+    result = user_lookup(service, organization_id, actor, product_ids=["Google-Apps"])
+    assert [len(batch.items) for batch in factory.client.batches] == [1, 8, 8, 5]
+    assert result.incomplete is False
+
+
+def test_user_lookup_prunes_unavailable_products_after_their_first_sku(
+    db_session: Session,
+) -> None:
+    resource = FakeLicenseAssignments(
+        assignments={
+            ("101033", "1010330003"): http_error(400, "invalid"),
+            ("101038", "1010380001"): http_error(403, "forbidden"),
+            # A 400 on a later SKU of an available product only means "not assigned".
+            ("Google-Vault", "Google-Vault-Former-Employee"): http_error(400, "invalid"),
+            ("Google-Vault", "Google-Vault"): {
+                "productId": "Google-Vault",
+                "skuId": "Google-Vault",
+                "userId": USER_EMAIL,
+            },
+        }
+    )
+    service, factory, _, organization_id, actor = licensing_service(db_session, resource)
+    result = user_lookup(
+        service, organization_id, actor, product_ids=["101033", "101038", "Google-Vault"]
+    )
+
+    assert result.unavailable_product_ids == ("101033", "101038")
+    assert [(a.product_id, a.sku_id) for a in result.assignments] == [
+        ("Google-Vault", "Google-Vault")
+    ]
+    requested = [(call["productId"], call["skuId"]) for call in resource.get_calls]
+    assert [key for key in requested if key[0] in {"101033", "101038"}] == [
+        ("101033", "1010330003"),
+        ("101038", "1010380001"),
+    ]
+    assert [len(batch.items) for batch in factory.client.batches] == [3, 1]
+    assert result.google_request_count == 4
+    assert result.checked_product_count == 3
+    assert result.incomplete is False
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        http_error(503),
+        http_error(429, "rateLimitExceeded"),
+        http_error(403, "userRateLimitExceeded"),
+    ],
+)
+def test_user_lookup_marks_transiently_failed_items_unchecked(
+    db_session: Session, error: HttpError
+) -> None:
+    resource = FakeLicenseAssignments(
+        assignments={
+            ("Google-Vault", "Google-Vault"): error,
+            ("Google-Vault", "Google-Vault-Former-Employee"): {
+                "productId": "Google-Vault",
+                "skuId": "Google-Vault-Former-Employee",
+                "userId": USER_EMAIL,
+            },
+        }
+    )
+    service, factory, _, organization_id, actor = licensing_service(db_session, resource)
+    result = user_lookup(service, organization_id, actor, product_ids=["Google-Vault", "101001"])
+
+    # Nothing is retried: each get is sent exactly once.
+    assert len(resource.get_calls) == 3
+    assert all(batch.executed == 1 for batch in factory.client.batches)
+    assert result.incomplete is True
+    assert result.unchecked_sku_count == 1
+    assert result.checked_product_count == 1
+    assert [a.sku_id for a in result.assignments] == ["Google-Vault-Former-Employee"]
+    assert result.unavailable_product_ids == ()
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (http_error(403, "insufficientPermissions"), "LICENSING_SCOPE_NOT_GRANTED"),
+        (http_error(401), "LICENSING_SCOPE_NOT_GRANTED"),
+        (http_error(403, "accessNotConfigured"), "LICENSING_API_NOT_ENABLED"),
+        (http_error(409), "GOOGLE_CONFLICT"),
+    ],
+)
+def test_user_lookup_fails_closed_on_scope_api_and_unknown_item_errors(
+    db_session: Session, error: HttpError, code: str
+) -> None:
+    resource = FakeLicenseAssignments(assignments={("Google-Vault", "Google-Vault"): error})
+    service, factory, _, organization_id, actor = licensing_service(db_session, resource)
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        user_lookup(service, organization_id, actor, product_ids=["Google-Vault"])
+    assert raised.value.code == GoogleWorkspaceErrorCode[code]
+    assert factory.client.closed is True
+
+
+@pytest.mark.parametrize(
+    ("error", "code"),
+    [
+        (http_error(503), GoogleWorkspaceErrorCode.GOOGLE_SERVICE_UNAVAILABLE),
+        (TimeoutError("timed out"), GoogleWorkspaceErrorCode.GOOGLE_TIMEOUT),
+        (
+            http_error(403, "accessNotConfigured"),
+            GoogleWorkspaceErrorCode.LICENSING_API_NOT_ENABLED,
+        ),
+    ],
+)
+def test_user_lookup_fails_when_the_batch_itself_fails(
+    db_session: Session, error: Exception, code: GoogleWorkspaceErrorCode
+) -> None:
+    service, factory, _, organization_id, actor = licensing_service(
+        db_session, FakeLicenseAssignments()
+    )
+    factory.client.batch_error = error
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        user_lookup(service, organization_id, actor, product_ids=["Google-Vault"])
+    assert raised.value.code == code
+    assert len(factory.client.batches) == 1
+    assert factory.client.batches[0].executed == 1
+    assert factory.client.closed is True
+
+
+def test_user_lookup_fails_closed_when_a_batch_item_has_no_response(db_session: Session) -> None:
+    service, factory, _, organization_id, actor = licensing_service(
+        db_session, FakeLicenseAssignments()
+    )
+    factory.client.drop_request_ids = {"0"}
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        user_lookup(service, organization_id, actor, product_ids=["Google-Vault"])
+    assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_API_ERROR
+
+
+def test_user_lookup_stops_at_the_time_budget(db_session: Session) -> None:
+    # The first clock read sets the deadline; the second (before phase 1) is still inside it;
+    # the third (before phase 2) is past it.
+    clock = FakeClock(step=licensing_module.MAX_USER_LOOKUP_SECONDS / 1.5)
+    service, factory, _, organization_id, actor = licensing_service(
+        db_session, FakeLicenseAssignments(), clock=clock
+    )
+    result = user_lookup(service, organization_id, actor, product_ids=["Google-Apps", "101001"])
+    assert len(factory.client.batches) == 1
+    assert result.google_request_count == 2
+    assert result.incomplete is True
+    assert result.unchecked_sku_count == len(LICENSE_CATALOGUE[0].skus) - 1
+    # Cloud Identity has a single SKU, answered in phase 1.
+    assert result.checked_product_count == 1
+
+
+class MultipartEchoHttp:
+    """Offline httplib2 stand-in answering License Manager batch POSTs (no network)."""
+
+    def __init__(self, assigned_sku: str) -> None:
+        self.assigned_sku = assigned_sku
+        self.calls: list[tuple[str, str, int]] = []
+
+    def request(self, uri: str, method: str = "GET", body: Any = None, **_: Any) -> Any:
+        content_ids = re.findall(r"Content-ID: <([^>]+)>", body)
+        urls = re.findall(r"GET (\S+) HTTP/1.1", body)
+        self.calls.append((uri, method, len(urls)))
+        parts = []
+        for content_id, url in zip(content_ids, urls, strict=True):
+            sku_id = re.search(r"/sku/([^/]+)/user/", url).group(1)  # type: ignore[union-attr]
+            if sku_id == self.assigned_sku:
+                status = "200 OK"
+                payload = {"productId": "Google-Apps", "skuId": sku_id, "userId": USER_EMAIL}
+            else:
+                status = "404 Not Found"
+                payload = {"error": {"code": 404, "errors": [{"reason": "notFound"}]}}
+            parts.append(
+                f"--B\r\nContent-Type: application/http\r\nContent-ID: <response-{content_id}>"
+                f"\r\n\r\nHTTP/1.1 {status}\r\nContent-Type: application/json\r\n\r\n"
+                f"{json.dumps(payload)}\r\n"
+            )
+        headers = {"status": "200", "content-type": "multipart/mixed; boundary=B"}
+        return Response(headers), ("".join(parts) + "--B--").encode()
+
+
+def test_user_lookup_uses_the_real_client_batch_endpoint(db_session: Session) -> None:
+    http = MultipartEchoHttp(assigned_sku="1010020027")
+    client = build("licensing", "v1", http=http, cache_discovery=False, static_discovery=True)
+    service, factory, _, organization_id, actor = licensing_service(
+        db_session, FakeLicenseAssignments()
+    )
+    factory.client = client  # type: ignore[assignment]
+
+    result = user_lookup(service, organization_id, actor, product_ids=["Google-Apps"])
+
+    skus = len(LICENSE_CATALOGUE[0].skus)
+    assert http.calls == [
+        ("https://licensing.googleapis.com/batch", "POST", 1),
+        ("https://licensing.googleapis.com/batch", "POST", skus - 1),
+    ]
+    assert [a.sku_id for a in result.assignments] == ["1010020027"]
+    assert result.google_request_count == skus
+    assert result.incomplete is False
 
 
 def test_user_lookup_rejects_non_numeric_user_id_before_google(db_session: Session) -> None:

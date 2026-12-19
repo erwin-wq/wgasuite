@@ -35,8 +35,10 @@ delete license assignments. WGASuite limits that risk in code rather than in the
 - a dedicated client factory method, `for_licensing_reads`, builds a fresh, uncached `licensing`
   v1 client after the usual tenant checks (organization access, recovery lockdown, active
   customer, active lifecycle, verified Google customer identity);
-- LIC-001.1 only calls `licenseAssignments.listForProduct` and `licenseAssignments.get`, each with
-  `num_retries=0` and a 10-second per-request timeout. No write method is referenced anywhere;
+- LIC-001.1 only calls `licenseAssignments.listForProduct` and `licenseAssignments.get`. List pages
+  run with `num_retries=0` and a 10-second per-request timeout; per-user gets are sent as License
+  Manager batch requests (no backoff retries, 20-second timeout per batch). No write method is
+  referenced anywhere;
 - a future write path (LIC-001.2) must add its own, admin-gated factory method and go through the
   mutation-safety kernel; it must not reuse `for_licensing_reads`.
 
@@ -88,7 +90,7 @@ Both responses are `Cache-Control: no-store`.
 | Endpoint | Google calls | Result |
 | --- | --- | --- |
 | `POST /api/v1/organizations/{id}/google-workspace/licenses/summary` (body `{"product_ids": []}`) | one Directory `users.get` of the delegated admin to read and verify the customer ID, then `licenseAssignments.listForProduct(productId, customerId, maxResults=1000, fields=items(productId,skuId,skuName),nextPageToken)` per product, paginated | Per product: `availability` (`available`, `not_available`, `incomplete`, `not_checked`), assigned count and per-SKU counts |
-| `POST /api/v1/organizations/{id}/google-workspace/users/licenses/list` (body `{"user_id": "<immutable id>"}`) | Directory `users.get` by immutable ID (customer verified), then `licenseAssignments.get(productId, skuId, userId=<verified primary email>)` per catalogued SKU | The user's catalogued assignments, products skipped as unavailable, completeness |
+| `POST /api/v1/organizations/{id}/google-workspace/users/licenses/list` (body `{"user_id": "<immutable id>"}`) | Directory `users.get` by immutable ID (customer verified), then `licenseAssignments.get(productId, skuId, userId=<verified primary email>)` per catalogued SKU, sent in batches (see "Per-user lookup performance") | The user's catalogued assignments, products skipped as unavailable, completeness |
 
 The tenant summary deliberately requests no `userId` field: it returns, stores and audits counts
 only. The per-user lookup verifies every returned assignment's product, SKU and user (case-folded
@@ -103,10 +105,44 @@ primary email) and fails closed on a mismatch.
 | Product the tenant does not have: 404 or 400 on the first page | Product `not_available` (`unavailable_reason=not_found`), not a failure |
 | 403 without a scope/quota reason | Product `not_available` (`unavailable_reason=forbidden`); the UI warns when every product is forbidden (likely missing license-management privilege of the delegated admin) |
 | Per-user `get` returns 404 | User does not hold that SKU |
+| Per-user `get` returns 400/403 (no scope/quota reason) | On a product's first SKU: product listed as unavailable and its other SKUs are not requested. On a later SKU of an available product: that SKU is reported as not assigned |
+| Per-user batch item returns 429, 403 rate-limit reason, 5xx or times out | That SKU is left unchecked (`incomplete=true`, counted in `unchecked_sku_count`); the other items still count. Not retried |
+| Per-user batch item returns another error (scope, API not enabled, 401 after the library's single credential-refresh resend, 409, …) | The whole lookup fails closed with the mapped code |
+| Per-user batch request itself fails (HTTP status, timeout, network, malformed multipart) or an item has no response | The whole lookup fails (`google_api_error` for a missing item) |
 | Product lost mid-pagination | Product `incomplete` |
 | Budgets: 25 pages (25,000 assignments) per product, 120 requests and 60 s per summary; 100 requests and 45 s per user lookup | Over budget → product `incomplete` (count is a lower bound) or `not_checked`; the response has `incomplete=true`; per-user responses report `unchecked_sku_count` |
-| 429, 5xx, timeout, network | The whole read fails with the shared sanitized code; nothing is retried |
+| 429, 5xx, timeout, network (summary pages) | The whole read fails with the shared sanitized code; nothing is retried |
 | Malformed or cross-product data | `google_api_error`, fail closed |
+
+### Per-user lookup performance
+
+The first live lookup (2026-12-19) sent one `licenseAssignments.get` per catalogued SKU,
+sequentially: 70 HTTP round trips for the full catalogue (plus the Directory `users.get`), roughly
+30–40 seconds. The lookup now uses License Manager batch requests
+(`https://licensing.googleapis.com/batch`, the `batchPath` in the licensing v1 discovery document;
+Google allows up to 1000 calls per batch) via `new_batch_http_request()` on the same client,
+in two phases:
+
+1. one batch with the first SKU of every requested product (20 gets for the full catalogue), which
+   also shows whether the tenant has the product at all (400/403 → unavailable, rest skipped);
+2. batches of at most `USER_LOOKUP_BATCH_SIZE` = 50 gets for the remaining SKUs of the available
+   products (at most 50 for the current catalogue).
+
+| Full catalogue (20 products, 70 SKUs) | HTTP round trips to License Manager | Google requests (quota) |
+| --- | --- | --- |
+| Before (sequential) | 70 | 70 (fewer when products are unavailable) |
+| After (batched) | 2 | 70 (fewer when products are unavailable) |
+
+Expected wall time is a few seconds (two round trips; Google may execute batch items in any order
+and in parallel). Each item still counts as one request against quota, so the existing 100-request
+and 45-second budgets apply per item and are checked before every batch; items that do not fit are
+reported as unchecked. Alternatives considered: a thread pool (googleapiclient/httplib2 objects are
+not thread-safe, so it needs one authorized HTTP client per worker and still pays one round trip
+per SKU, only in parallel) and a per-user list call (License Manager has none: `listForProduct` and
+`listForProductAndSku` are customer-wide, which would page every assignment in the tenant and read
+other users' identities). Batching is single-threaded, keeps one client and the same per-item error
+semantics. The batch timeout is 20 seconds (the connector maximum) because one HTTP call now
+carries up to 50 gets. Live timing is still to be confirmed.
 
 ### Audit
 
@@ -188,5 +224,5 @@ products readable), matching Admin console → Billing → Subscriptions ("2 ass
 lookup returned Business Starter for a test user; one product was skipped as not available. Only
 `1010020027` was observed live; the other catalogue IDs remain unconfirmed. Observation: the
 per-user lookup issues one `licenseAssignments.get` per catalogued SKU and took roughly 30–40
-seconds; a faster lookup (e.g. `listForProduct` filtered client-side, or fewer SKUs per product)
-is a follow-up.
+seconds. Follow-up done the same day: the lookup now uses batch requests (2 instead of 70 HTTP
+round trips, see "Per-user lookup performance"); live timing still to be re-checked.
