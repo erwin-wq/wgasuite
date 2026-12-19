@@ -69,7 +69,10 @@ Alembic migration is required.
   session-, revision-, target- and role-bound password reauthentication grant, typed confirmation
   of the member address and a bound direct-owner count; the last direct owner cannot be demoted.
   The actor, delegated administrator and service identity are protected, and add/remove and role
-  changes for the same membership cannot be in flight together.
+  changes for the same membership cannot be in flight together: both execute paths re-check this
+  under a shared membership advisory lock in the transaction that consumes the confirmation. Owner
+  demotions also take a group-level lock and count recent WGASuite demotions from the local
+  ledger, so a lagging Directory listing cannot leave a group without a direct owner.
 - User status protects super/delegated admins, the DWD subject, identifiable acting admin, service
   identities and archived/deleted users. Reactivation is limited to verified administrator-driven
   suspensions and writes only the `suspended` property.
@@ -88,8 +91,14 @@ Alembic migration is required.
   `groups.aliases.list` with the group record, binds the confirmation to the exact bearer session,
   connector ID and revision, group and alias state, re-checks those local bindings before any
   Google request, and applies the same domain, collision, deleted-user, quota and cross-workflow
-  address-claim rules as user aliases. It sends exactly one `groups.aliases` insert or delete with
-  the `admin.directory.group` scope and retries disabled, and reconciles read-only.
+  address-claim rules as user aliases; user creation, rename and user-alias previews in turn
+  respect pending or unresolved group-alias claims. It sends exactly one `groups.aliases` insert
+  or delete with the `admin.directory.group` scope and retries disabled, and reconciles read-only.
+  Transient read failures before the write leave the confirmation pending. Reconciliation
+  concludes from a successful observation (approved state visible: reconciled; still absent or
+  present at the end of the window: failed), and a customer administrator can close an unknown
+  outcome by correlation id after one fresh read-only observation, so an unresolved write cannot
+  lock the group's aliases forever.
 
 Automated regression tests use mocked Google clients. Running the test suite does not authorize or
 perform live Google Workspace writes.
