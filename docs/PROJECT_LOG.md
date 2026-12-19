@@ -5,6 +5,18 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-19 — DIR-003.4 closure: OU descriptions cannot be cleared in Google
+
+- Owner-run check in the Google Admin Console on `/WGASuite-Create-QA`: saving an empty
+  description leaves the existing value unchanged, while a non-empty edit (one character removed)
+  is applied. Google therefore does not support clearing an OU description through the Admin
+  Console either, consistent with the two earlier API attempts (`""` and `null`) that left the value
+  unchanged.
+- The owner accepted the resulting non-empty description `WGASuite DIR-003.4 live acceptance` as the
+  new baseline of the QA OU; no further write is needed. WGASuite refuses empty descriptions at
+  preview since DIR-003.5 (#85). DIR-003.4 is closed: non-empty description editing is live
+  verified, clearing is documented as unsupported by Google.
+
 ## 2026-12-15 — DIR-001.3 secret-safe password lifecycle
 
 - Added separate guarded workflows for a standard-user Google password reset and an independent
