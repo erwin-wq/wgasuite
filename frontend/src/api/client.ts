@@ -847,7 +847,15 @@ export function previewGoogleWorkspaceUserPassword(
 ): Promise<GoogleWorkspaceUserPasswordPreview> {
   return request<GoogleWorkspaceUserPasswordPreview>(
     `/api/v1/organizations/${organizationId}/google-workspace/users/password/preview`,
-    { method: "POST", body: JSON.stringify(payload), cache: "no-store", signal }
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      // A 401 here means the single-use reauthentication grant is missing or expired, not
+      // that the WGASuite session ended; keep the operator signed in.
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
   );
 }
 
