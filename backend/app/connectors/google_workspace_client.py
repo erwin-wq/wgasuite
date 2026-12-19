@@ -444,6 +444,59 @@ class GoogleWorkspaceClientFactory:
             )
             raise map_google_api_error(error) from None
 
+    def for_licensing_reads(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        scopes: Sequence[str],
+        request_timeout_seconds: float | None = None,
+    ) -> Any:
+        """Build a fresh Enterprise License Manager client for read calls only.
+
+        The licensing scope has no read-only variant, so the returned client could technically
+        write. Callers in LIC-001.1 only issue licenseAssignments.get/listForProduct reads; a
+        future write path must use its own admin-gated factory method and mutation kernel.
+        """
+
+        _, connector_config = self._require_tenant_context(
+            actor=actor,
+            organization_id=organization_id,
+            require_admin=False,
+        )
+        credentials, normalized_scopes = self.credential_factory.create_for_licensing(
+            connector_config, scopes
+        )
+        timeout_seconds = self.request_timeout_seconds
+        if request_timeout_seconds is not None:
+            timeout_seconds = max(0.1, min(request_timeout_seconds, timeout_seconds))
+        logger.info(
+            "Creating License Manager read client organization_id=%s connector_id=%s scopes=%s",
+            organization_id,
+            connector_config.id,
+            list(normalized_scopes),
+        )
+        try:
+            authorized_http = AuthorizedHttp(
+                credentials,
+                http=httplib2.Http(timeout=timeout_seconds),
+            )
+            return self.client_builder(
+                "licensing",
+                "v1",
+                http=authorized_http,
+                cache_discovery=False,
+            )
+        except GoogleWorkspaceError:
+            raise
+        except Exception as error:
+            logger.warning(
+                "License Manager client creation failed organization_id=%s connector_id=%s",
+                organization_id,
+                connector_config.id,
+            )
+            raise map_google_api_error(error) from None
+
     def _require_tenant_context(
         self,
         *,

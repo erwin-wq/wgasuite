@@ -267,6 +267,9 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GROUP_ROLE_REAUTHENTICATION_REQUIRED = "group_role_reauthentication_required"
     GROUP_ROLE_REAUTHENTICATION_FAILED = "group_role_reauthentication_failed"
     GROUP_ROLE_TYPED_CONFIRMATION_INVALID = "group_role_typed_confirmation_invalid"
+    LICENSING_SCOPE_NOT_GRANTED = "licensing_scope_not_granted"
+    LICENSING_API_NOT_ENABLED = "licensing_api_not_enabled"
+    LICENSING_PRODUCT_UNSUPPORTED = "licensing_product_unsupported"
     GOOGLE_SUBJECT_NOT_FOUND = "google_subject_not_found"
     GOOGLE_SUBJECT_MISMATCH = "google_subject_mismatch"
     ORGANIZATION_ACCESS_DENIED = "organization_access_denied"
@@ -927,6 +930,18 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GOOGLE_SUBJECT_MISMATCH: (
         "Google returned a different primary account for the delegated administrator subject."
+    ),
+    GoogleWorkspaceErrorCode.LICENSING_SCOPE_NOT_GRANTED: (
+        "Google rejected the licensing request. Authorize "
+        "https://www.googleapis.com/auth/apps.licensing for this connector's Domain-Wide "
+        "Delegation client and verify the delegated administrator can read licenses."
+    ),
+    GoogleWorkspaceErrorCode.LICENSING_API_NOT_ENABLED: (
+        "The Enterprise License Manager API is not enabled for the service account's Google "
+        "Cloud project."
+    ),
+    GoogleWorkspaceErrorCode.LICENSING_PRODUCT_UNSUPPORTED: (
+        "The requested license product is not in WGASuite's reviewed catalogue."
     ),
     GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED: (
         "The current actor cannot operate this organization's connector."
