@@ -300,7 +300,7 @@ export function UserRestore({ organizationId, user, canMutate, onRestored }: Use
             nextController.signal
           );
           if (requestGeneration.current !== generation) return;
-          if (result.status === "unknown") {
+          if (result.status !== "observed_active_unattributed") {
             setUnknown(result);
           } else {
             setOpen(false);
@@ -462,8 +462,16 @@ export function UserRestore({ organizationId, user, canMutate, onRestored }: Use
 
         {unknown ? (
           <div className="user-lifecycle-preview">
-            <Alert variant="warning" title="Outcome remains unknown">{unknown.message}</Alert>
-            <p>WGASuite will not retry the restore. Check the Admin console or look the user up before any new action.</p>
+            <Alert
+              variant={unknown.status === "observed_not_restored" ? "danger" : "warning"}
+              title={unknown.status === "observed_not_restored" ? "Restore was not applied" : "Outcome remains unknown"}
+            >
+              {unknown.message}
+            </Alert>
+            <p>
+              WGASuite will not retry the restore. Check the Admin console or look the user up before any new action. Correlation ID:{" "}
+              <code>{unknown.correlation_id}</code>
+            </p>
             <Button variant="secondary" onClick={close}>Close without retrying</Button>
           </div>
         ) : null}

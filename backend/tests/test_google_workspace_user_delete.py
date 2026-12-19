@@ -41,6 +41,7 @@ from app.services.google_workspace_user_delete import (
     UserDeletePreview,
     UserDeleteResult,
 )
+from app.services.google_workspace_user_lifecycle import EXECUTION_LEASE
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
 from app.services.google_workspace_user_update import GoogleWorkspaceUserUpdateService
 from tests.conftest import DEMO_PASSWORD
@@ -730,7 +731,9 @@ def test_ambiguous_delete_is_unknown_and_reconciles_read_only(db_session: Sessio
     assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "reconciled"
 
 
-def test_ambiguous_delete_with_active_user_remains_unknown(db_session: Session) -> None:
+def test_ambiguous_delete_with_user_still_active_closes_as_failed_without_retry(
+    db_session: Session,
+) -> None:
     setup = setup_service(db_session, [ConnectionError("network")])
     preview = authorize(setup)
     with pytest.raises(UserDeleteAmbiguousError):
@@ -744,14 +747,90 @@ def test_ambiguous_delete_with_active_user_remains_unknown(db_session: Session) 
         data_impact_acknowledged=True,
     )
 
-    assert result.status == "unknown"
+    assert result.status == "observed_not_deleted"
     assert result.observed_state == "active"
+    assert "not retried" in result.message
     assert len(setup.factory.write_calls()) == 1
-    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "unknown"
-    with pytest.raises(GoogleWorkspaceError) as blocked:
-        reauthenticate(setup)
-        authorize(setup)
-    assert blocked.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_USED
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "failed"
+    # The target is no longer blocked: a fresh, fully re-authorized review is possible.
+    second = authorize(setup)
+    assert second.confirmation_token != preview.confirmation_token
+    assert len(setup.factory.write_calls()) == 1
+    # The closed confirmation cannot be reconciled again.
+    with pytest.raises(GoogleWorkspaceError) as again:
+        setup.service.reconcile(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            confirmation_token=preview.confirmation_token,
+            reason="offboarding",
+            data_impact_acknowledged=True,
+        )
+    assert (
+        again.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_RECONCILIATION_NOT_AVAILABLE
+    )
+
+
+def test_ambiguous_delete_with_user_gone_from_both_listings_is_reconciled(
+    db_session: Session,
+) -> None:
+    setup = setup_service(
+        db_session, [TimeoutError("timeout"), {"users": []}, {"users": []}]
+    )
+    preview = authorize(setup)
+    with pytest.raises(UserDeleteAmbiguousError):
+        execute(setup, preview)
+    setup.lookup.target = None
+
+    result = setup.service.reconcile(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        confirmation_token=preview.confirmation_token,
+        reason="offboarding",
+        data_impact_acknowledged=True,
+    )
+
+    assert result.status == "observed_deleted_unattributed"
+    assert result.observed_state == "not_found"
+    assert len(setup.factory.write_calls()) == 1
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "reconciled"
+
+
+def test_stale_executing_delete_is_reconcilable_only_after_the_lease(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session, [])
+    preview = authorize(setup)
+    confirmation = db_session.query(GoogleWorkspaceUserUpdateConfirmation).one()
+    # An interrupted request: consumed, never finished.
+    confirmation.status = "executing"
+    confirmation.consumed_at = datetime.now(UTC) - EXECUTION_LEASE + timedelta(minutes=1)
+    db_session.commit()
+
+    def reconcile_now() -> Any:
+        return setup.service.reconcile(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            confirmation_token=preview.confirmation_token,
+            reason="offboarding",
+            data_impact_acknowledged=True,
+        )
+
+    with pytest.raises(GoogleWorkspaceError) as within_lease:
+        reconcile_now()
+    assert (
+        within_lease.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_RECONCILIATION_NOT_AVAILABLE
+    )
+
+    confirmation.consumed_at = datetime.now(UTC) - EXECUTION_LEASE - timedelta(seconds=1)
+    db_session.commit()
+    result = reconcile_now()
+
+    assert result.status == "observed_not_deleted"
+    assert setup.factory.write_calls() == []
+    db_session.expire_all()
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "failed"
 
 
 def test_reconciliation_only_for_unknown_delete(db_session: Session) -> None:

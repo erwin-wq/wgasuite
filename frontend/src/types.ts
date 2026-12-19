@@ -448,7 +448,7 @@ export interface GoogleWorkspaceUserDeleteResult {
 
 export interface GoogleWorkspaceUserDeleteReconciliationResult {
   operation: "user_delete";
-  status: "observed_deleted_unattributed" | "unknown";
+  status: "observed_deleted_unattributed" | "observed_not_deleted" | "unknown";
   target_google_id: string;
   observed_state: "deleted" | "active" | "not_found" | null;
   attempts: number;
@@ -481,6 +481,7 @@ export interface GoogleWorkspaceUserUndeletePreview {
   effect: string;
   former_administrator: GoogleWorkspaceFormerAdministrator;
   restore_warnings: string[];
+  replaced_completed_delete?: boolean;
 }
 
 export interface GoogleWorkspaceUserUndeleteResult {
@@ -495,7 +496,7 @@ export interface GoogleWorkspaceUserUndeleteResult {
 
 export interface GoogleWorkspaceUserUndeleteReconciliationResult {
   operation: "user_undelete";
-  status: "observed_active_unattributed" | "unknown";
+  status: "observed_active_unattributed" | "observed_not_restored" | "unknown";
   target_google_id: string;
   observed_state: "active" | "deleted" | "not_found" | null;
   observed_org_unit_path: string | null;

@@ -33,6 +33,7 @@ from app.services.google_workspace_deleted_users import (
 )
 from app.services.google_workspace_mutation_safety import BoundedReconciliationWindow
 from app.services.google_workspace_orgunits import OrganizationalUnit
+from app.services.google_workspace_user_lifecycle import EXECUTION_LEASE
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
 from app.services.google_workspace_user_undelete import (
     GoogleWorkspaceUserUndeleteService,
@@ -957,28 +958,103 @@ def test_reauthentication_is_single_use_and_session_bound(db_session: Session) -
     )
 
 
-def test_unresolved_delete_for_same_target_blocks_restore_preview(db_session: Session) -> None:
+def _delete_row(setup: Setup, status: str, *, expires_in: timedelta) -> Any:
+    return GoogleWorkspaceUserUpdateConfirmation(
+        organization_id=setup.organization.id,
+        customer_id=setup.organization.customer_id,
+        connector_config_id=setup.connector.id,
+        connector_config_revision=setup.connector.connection_config_revision,
+        actor_user_id=setup.actor.id,
+        google_customer_id="C-google-1",
+        target_google_id=TARGET_ID,
+        expected_primary_email=TARGET_EMAIL,
+        destination_email_key=None,
+        operation="user_delete",
+        changed_fields='["account"]',
+        requested_changes_digest="d" * 64,
+        state_fingerprint="e" * 64,
+        token_digest="2" * 64,
+        status=status,
+        expires_at=datetime.now(UTC) + expires_in,
+        consumed_at=None if status == "pending" else datetime.now(UTC),
+    )
+
+
+@pytest.mark.parametrize(
+    "status, expires_in",
+    [
+        ("unknown", timedelta(minutes=-5)),
+        ("executing", timedelta(minutes=-5)),
+        ("pending", timedelta(minutes=4)),
+    ],
+)
+def test_unresolved_delete_for_same_target_blocks_restore_preview(
+    db_session: Session, status: str, expires_in: timedelta
+) -> None:
     setup = setup_service(db_session, [])
     token = reauthenticate(setup)
+    db_session.add(_delete_row(setup, status, expires_in=expires_in))
+    db_session.commit()
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        preview_with(setup, token)
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_DELETE_UNRESOLVED
+    assert "Finish or reconcile that deletion" in str(raised.value)
+    row = db_session.query(GoogleWorkspaceUserUpdateConfirmation).one()
+    assert row.operation == "user_delete" and row.status == status
+
+
+@pytest.mark.parametrize("status", ["succeeded", "reconciled"])
+def test_restore_preview_replaces_a_just_completed_delete_row(
+    db_session: Session, status: str
+) -> None:
+    """A completed delete no longer blocks restore for its five-minute confirmation lifetime."""
+
+    setup = setup_service(db_session, [""])
+    token = reauthenticate(setup)
+    db_session.add(_delete_row(setup, status, expires_in=timedelta(minutes=4)))
+    db_session.commit()
+
+    preview = preview_with(setup, token)
+
+    assert preview.replaced_completed_delete is True
+    row = db_session.query(GoogleWorkspaceUserUpdateConfirmation).one()
+    assert row.operation == "user_undelete" and row.status == "pending"
+    assert execute(setup, preview).outcome == "restore_accepted"
+    assert len(setup.factory.write_calls()) == 1
+
+
+def test_restore_preview_without_prior_delete_row_does_not_claim_a_replacement(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session, [])
+    assert authorize(setup).replaced_completed_delete is False
+
+
+def test_completed_delete_on_another_family_still_blocks_restore(db_session: Session) -> None:
+    """Only the replaced delete row is ignored; other unresolved user claims still conflict."""
+
+    from app.models import GoogleWorkspaceUserStatusConfirmation
+
+    setup = setup_service(db_session, [])
+    token = reauthenticate(setup)
+    db_session.add(_delete_row(setup, "succeeded", expires_in=timedelta(minutes=4)))
     db_session.add(
-        GoogleWorkspaceUserUpdateConfirmation(
+        GoogleWorkspaceUserStatusConfirmation(
             organization_id=setup.organization.id,
             customer_id=setup.organization.customer_id,
             connector_config_id=setup.connector.id,
-            connector_config_revision=setup.connector.connection_config_revision,
-            actor_user_id=setup.actor.id,
             google_customer_id="C-google-1",
+            actor_user_id=setup.actor.id,
+            operation="reactivate",
             target_google_id=TARGET_ID,
-            expected_primary_email=TARGET_EMAIL,
-            destination_email_key=None,
-            operation="user_delete",
-            changed_fields='["account"]',
-            requested_changes_digest="d" * 64,
-            state_fingerprint="e" * 64,
-            token_digest="2" * 64,
+            target_primary_email=TARGET_EMAIL,
+            expected_suspended=True,
+            requested_suspended=False,
+            token_digest="3" * 64,
             status="unknown",
             expires_at=datetime.now(UTC) - timedelta(minutes=5),
-            consumed_at=datetime.now(UTC),
         )
     )
     db_session.commit()
@@ -1024,21 +1100,51 @@ def test_ambiguous_restore_is_unknown_and_reconciles_read_only(db_session: Sessi
     assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "reconciled"
 
 
-def test_ambiguous_restore_still_deleted_remains_unknown(db_session: Session) -> None:
-    setup = setup_service(db_session, [ConnectionError("network")])
+def test_ambiguous_restore_still_deleted_closes_as_failed_without_retry(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session, [ConnectionError("network"), ""])
     preview = authorize(setup)
     with pytest.raises(UserUndeleteAmbiguousError):
         execute(setup, preview)
 
     result = reconcile(setup, preview)
 
-    assert result.status == "unknown"
+    assert result.status == "observed_not_restored"
     assert result.observed_state == "deleted"
-    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "unknown"
-    with pytest.raises(GoogleWorkspaceError) as blocked:
-        preview_with(setup, reauthenticate(setup))
-    assert blocked.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
+    assert "not retried" in result.message
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "failed"
     assert len(setup.factory.write_calls()) == 1
+    # No longer blocked: a fresh, fully re-authorized restore review is possible.
+    second = preview_with(setup, reauthenticate(setup))
+    assert second.confirmation_token != preview.confirmation_token
+    assert len(setup.factory.write_calls()) == 1
+
+
+def test_stale_executing_restore_is_reconcilable_after_the_lease(db_session: Session) -> None:
+    setup = setup_service(db_session, [])
+    preview = authorize(setup)
+    row = db_session.query(GoogleWorkspaceUserUpdateConfirmation).one()
+    row.status = "executing"
+    row.consumed_at = datetime.now(UTC) - timedelta(minutes=2)
+    db_session.commit()
+    with pytest.raises(GoogleWorkspaceError) as within_lease:
+        reconcile(setup, preview)
+    assert (
+        within_lease.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_RECONCILIATION_NOT_AVAILABLE
+    )
+
+    row.consumed_at = datetime.now(UTC) - EXECUTION_LEASE - timedelta(seconds=1)
+    db_session.commit()
+    setup.lookup.active = replace(identity(TARGET_EMAIL, TARGET_ID), org_unit_path="/Elsewhere")
+    result = reconcile(setup, preview)
+
+    assert result.status == "observed_active_unattributed"
+    assert result.observed_org_unit_path == "/Elsewhere"
+    assert setup.factory.write_calls() == []
+    db_session.expire_all()
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "reconciled"
 
 
 def test_reconciliation_only_for_unknown_restore(db_session: Session) -> None:

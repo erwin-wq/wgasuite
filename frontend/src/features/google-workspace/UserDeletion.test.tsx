@@ -193,6 +193,32 @@ describe("UserDeletion", () => {
     expect(screen.getByRole("button", { name: "Close without retrying" })).toBeInTheDocument();
   });
 
+  it("reports a conclusive not-deleted reconciliation as not applied, without success", async () => {
+    const onDeleted = vi.fn();
+    vi.mocked(executeGoogleWorkspaceUserDelete).mockRejectedValue(
+      new ApiError("timeout", 504, "google_timeout", { reconciliationAvailable: true, correlationId: "c-2" })
+    );
+    vi.mocked(reconcileGoogleWorkspaceUserDelete).mockResolvedValue({
+      operation: "user_delete",
+      status: "observed_not_deleted",
+      target_google_id: target.id,
+      observed_state: "active",
+      attempts: 4,
+      correlation_id: "c-2",
+      message: "The account is still active, so the deletion was not applied as far as WGASuite can observe."
+    });
+    const user = userEvent.setup();
+    renderDeletion({ onDeleted });
+    await prepare(user);
+    await user.type(screen.getByLabelText(/Type “DELETE/), "DELETE casey@example.test");
+    await user.click(screen.getByRole("button", { name: "Delete account once" }));
+
+    expect(await screen.findByText("Deletion was not applied")).toBeInTheDocument();
+    expect(screen.getByText("c-2")).toBeInTheDocument();
+    expect(onDeleted).not.toHaveBeenCalled();
+    expect(executeGoogleWorkspaceUserDelete).toHaveBeenCalledTimes(1);
+  });
+
   it("allows a confirmed retry after a failed execution with a fresh, empty confirmation", async () => {
     vi.mocked(executeGoogleWorkspaceUserDelete)
       .mockRejectedValueOnce(new ApiError("rejected", 400, "google_api_error"))

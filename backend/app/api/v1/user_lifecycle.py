@@ -172,6 +172,7 @@ UNDELETE_REJECTION_CODES = frozenset(
         GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED,
         GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TYPED_CONFIRMATION_INVALID,
         GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_RECONCILIATION_NOT_AVAILABLE,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_DELETE_UNRESOLVED,
     }
 )
 REAUTHENTICATION_CODES = frozenset(
@@ -218,6 +219,14 @@ def lifecycle_http_error(
     else:
         code = GOOGLE_USER_LOOKUP_HTTP_STATUS.get(error.code, status.HTTP_502_BAD_GATEWAY)
     return HTTPException(status_code=code, detail=detail)
+
+
+def _reconciliation_outcome(status_value: str) -> str:
+    if status_value == "unknown":
+        return "unknown"
+    if status_value in {"observed_not_deleted", "observed_not_restored"}:
+        return "failure"
+    return "success"
 
 
 def _delete_audit_base(reason: str) -> dict[str, object]:
@@ -440,7 +449,7 @@ def reconcile_google_workspace_user_delete(
         object_type="google_workspace_user",
         object_id=result.target_google_id,
         customer_id=organization.customer_id,
-        outcome="unknown" if result.status == "unknown" else "success",
+        outcome=_reconciliation_outcome(result.status),
         reason=result.status,
         metadata=mutation_audit_metadata(
             {
@@ -605,6 +614,7 @@ def preview_google_workspace_user_undelete(
                 "org_unit_id": result.org_unit_id,
                 "restore_limits_acknowledged": True,
                 "recent_reauthentication": True,
+                "replaced_completed_delete": result.replaced_completed_delete,
             }
         ),
     )
@@ -719,7 +729,7 @@ def reconcile_google_workspace_user_undelete(
         object_type="google_workspace_user",
         object_id=result.target_google_id,
         customer_id=organization.customer_id,
-        outcome="unknown" if result.status == "unknown" else "success",
+        outcome=_reconciliation_outcome(result.status),
         reason=result.status,
         metadata=mutation_audit_metadata(
             {

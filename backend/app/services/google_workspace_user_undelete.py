@@ -68,7 +68,6 @@ from app.services.google_workspace_mutation_safety import (
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
-    mark_confirmation_reconciled,
     set_confirmation_status,
 )
 from app.services.google_workspace_orgunits import (
@@ -81,7 +80,9 @@ from app.services.google_workspace_user_lifecycle import (
     UNDELETE_REAUTH_PURPOSE,
     authorize_locally,
     canonical_digest,
+    confirmation_is_unresolved,
     consume_reauthentication_grant,
+    finalize_unresolved_confirmation,
     granted_customer_privileges,
     issue_reauthentication_grant,
     tenant_connector,
@@ -91,6 +92,7 @@ from app.services.passwords import verify_password
 
 logger = logging.getLogger(__name__)
 OPERATION = "user_undelete"
+COMPLETED_STATUSES = frozenset({"succeeded", "reconciled"})
 UndeleteReason = Literal[
     "deleted_in_error", "offboarding_reversed", "security_review_cleared", "business_request"
 ]
@@ -161,6 +163,7 @@ class UserUndeletePreview:
     effect: str
     former_administrator: FormerAdministrator = "none"
     restore_warnings: list[str] = field(default_factory=lambda: list(RESTORE_LIMIT_WARNINGS))
+    replaced_completed_delete: bool = False
 
 
 @dataclass(frozen=True)
@@ -175,7 +178,7 @@ class UserUndeleteResult:
 
 @dataclass(frozen=True)
 class UserUndeleteReconciliationResult:
-    status: Literal["observed_active_unattributed", "unknown"]
+    status: Literal["observed_active_unattributed", "observed_not_restored", "unknown"]
     target_google_id: str
     observed_state: Literal["active", "deleted", "not_found"] | None
     observed_org_unit_path: str | None
@@ -279,22 +282,50 @@ class GoogleWorkspaceUserUndeleteService:
         acquire_mutation_claim_lock(
             self.db, organization_id, f"address:{deleted.primary_email.casefold()}"
         )
-        if conflicting_user_mutation_exists(
-            self.db, organization_id=organization_id, target_google_id=deleted.id
-        ):
-            raise GoogleWorkspaceError(
-                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
-            )
-        self._ensure_address_unclaimed(organization_id, deleted.primary_email)
         existing = self.db.scalar(
             select(GoogleWorkspaceUserUpdateConfirmation).where(
                 GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
                 GoogleWorkspaceUserUpdateConfirmation.target_google_id == deleted.id,
             )
         )
-        if existing is not None and (
-            existing.status in {"executing", "unknown"}
-            or confirmation_blocks_new_preview(existing.status, existing.expires_at)
+        # Delete and restore share the per-target row. A *completed* delete (Google accepted it,
+        # or reconciliation observed it) is final; its evidence lives in the audit log
+        # (``google_workspace.user.deleted`` / ``...user_delete.reconciled``), so a restore preview
+        # may replace the row instead of waiting out the delete's confirmation lifetime. A delete
+        # that is still pending, executing or unknown keeps blocking with a dedicated code.
+        replaces_completed_delete = (
+            existing is not None
+            and existing.operation == "user_delete"
+            and existing.status in COMPLETED_STATUSES
+        )
+        if (
+            existing is not None
+            and existing.operation == "user_delete"
+            and confirmation_claim_is_active(existing.status, existing.expires_at)
+            and not replaces_completed_delete
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_DELETE_UNRESOLVED
+            )
+        if conflicting_user_mutation_exists(
+            self.db,
+            organization_id=organization_id,
+            target_google_id=deleted.id,
+            ignore_confirmation_id=existing.id
+            if existing is not None and replaces_completed_delete
+            else None,
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
+            )
+        self._ensure_address_unclaimed(organization_id, deleted.primary_email)
+        if (
+            existing is not None
+            and not replaces_completed_delete
+            and (
+                existing.status in {"executing", "unknown"}
+                or confirmation_blocks_new_preview(existing.status, existing.expires_at)
+            )
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
@@ -371,6 +402,7 @@ class GoogleWorkspaceUserUndeleteService:
             ),
             former_administrator=former,
             restore_warnings=warnings,
+            replaced_completed_delete=replaces_completed_delete,
         )
 
     def execute(
@@ -474,7 +506,7 @@ class GoogleWorkspaceUserUndeleteService:
         )
         if (
             confirmation is None
-            or confirmation.status != "unknown"
+            or not confirmation_is_unresolved(confirmation.status, confirmation.consumed_at)
             or confirmation.requested_changes_digest
             != canonical_digest(self._intent(reason, org_unit_id, restore_limits_acknowledged))
         ):
@@ -487,34 +519,57 @@ class GoogleWorkspaceUserUndeleteService:
         observed_path: str | None = None
         for attempt in window.attempts():
             attempts = attempt.number
-            observed, observed_path = self._observe(actor, organization_id, confirmation)
+            observed, observed_path = self.observe(actor, organization_id, confirmation)
             if observed == "active":
-                mark_confirmation_reconciled(
-                    self.db, GoogleWorkspaceUserUpdateConfirmation, confirmation.id
-                )
-                return UserUndeleteReconciliationResult(
-                    status="observed_active_unattributed",
-                    target_google_id=confirmation.target_google_id,
-                    observed_state=observed,
-                    observed_org_unit_path=observed_path,
-                    attempts=attempts,
-                    correlation_id=str(confirmation.id),
-                    message=(
-                        "The account is active again, but the timed-out request cannot be "
-                        "conclusively attributed to WGASuite. Verify its data, licenses and "
-                        "group memberships in Google Workspace."
-                    ),
-                )
+                break
+        if observed is None:
+            return UserUndeleteReconciliationResult(
+                status="unknown",
+                target_google_id=confirmation.target_google_id,
+                observed_state=None,
+                observed_org_unit_path=None,
+                attempts=attempts,
+                correlation_id=str(confirmation.id),
+                message=(
+                    "No observation was possible. The outcome remains unknown; do not retry "
+                    "automatically."
+                ),
+            )
+        # Conclusive, never a retry: an active account closes the confirmation as reconciled; an
+        # account that stayed deleted (or is no longer listed) for the whole bounded window closes
+        # it as failed, so the target is no longer blocked and a new restore needs a fresh review.
+        restored = observed == "active"
+        if not finalize_unresolved_confirmation(
+            self.db, confirmation.id, "reconciled" if restored else "failed"
+        ):
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_RECONCILIATION_NOT_AVAILABLE
+            )
+        if restored:
+            return UserUndeleteReconciliationResult(
+                status="observed_active_unattributed",
+                target_google_id=confirmation.target_google_id,
+                observed_state=observed,
+                observed_org_unit_path=observed_path,
+                attempts=attempts,
+                correlation_id=str(confirmation.id),
+                message=(
+                    "The account is active again, but the timed-out request cannot be "
+                    "conclusively attributed to WGASuite. Verify its organizational unit, data, "
+                    "licenses and group memberships in Google Workspace."
+                ),
+            )
         return UserUndeleteReconciliationResult(
-            status="unknown",
+            status="observed_not_restored",
             target_google_id=confirmation.target_google_id,
             observed_state=observed,
-            observed_org_unit_path=observed_path,
+            observed_org_unit_path=None,
             attempts=attempts,
             correlation_id=str(confirmation.id),
             message=(
-                "An active account was not observed. The outcome remains unknown; do not retry "
-                "automatically."
+                "The account is not active, so the restore was not applied as far as WGASuite "
+                "can observe. The confirmation is closed as failed and was not retried; review "
+                "the account again if it must still be restored."
             ),
         )
 
@@ -785,7 +840,7 @@ class GoogleWorkspaceUserUndeleteService:
         finally:
             _close(client, organization_id)
 
-    def _observe(
+    def observe(
         self,
         actor: User,
         organization_id: UUID,

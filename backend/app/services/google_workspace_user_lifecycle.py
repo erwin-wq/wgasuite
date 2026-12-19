@@ -19,7 +19,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.api.deps import user_can_admin_customer
@@ -28,18 +28,72 @@ from app.connectors.google_workspace_recovery import require_google_workspace_re
 from app.core.config import Settings
 from app.models import (
     ConnectorConfig,
+    GoogleWorkspaceUserUpdateConfirmation,
     Organization,
     User,
     WorkspaceTenantReauthenticationGrant,
 )
 from app.services.google_workspace_admin_roles import WorkspaceUserRoleAssignmentInventory
 from app.services.google_workspace_mutation_safety import (
+    CONFIRMATION_LIFETIME,
+    aware_utc,
     confirmation_token_digest,
     issue_confirmation,
 )
 
 DELETE_REAUTH_PURPOSE = "google_workspace_user_delete"
 UNDELETE_REAUTH_PURPOSE = "google_workspace_user_undelete"
+# A confirmation that has been ``executing`` for longer than this lease can no longer belong to a
+# live request (one Google write with a bounded client timeout), so it is treated like an
+# ``unknown`` outcome: reconcilable read-only, never retried.
+EXECUTION_LEASE = 2 * CONFIRMATION_LIFETIME
+
+
+def confirmation_is_unresolved(
+    status: str, consumed_at: datetime | None, *, now: datetime | None = None
+) -> bool:
+    """``unknown``, or ``executing`` past the execution lease (an interrupted request)."""
+
+    if status == "unknown":
+        return True
+    if status != "executing" or consumed_at is None:
+        return False
+    return aware_utc(consumed_at) + EXECUTION_LEASE <= aware_utc(now or datetime.now(UTC))
+
+
+def finalize_unresolved_confirmation(
+    db: Session,
+    confirmation_id: UUID,
+    final_status: str,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Atomically close an unresolved user-update confirmation after a read-only observation.
+
+    Compare-and-set: only an ``unknown`` row, or an ``executing`` row past the lease, moves to
+    ``reconciled`` (target state observed) or ``failed`` (target state not reached). A concurrent
+    resolver, or a request that is still within its lease, leaves the row untouched.
+    """
+
+    if final_status not in {"reconciled", "failed"}:
+        raise ValueError("unresolved confirmations close as reconciled or failed")
+    model = GoogleWorkspaceUserUpdateConfirmation
+    cutoff = aware_utc(now or datetime.now(UTC)) - EXECUTION_LEASE
+    updated_id = db.execute(
+        update(model)
+        .where(
+            model.id == confirmation_id,
+            or_(
+                model.status == "unknown",
+                and_(model.status == "executing", model.consumed_at <= cutoff),
+            ),
+        )
+        .values(status=final_status)
+        .returning(model.id)
+        .execution_options(synchronize_session=False)
+    ).scalar_one_or_none()
+    db.commit()
+    return updated_id is not None
 
 
 def canonical_digest(value: dict[str, Any]) -> str:

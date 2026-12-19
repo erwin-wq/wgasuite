@@ -49,6 +49,7 @@ class UserUndeletePreviewRead(BaseModel):
     effect: str
     former_administrator: FormerAdministrator
     restore_warnings: list[str]
+    replaced_completed_delete: bool = False
 
 
 class UserUndeleteRequest(BaseModel):
@@ -80,7 +81,7 @@ class UserUndeleteReconciliationRequest(BaseModel):
 
 class UserUndeleteReconciliationRead(BaseModel):
     operation: Literal["user_undelete"] = "user_undelete"
-    status: Literal["observed_active_unattributed", "unknown"]
+    status: Literal["observed_active_unattributed", "observed_not_restored", "unknown"]
     target_google_id: str
     observed_state: Literal["active", "deleted", "not_found"] | None
     observed_org_unit_path: str | None

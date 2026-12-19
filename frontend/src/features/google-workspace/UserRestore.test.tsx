@@ -247,6 +247,33 @@ describe("UserRestore", () => {
     expect(screen.getByRole("button", { name: "Close without retrying" })).toBeInTheDocument();
   });
 
+  it("reports a conclusive not-restored reconciliation as not applied, without success", async () => {
+    const onRestored = vi.fn();
+    vi.mocked(executeGoogleWorkspaceUserUndelete).mockRejectedValue(
+      new ApiError("timeout", 504, "google_timeout", { reconciliationAvailable: true, correlationId: "c-3" })
+    );
+    vi.mocked(reconcileGoogleWorkspaceUserUndelete).mockResolvedValue({
+      operation: "user_undelete",
+      status: "observed_not_restored",
+      target_google_id: deleted.id,
+      observed_state: "deleted",
+      observed_org_unit_path: null,
+      attempts: 4,
+      correlation_id: "c-3",
+      message: "The account is not active, so the restore was not applied as far as WGASuite can observe."
+    });
+    const user = userEvent.setup();
+    renderRestore({ onRestored });
+    await prepare(user);
+    await user.type(screen.getByLabelText(/Type “RESTORE/), "RESTORE casey@example.test");
+    await user.click(screen.getByRole("button", { name: "Restore account once" }));
+
+    expect(await screen.findByText("Restore was not applied")).toBeInTheDocument();
+    expect(screen.getByText("c-3")).toBeInTheDocument();
+    expect(onRestored).not.toHaveBeenCalled();
+    expect(executeGoogleWorkspaceUserUndelete).toHaveBeenCalledTimes(1);
+  });
+
   it("allows a confirmed retry after a failed restore with a fresh, empty confirmation", async () => {
     vi.mocked(executeGoogleWorkspaceUserUndelete)
       .mockRejectedValueOnce(new ApiError("rejected", 400, "google_api_error"))

@@ -192,8 +192,13 @@ def conflicting_user_mutation_exists(
     *,
     organization_id: UUID,
     target_google_id: str,
+    ignore_confirmation_id: UUID | None = None,
 ) -> bool:
-    """Check active cross-workflow claims after acquiring the shared target lock."""
+    """Check active cross-workflow claims after acquiring the shared target lock.
+
+    ``ignore_confirmation_id`` lets a caller that is about to replace one specific, already
+    final row (for example a completed user delete replaced by a restore preview) skip it.
+    """
 
     from app.models import (  # Imported lazily to keep the kernel dependency-light.
         GoogleWorkspaceUserOrgUnitConfirmation,
@@ -213,9 +218,11 @@ def conflicting_user_mutation_exists(
                 model.target_google_id == target_google_id,
             )
         )
-        if confirmation is not None and confirmation_claim_is_active(
-            confirmation.status, confirmation.expires_at
+        if confirmation is None or (
+            ignore_confirmation_id is not None and confirmation.id == ignore_confirmation_id
         ):
+            continue
+        if confirmation_claim_is_active(confirmation.status, confirmation.expires_at):
             return True
     return False
 

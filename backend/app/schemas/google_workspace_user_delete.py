@@ -69,7 +69,7 @@ class UserDeleteReconciliationRequest(BaseModel):
 
 class UserDeleteReconciliationRead(BaseModel):
     operation: Literal["user_delete"] = "user_delete"
-    status: Literal["observed_deleted_unattributed", "unknown"]
+    status: Literal["observed_deleted_unattributed", "observed_not_deleted", "unknown"]
     target_google_id: str
     observed_state: Literal["deleted", "active", "not_found"] | None
     attempts: int

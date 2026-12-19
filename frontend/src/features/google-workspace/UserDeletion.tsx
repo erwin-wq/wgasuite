@@ -222,7 +222,7 @@ export function UserDeletion({ organizationId, user, canMutate, onDeleted }: Use
             nextController.signal
           );
           if (requestGeneration.current !== generation) return;
-          if (result.status === "unknown") {
+          if (result.status !== "observed_deleted_unattributed") {
             setUnknown(result);
           } else {
             setOpen(false);
@@ -367,8 +367,16 @@ export function UserDeletion({ organizationId, user, canMutate, onDeleted }: Use
 
         {unknown ? (
           <div className="user-lifecycle-preview">
-            <Alert variant="warning" title="Outcome remains unknown">{unknown.message}</Alert>
-            <p>WGASuite will not retry the deletion. Review the Deleted users page or the Admin console before any new action.</p>
+            <Alert
+              variant={unknown.status === "observed_not_deleted" ? "danger" : "warning"}
+              title={unknown.status === "observed_not_deleted" ? "Deletion was not applied" : "Outcome remains unknown"}
+            >
+              {unknown.message}
+            </Alert>
+            <p>
+              WGASuite will not retry the deletion. Review the Deleted users page or the Admin console before any new action. Correlation ID:{" "}
+              <code>{unknown.correlation_id}</code>
+            </p>
             <Button variant="secondary" onClick={close}>Close without retrying</Button>
           </div>
         ) : null}
