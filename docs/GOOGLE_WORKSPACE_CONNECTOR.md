@@ -434,16 +434,28 @@ customer and OU identities, present the exact change, and issue a five-minute co
 secret is returned once while only its SHA-256 digest is persisted. Execution atomically consumes
 that confirmation and revalidates tenant, connector, immutable identities and the previewed state.
 
+Since DIR-003.5 the confirmation is also bound to the connector ID, its
+`connection_config_revision` and the exact bearer session. Execution re-checks these bindings from
+the database before any Google client is built; a connection change, another session or a legacy
+confirmation issued before revision `0032` is `rejected` with the family's state-changed error and
+no Google write. Both previews and executions also require verified customer-scoped privileges of
+the delegated administrator (creation: `ORGANIZATION_UNITS_CREATE`; description:
+`ORGANIZATION_UNITS_UPDATE`; both with `ORGANIZATION_UNITS_RETRIEVE`; a super-administrator role
+satisfies them) and fail closed with `google_orgunit_privilege_required`.
+
 Description updates also revalidate the target name, path, parent and current description, so a
 confirmation cannot overwrite a description changed after preview. Root and the Workspace Guests
-subtree are protected. Empty input explicitly clears a description; unchanged values and invalid
-control content are rejected. The sole Google write is:
+subtree are protected. Clearing a description is not supported: live tests showed Google accepting
+both `{"description": ""}` and `{"description": null}` without clearing the value, so an empty or
+whitespace-only description is refused at preview with
+`google_orgunit_description_clear_unsupported` before any Google request. Unchanged values and
+invalid control content are rejected. The sole Google write is:
 
 ```text
 Method:      orgunits.patch
 customerId:  verified customerId
 orgUnitPath: verified immutable orgUnitId
-Body:        {"description":"<validated value or empty string>"}
+Body:        {"description":"<validated non-empty value>"}
 Scope:       https://www.googleapis.com/auth/admin.directory.orgunit
 Retries:     0
 ```
