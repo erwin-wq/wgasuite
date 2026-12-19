@@ -54,6 +54,13 @@
   WGASuite roept alleen `licenseAssignments.listForProduct` en `licenseAssignments.get` aan
   (`num_retries=0`). Tenant-overzichten bevatten alleen aantallen; licentiegegevens worden niet
   opgeslagen en audits bevatten alleen aggregaten.
+- License-writes (LIC-001.2) gebruiken dezelfde scope via een aparte, customer-admin-gated
+  `for_licensing_writes` factory en sturen per bevestiging precies één
+  `licenseAssignments.insert`/`patch`/`delete` (`num_retries=0`), alleen voor gereviewde
+  per-user SKU's. Bevestigingen zijn digest-only, eenmalig en gebonden aan tenant, connector-ID en
+  -revisie, sessie, doelgebruiker en een fingerprint van diens licenties voor het product. Remove en
+  reassign vereisen daarnaast SKU-gebonden reauthenticatie en een getypte bevestiging. Audits
+  bevatten alleen ID's, product/SKU-ID's en uitkomsten.
 - Gmail delegate reads gebruiken alleen `gmail.settings.basic`; create/delete gebruiken apart
   alleen `gmail.settings.sharing`. De mailboxeigenaar wordt pas geïmpersoneerd nadat actor,
   organization, Google `customerId` en canonical identity zijn gevalideerd.

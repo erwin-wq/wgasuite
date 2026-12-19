@@ -114,6 +114,13 @@ import type {
   WorkspaceTenantRemovalReceipt,
   WorkspaceTenantRemovalVariant
 } from "../types";
+import type {
+  GoogleWorkspaceLicenseChangeIntent,
+  GoogleWorkspaceLicenseChangePreview,
+  GoogleWorkspaceLicenseChangeReconciliationResult,
+  GoogleWorkspaceLicenseChangeResult,
+  GoogleWorkspaceLicenseWritableCatalogue
+} from "../types";
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8000";
 const AUTH_TOKEN_STORAGE_KEY = "wgasuite.authToken";
@@ -1935,4 +1942,107 @@ export function createFinding(payload: FindingCreate): Promise<Finding> {
     method: "POST",
     body: JSON.stringify(payload)
   });
+}
+
+// LIC-001.2 guarded single-user license changes. Every response is no-store on the server; the
+// confirmation and reauthentication tokens are kept in component memory only.
+const LICENSE_CHANGES_PATH = "google-workspace/users/licenses/changes";
+
+export function getGoogleWorkspaceLicenseChangeCatalogue(
+  organizationId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceLicenseWritableCatalogue> {
+  return request<GoogleWorkspaceLicenseWritableCatalogue>(
+    `/api/v1/organizations/${organizationId}/google-workspace/licenses/changes/catalogue`,
+    { cache: "no-store", signal }
+  );
+}
+
+export function reauthenticateGoogleWorkspaceLicenseChange(
+  organizationId: string,
+  payload: GoogleWorkspaceLicenseChangeIntent & { target_google_id: string; password: string },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserLifecycleReauthentication> {
+  return request<GoogleWorkspaceUserLifecycleReauthentication>(
+    `/api/v1/organizations/${organizationId}/${LICENSE_CHANGES_PATH}/reauthenticate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
+  );
+}
+
+export function previewGoogleWorkspaceLicenseChange(
+  organizationId: string,
+  payload: GoogleWorkspaceLicenseChangeIntent & {
+    target_google_id: string;
+    impact_acknowledged: boolean;
+    reauthentication_token: string | null;
+  },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceLicenseChangePreview> {
+  return request<GoogleWorkspaceLicenseChangePreview>(
+    `/api/v1/organizations/${organizationId}/${LICENSE_CHANGES_PATH}/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
+  );
+}
+
+export function executeGoogleWorkspaceLicenseChange(
+  organizationId: string,
+  payload: GoogleWorkspaceLicenseChangeIntent & {
+    confirmation_token: string;
+    typed_confirmation: string | null;
+    impact_acknowledged: boolean;
+  },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceLicenseChangeResult> {
+  return request<GoogleWorkspaceLicenseChangeResult>(
+    `/api/v1/organizations/${organizationId}/${LICENSE_CHANGES_PATH}/execute`,
+    { method: "POST", body: JSON.stringify(payload), cache: "no-store", signal }
+  );
+}
+
+export function reconcileGoogleWorkspaceLicenseChange(
+  organizationId: string,
+  confirmationToken: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceLicenseChangeReconciliationResult> {
+  return request<GoogleWorkspaceLicenseChangeReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/${LICENSE_CHANGES_PATH}/reconcile`,
+    {
+      method: "POST",
+      body: JSON.stringify({ confirmation_token: confirmationToken }),
+      cache: "no-store",
+      signal
+    }
+  );
+}
+
+export function resolveGoogleWorkspaceLicenseChangeUnknown(
+  organizationId: string,
+  correlationId: string,
+  typedAcknowledgement: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceLicenseChangeReconciliationResult> {
+  return request<GoogleWorkspaceLicenseChangeReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/${LICENSE_CHANGES_PATH}/resolve-unknown`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        correlation_id: correlationId,
+        typed_acknowledgement: typedAcknowledgement
+      }),
+      cache: "no-store",
+      signal
+    }
+  );
 }

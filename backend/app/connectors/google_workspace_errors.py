@@ -270,6 +270,24 @@ class GoogleWorkspaceErrorCode(StrEnum):
     LICENSING_SCOPE_NOT_GRANTED = "licensing_scope_not_granted"
     LICENSING_API_NOT_ENABLED = "licensing_api_not_enabled"
     LICENSING_PRODUCT_UNSUPPORTED = "licensing_product_unsupported"
+    LICENSE_CHANGE_INPUT_INVALID = "license_change_input_invalid"
+    LICENSE_SKU_NOT_WRITABLE = "license_sku_not_writable"
+    LICENSE_PRODUCT_NOT_AVAILABLE = "license_product_not_available"
+    LICENSE_STATE_INCOMPLETE = "license_state_incomplete"
+    LICENSE_ALREADY_ASSIGNED = "license_already_assigned"
+    LICENSE_ASSIGNMENT_NOT_FOUND = "license_assignment_not_found"
+    LICENSE_SEATS_UNAVAILABLE = "license_seats_unavailable"
+    LICENSE_CHANGE_REJECTED = "license_change_rejected"
+    LICENSE_TARGET_PROTECTED = "license_target_protected"
+    LICENSE_CHANGE_UNRESOLVED = "license_change_unresolved"
+    LICENSE_CHANGE_STATE_CHANGED = "license_change_state_changed"
+    LICENSE_CHANGE_CONFIRMATION_INVALID = "license_change_confirmation_invalid"
+    LICENSE_CHANGE_CONFIRMATION_EXPIRED = "license_change_confirmation_expired"
+    LICENSE_CHANGE_CONFIRMATION_USED = "license_change_confirmation_used"
+    LICENSE_CHANGE_TYPED_CONFIRMATION_INVALID = "license_change_typed_confirmation_invalid"
+    LICENSE_CHANGE_REAUTHENTICATION_FAILED = "license_change_reauthentication_failed"
+    LICENSE_CHANGE_REAUTHENTICATION_REQUIRED = "license_change_reauthentication_required"
+    LICENSE_CHANGE_RECONCILIATION_NOT_AVAILABLE = "license_change_reconciliation_not_available"
     GOOGLE_SUBJECT_NOT_FOUND = "google_subject_not_found"
     GOOGLE_SUBJECT_MISMATCH = "google_subject_mismatch"
     ORGANIZATION_ACCESS_DENIED = "organization_access_denied"
@@ -942,6 +960,67 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.LICENSING_PRODUCT_UNSUPPORTED: (
         "The requested license product is not in WGASuite's reviewed catalogue."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_CHANGE_INPUT_INVALID: (
+        "The license change request is invalid. Select one reviewed product and SKU and "
+        "acknowledge the impact."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_SKU_NOT_WRITABLE: (
+        "This product or SKU is not reviewed for license changes in WGASuite."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_PRODUCT_NOT_AVAILABLE: (
+        "This license product is not available to the tenant or could not be read."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_STATE_INCOMPLETE: (
+        "The user's current licenses for this product could not be read completely. Nothing was "
+        "changed; try again."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_ALREADY_ASSIGNED: (
+        "The user already holds a license for this product. Use a license change instead of a new "
+        "assignment."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_ASSIGNMENT_NOT_FOUND: (
+        "The user does not hold the selected license."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_SEATS_UNAVAILABLE: (
+        "Google reported that no license of this SKU is available. Buy or free a license in the "
+        "Admin console, then review the assignment again."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_CHANGE_REJECTED: (
+        "Google rejected the license change. Nothing was retried; review the subscription and the "
+        "user's licenses."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_TARGET_PROTECTED: (
+        "This account is protected from license removal or change in WGASuite."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_CHANGE_UNRESOLVED: (
+        "An earlier license change for this user has an unresolved outcome. Reconcile or resolve "
+        "it before a new change."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_CHANGE_STATE_CHANGED: (
+        "The user, licenses, tenant connection or session changed after the preview. Nothing was "
+        "sent to Google; review the change again."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_INVALID: (
+        "The license change confirmation is invalid."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_EXPIRED: (
+        "The license change confirmation expired. Review the change again."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_USED: (
+        "The license change confirmation was already used or another change is in progress."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_CHANGE_TYPED_CONFIRMATION_INVALID: (
+        "The typed confirmation does not match the required text."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_CHANGE_REAUTHENTICATION_FAILED: (
+        "WGASuite password reauthentication failed."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_CHANGE_REAUTHENTICATION_REQUIRED: (
+        "Recent WGASuite reauthentication for this exact license change is required."
+    ),
+    GoogleWorkspaceErrorCode.LICENSE_CHANGE_RECONCILIATION_NOT_AVAILABLE: (
+        "No unresolved license change is available for reconciliation."
     ),
     GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED: (
         "The current actor cannot operate this organization's connector."

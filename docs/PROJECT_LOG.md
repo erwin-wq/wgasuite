@@ -5,6 +5,22 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-19 — LIC-001.2 guarded single-user license assign, reassign and remove
+
+- Added guarded assign (`licenseAssignments.insert`), reassign within one product (`patch` with the
+  new `skuId`) and remove (`delete`) for one user by immutable ID, limited to a reviewed subset of
+  per-user SKUs. One no-retry write per digest-only, single-use, five-minute confirmation bound to
+  customer, connector ID and revision, bearer session, target, product/SKU(s) and a fingerprint of
+  the user's assignments for the product; new table and Alembic revision `0033_license_changes`.
+- Remove and reassign require an SKU-bound WGASuite reauthentication grant and a typed
+  confirmation, and protect administrators. Seat shortages are reported explicitly
+  (`license_seats_unavailable`); ambiguous outcomes stay `unknown` and are only reconciled
+  read-only or closed by a customer administrator via resolve-unknown.
+- Writes use a new customer-admin-gated `for_licensing_writes` factory; reads keep
+  `for_licensing_reads`. Role: customer administrator, as for other Directory user writes.
+- Mock-tested only (backend, PostgreSQL constraints/concurrency, vitest, Playwright/axe). No live
+  license write was performed; live acceptance is planned on a dedicated synthetic test user only.
+
 ## 2026-12-19 — DIR-003.6 follow-up: admin-coverage change in the user OU move preview
 
 - The guarded single-user OU move preview now shows which OU-scoped admin role assignments gain,

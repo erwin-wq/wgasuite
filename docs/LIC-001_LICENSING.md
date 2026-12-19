@@ -1,8 +1,10 @@
 # LIC-001 — Google Workspace licensing
 
 Status (2026-12-19): **LIC-001.1 read-only license inventory implemented and covered by automated
-tests with mocked Google clients, and live read-only verified by the owner on 2026-12-19 (see §6).** No WGASuite code assigns, changes or removes
-a license. LIC-001.2 (guarded single-user assign/reassign/remove) is designed below but not built.
+tests with mocked Google clients, and live read-only verified by the owner on 2026-12-19 (see §6).**
+**LIC-001.2 guarded single-user assign/reassign/remove implemented and covered by automated tests
+with mocked Google clients only (see §5 and §7); no live license write has been performed.**
+Recovery checkpoint: `docs/LIC-001.2_RECOVERY.md`.
 
 Asana: LIC-001 `1218820050773699` — "read-only SKU and assignment inventory first; safe
 single-user assign/remove where supported … Bulk parity deferred; never remove a real license
@@ -37,10 +39,12 @@ delete license assignments. WGASuite limits that risk in code rather than in the
   customer, active lifecycle, verified Google customer identity);
 - LIC-001.1 only calls `licenseAssignments.listForProduct` and `licenseAssignments.get`. List pages
   run with `num_retries=0` and a 10-second per-request timeout; per-user gets are sent as License
-  Manager batch requests (no backoff retries, 20-second timeout per batch). No write method is
-  referenced anywhere;
-- a future write path (LIC-001.2) must add its own, admin-gated factory method and go through the
-  mutation-safety kernel; it must not reuse `for_licensing_reads`.
+  Manager batch requests (no backoff retries, 20-second timeout per batch). The read path references
+  no write method;
+- the LIC-001.2 write path has its own factory method, `for_licensing_writes`, which requires
+  customer-administrator access (not connector-operation access) before any credential lookup, and
+  is used only by `google_workspace_license_changes.py` through the mutation-safety kernel. Reads in
+  that service (state fingerprint, reconciliation) keep using `for_licensing_reads`.
 
 Granting `apps.licensing` is an explicit owner decision. Tenants that do not grant it keep every
 other WGASuite feature; the license views show a "scope not granted" message instead.
@@ -164,7 +168,9 @@ responses are audited. Failures record the sanitized error code and safe Google 
 
 No database migration was needed: nothing is persisted.
 
-## 5. LIC-001.2 design — guarded single-user assign / reassign / remove (not implemented)
+## 5. LIC-001.2 design — guarded single-user assign / reassign / remove (implemented 2026-12-19)
+
+The design below is implemented as written, with the decisions recorded in §5.1.
 
 Follows `docs/MUTATION_SAFETY.md`. Bulk, CSV, selectors and SKU synchronization stay out of scope.
 
@@ -204,6 +210,89 @@ Follows `docs/MUTATION_SAFETY.md`. Bulk, CSV, selectors and SKU synchronization 
    SKU.** Assign/remove of a paid SKU may incur charges; the owner must approve the SKU and test
    user before any live write.
 
+### 5.1 What is built (LIC-001.2)
+
+Files: `backend/app/services/google_workspace_license_changes.py` (service),
+`backend/app/api/v1/license_changes.py` (router, included in `app/main.py`),
+`backend/app/schemas/google_workspace_license_change.py`,
+`backend/app/models/google_workspace_license_change_confirmation.py`, Alembic revision
+`0033_license_changes`, `for_licensing_writes` in `google_workspace_client.py`, and the frontend
+`UserLicenseChanges.tsx` rendered in the user detail Licenses section.
+
+| Endpoint (`/api/v1/organizations/{id}/google-workspace/...`) | Purpose | Google calls |
+| --- | --- | --- |
+| `GET licenses/changes/catalogue` | Reviewed, writable product/SKU subset for the picker | none |
+| `POST users/licenses/changes/reauthenticate` | Remove/reassign only: WGASuite password → grant | Directory `users.get` (target + delegated admin) |
+| `POST users/licenses/changes/preview` | Validate, read state, issue confirmation | Directory `users.get` ×2, `licenseAssignments.get` per catalogued SKU of the product |
+| `POST users/licenses/changes/execute` | Re-validate and write once | same reads, then one `insert`/`patch`/`delete` |
+| `POST users/licenses/changes/reconcile` | Original actor, by token: bounded read-only observation | `licenseAssignments.get` (1–2 per attempt) |
+| `POST users/licenses/changes/resolve-unknown` | Any customer admin, by correlation ID + `ACKNOWLEDGE UNKNOWN` | one observation |
+
+Decisions:
+
+- **Role.** Every endpoint requires customer-administrator access to the organization's customer
+  (`require_user_status_admin`, the same rule as user delete, suspend, password and profile
+  writes); platform administrators pass this check. License changes are not restore-like, so the
+  `platform_admin`-only rule of user restore does not apply. Resolve-unknown is also
+  customer-admin, consistent with group-alias resolve-unknown, so a lost token cannot lock a user's
+  license changes forever.
+- **Writable SKUs.** `WRITABLE_SKUS` in the service is an explicit, reviewed subset of the read
+  catalogue: Google Workspace Business Starter/Standard/Plus, Enterprise
+  Essentials/Starter/Standard/Plus, Essentials, Enterprise Essentials Plus, Frontline
+  Starter/Standard/Plus; Google Vault (both SKUs); Google Voice; Additional Storage; Cloud
+  Identity and Cloud Identity Premium; AppSheet and AppSheet User Pass. Archived-user (`101034`),
+  education (`101031`, `101037`, education Google-Apps SKUs), Gemini (`101047`, `101068`), legacy
+  G Suite and nonprofit SKUs and the smaller add-ons stay read-only (`license_sku_not_writable`).
+- **Operations.** Assign requires that the user holds no catalogued SKU of the product
+  (`license_already_assigned` otherwise; use reassign). Reassign moves from a held SKU to another
+  reviewed SKU of the same product with `licenseAssignments.patch(productId, skuId=<old>,
+  userId, body={"skuId": <new>})`. Remove deletes one held SKU.
+- **Protected targets.** All operations: the delegated admin subject (ID or any address), the
+  acting WGASuite administrator, the connector service identity, guests (or unknown guest
+  status), archived and deleted users, users outside the verified Google customer. Remove and
+  reassign: also super and delegated administrators (or unknown admin status) —
+  `license_target_protected`. Assign to an administrator is allowed. A user with an `executing`
+  or `unknown` license change (`license_change_unresolved`) or an active user-lifecycle claim
+  (delete, rename, alias, password, OU move, status) cannot get a new preview.
+- **Bindings.** The confirmation row (one per organization + user) stores only the SHA-256 token
+  digest and binds actor, customer, organization, connector ID + `connection_config_revision`,
+  bearer-session digest, verified Google customer, target immutable ID + primary email,
+  operation, product, SKU, new SKU, an intent digest (including the impact acknowledgement) and a
+  state fingerprint (`id`, customer, primary email, archived/guest/admin flags, product and the
+  sorted held SKU IDs). The reauthentication grant (WGASuite password, consumed at preview) is
+  bound to actor, session, tenant, connector revision, target, operation and — because the grant
+  table has no SKU columns — a purpose `google_workspace_license_{remove|reassign}:<digest>` whose
+  digest covers operation, product, SKU and new SKU. A grant for another SKU, session or operation
+  is refused.
+- **Execution.** Intent digest, status, expiry, then local bindings (customer, connector ID and
+  revision, session, grant) are checked from the database before any Google client; the typed
+  confirmation (`REMOVE LICENSE <address>` / `CHANGE LICENSE <address>`) next; then the target and
+  product state are re-read and the fingerprint compared (`license_change_state_changed`, row
+  `rejected`, no write). The local bindings are re-checked under the per-user advisory lock before
+  the atomic `pending → executing` consumption.
+- **Errors.** 412 (or 400/403 with reason `limitExceeded`) → `license_seats_unavailable`; 409 →
+  `license_already_assigned`; 404 → `license_assignment_not_found` (remove/reassign) or
+  `license_product_not_available` (assign); other 400 → `license_change_rejected`; missing grant /
+  401 / `insufficientPermissions` → `licensing_scope_not_granted`; `accessNotConfigured` →
+  `licensing_api_not_enabled`; 403 → `google_forbidden`; 429 → `google_rate_limited`. All are
+  definitive (`failed`). Timeouts, network errors, 5xx and an insert/patch response that does not
+  show the approved product/SKU are `unknown` with a correlation ID. A state read over its 45 s
+  budget fails closed with `license_state_incomplete`.
+- **Reconciliation.** Assign: target SKU held? Remove: SKU no longer held? Reassign: new SKU held
+  and old SKU not held? Applied → `reconciled` (`observed_applied_unattributed`), observed but not
+  applied after the bounded window → `failed` (`observed_not_applied`), no observation → stays
+  `unknown`. Resolve-unknown accepts `unknown` rows and `executing` rows past the 10-minute lease.
+- **Audit.** `google_workspace.license_change.{reauthenticated,previewed,executed,reconciled,resolved}`
+  with the target immutable ID as object, and metadata limited to operation, product/SKU IDs,
+  counts, outcome, correlation ID and states. No tokens, passwords, addresses or raw responses.
+- **Lifecycle coverage.** The new table is included in tenant lifecycle invalidation, the
+  connection-replacement pending guard, tenant removal (archive + allowlisted FK tables).
+
+Known limitations: the state read is one `get` per catalogued SKU of the product (up to 22 for
+Google Workspace) at preview and again at execution; SKUs outside the catalogue are invisible to
+the fingerprint (Google then refuses an assign with 409). License changes do not appear in the
+user-lifecycle conflict check of other families (only the reverse is enforced).
+
 ## 6. Owner actions for live acceptance of LIC-001.1
 
 1. In Google Admin → Security → Access and data control → API controls → Manage Domain-Wide
@@ -226,3 +315,26 @@ lookup returned Business Starter for a test user; one product was skipped as not
 per-user lookup issues one `licenseAssignments.get` per catalogued SKU and took roughly 30–40
 seconds. Follow-up done the same day: the lookup now uses batch requests (2 instead of 70 HTTP
 round trips, see "Per-user lookup performance"); live timing still to be re-checked.
+
+## 7. Owner live-acceptance plan for LIC-001.2 (not performed)
+
+Only on a **dedicated synthetic test user** created for this purpose (no mailbox data, no real
+person). **Never remove or change a real user's license without explicit, written authorization of
+the tenant owner for that specific user and SKU.** Assigning a paid SKU can create charges: the
+owner approves the SKU and the test user before any live write.
+
+1. Create a synthetic test user (for example through WGASuite user creation) in a test OU. Confirm
+   in Admin console → Billing that at least one unassigned seat of the chosen SKU exists (on a
+   Flexible Plan an assignment is billed).
+2. The DWD grant for `apps.licensing` already exists from LIC-001.1; the delegated administrator
+   must be allowed to manage licenses (a super admin works).
+3. Load the test user's licenses, then **Assign** the approved SKU: check the preview impact text,
+   confirm once, and compare with the user's Licenses panel in the Admin console.
+4. Optional, only if a second reviewed SKU of the same product is approved and has a free seat:
+   **Change** to it (reauthentication + typed `CHANGE LICENSE <address>`), then verify.
+5. **Remove** the license from the test user (reauthentication + typed `REMOVE LICENSE <address>`)
+   and verify the seat is released.
+6. Negative checks without writes: try to remove a license from an administrator (refused), and
+   let a preview expire before confirming (refused).
+7. Record the outcome in `docs/PROJECT_LOG.md` and the parity rows (`live_google` evidence), then
+   delete or suspend the synthetic test user.

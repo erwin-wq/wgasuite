@@ -804,6 +804,57 @@ export async function installApiHarness(
       return respond({ alias });
     }
     if (path.endsWith("/google-workspace/licenses/summary")) return respond(licenseSummary);
+    // LIC-001.2 guarded license changes: catalogue, reauthentication and preview only. The
+    // execute route is deliberately absent so any write lands in rejectedWrites.
+    if (path.endsWith("/google-workspace/licenses/changes/catalogue") && method === "GET") {
+      return respond({
+        products: [
+          {
+            product_id: "Google-Apps",
+            product_name: "Google Workspace",
+            skus: [
+              { sku_id: "1010020027", sku_name: "Google Workspace Business Starter" },
+              { sku_id: "1010020028", sku_name: "Google Workspace Business Standard" }
+            ]
+          },
+          { product_id: "Google-Vault", product_name: "Google Vault", skus: [{ sku_id: "Google-Vault", sku_name: "Google Vault" }] }
+        ]
+      });
+    }
+    if (path.endsWith("/google-workspace/users/licenses/changes/reauthenticate") && method === "POST") {
+      return respond({ reauthentication_token: "fictional-license-reauthentication-token", expires_at: "2099-11-21T08:04:00Z" });
+    }
+    if (path.endsWith("/google-workspace/users/licenses/changes/preview") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if ("password" in payload) rejectedWrites.push(`SECRET_IN_PREVIEW ${path}`);
+      if (payload.impact_acknowledged !== true) rejectedWrites.push(`UNACKNOWLEDGED ${path}`);
+      if (payload.operation !== "license_assign" && !payload.reauthentication_token) {
+        rejectedWrites.push(`UNAUTHENTICATED ${path}`);
+      }
+      const remove = payload.operation === "license_remove";
+      return respond({
+        operation: payload.operation,
+        product_id: payload.product_id,
+        sku_id: payload.sku_id,
+        new_sku_id: payload.new_sku_id ?? null,
+        target_google_id: directoryUser.id,
+        primary_email: directoryUser.primary_email,
+        full_name: directoryUser.full_name,
+        product_name: "Google Workspace",
+        sku_name: "Google Workspace Business Standard",
+        new_sku_name: null,
+        current_sku_ids: ["1010020028"],
+        requires_reauthentication: payload.operation !== "license_assign",
+        typed_confirmation: remove ? `REMOVE LICENSE ${directoryUser.primary_email}` : null,
+        confirmation_token: "fictional-license-preview-token",
+        expires_at: "2099-11-21T08:05:00Z",
+        effect: "Remove this license from the user with one licenseAssignments.delete request.",
+        impact_warnings: [
+          "The user loses access to the services of this SKU.",
+          "Billing: on a Flexible Plan charges for this license stop."
+        ]
+      });
+    }
     if (path.endsWith("/google-workspace/users/licenses/list")) {
       return respond({
         user: { id: directoryUser.id, primary_email: directoryUser.primary_email, display_name: directoryUser.full_name },
