@@ -456,6 +456,18 @@ export interface GoogleWorkspaceUserDeleteReconciliationResult {
   message: string;
 }
 
+export interface GoogleWorkspaceUserUnresolvedChangeResolution {
+  correlation_id: string;
+  operation: "user_delete" | "user_undelete" | "password_reset" | "password_change_required";
+  target_google_id: string;
+  previous_status: "unknown" | "executing";
+  observed_state: "deleted" | "active" | "not_found" | null;
+  final_status: "reconciled" | "failed";
+  resolution: "observed_target_state" | "observed_not_applied" | "acknowledged_without_observation";
+  resolved_by_original_actor: boolean;
+  message: string;
+}
+
 export type GoogleWorkspaceUserUndeleteReason =
   | "deleted_in_error"
   | "offboarding_reversed"

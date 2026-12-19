@@ -17,6 +17,8 @@ interface DeletedUserInventoryProps {
   renderRowAction?: (user: GoogleWorkspaceDeletedUser, actions: DeletedUserRowActions) => ReactNode;
   /** Explains why row actions are unavailable for the current role. */
   actionRestriction?: string | null;
+  /** Optional extra panel below the inventory (e.g. the platform-admin resolution tool). */
+  footer?: ReactNode;
 }
 
 export interface DeletedUserRowActions {
@@ -57,7 +59,8 @@ export function DeletedUserInventory({
   connectorConfig,
   canSearch,
   renderRowAction,
-  actionRestriction = null
+  actionRestriction = null,
+  footer = null
 }: DeletedUserInventoryProps) {
   const [users, setUsers] = useState<GoogleWorkspaceDeletedUser[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
@@ -246,6 +249,7 @@ export function DeletedUserInventory({
             onPageSizeChange={(value) => changePageSize(Number(value))}
             disabled={isLoading}
           />
+          {footer}
         </>
       )}
     </section>

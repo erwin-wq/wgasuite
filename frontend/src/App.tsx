@@ -71,6 +71,7 @@ import { WorkspaceConnectionOverview } from "./features/google-workspace/GoogleW
 import { OrganizationalUnits } from "./features/google-workspace/OrganizationalUnits";
 import { UserDirectoryAdministration } from "./features/google-workspace/UserDirectoryAdministration";
 import { DeletedUserInventory } from "./features/google-workspace/DeletedUserInventory";
+import { UnresolvedChangeResolution } from "./features/google-workspace/UnresolvedChangeResolution";
 import { UserRestore } from "./features/google-workspace/UserRestore";
 import { DashboardOverview } from "./features/dashboard/DashboardOverview";
 import { CustomerAdministration } from "./features/administration/CustomerAdministration";
@@ -1646,6 +1647,14 @@ function App() {
                     !canRestoreDeletedUsers && canManageConnectorCredentials
                       ? "Restoring a deleted user requires the WGASuite platform administrator role."
                       : null
+                  }
+                  footer={
+                    googleWorkspaceConnectorConfig?.status === "connected" ? (
+                      <UnresolvedChangeResolution
+                        organizationId={selectedOrganizationId}
+                        canResolve={canRestoreDeletedUsers}
+                      />
+                    ) : null
                   }
                 />
             ) : currentRoute.id === "groups" ? (

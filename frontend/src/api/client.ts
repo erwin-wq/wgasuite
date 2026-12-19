@@ -64,6 +64,7 @@ import type {
   GoogleWorkspaceUserUndeleteReason,
   GoogleWorkspaceUserUndeleteReconciliationResult,
   GoogleWorkspaceUserUndeleteResult,
+  GoogleWorkspaceUserUnresolvedChangeResolution,
   GoogleWorkspaceUserLifecycleReauthentication,
   GoogleWorkspaceUserPasswordMutationResult,
   GoogleWorkspaceUserPasswordOperation,
@@ -934,6 +935,25 @@ export function reconcileGoogleWorkspaceUserUndelete(
   return request<GoogleWorkspaceUserUndeleteReconciliationResult>(
     `/api/v1/organizations/${organizationId}/google-workspace/users/undelete/reconcile`,
     { method: "POST", body: JSON.stringify(payload), signal }
+  );
+}
+
+export function resolveGoogleWorkspaceUserUnresolvedChange(
+  organizationId: string,
+  correlationId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserUnresolvedChangeResolution> {
+  return request<GoogleWorkspaceUserUnresolvedChangeResolution>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/unresolved-changes/resolve`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        correlation_id: correlationId,
+        typed_acknowledgement: "ACKNOWLEDGE UNKNOWN"
+      }),
+      cache: "no-store",
+      signal
+    }
   );
 }
 

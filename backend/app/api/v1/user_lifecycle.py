@@ -40,6 +40,10 @@ from app.schemas.google_workspace_user_delete import (
     UserDeleteReconciliationRequest,
     UserDeleteRequest,
 )
+from app.schemas.google_workspace_user_mutation_resolution import (
+    UserMutationResolutionRead,
+    UserMutationResolutionRequest,
+)
 from app.schemas.google_workspace_user_undelete import (
     UserUndeletePreviewRead,
     UserUndeletePreviewRequest,
@@ -59,6 +63,9 @@ from app.services.google_workspace_mutation_safety import (
 from app.services.google_workspace_user_delete import (
     GoogleWorkspaceUserDeleteService,
     UserDeleteAmbiguousError,
+)
+from app.services.google_workspace_user_mutation_resolution import (
+    GoogleWorkspaceUserMutationResolutionService,
 )
 from app.services.google_workspace_user_undelete import (
     GoogleWorkspaceUserUndeleteService,
@@ -188,7 +195,15 @@ PRIVILEGE_CODES = frozenset(
         GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_PRIVILEGE_REQUIRED,
         GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_SUPER_ADMIN_REQUIRED,
         GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_MUTATION_RESOLUTION_PLATFORM_ADMIN_REQUIRED,
         GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED,
+    }
+)
+RESOLUTION_REJECTION_CODES = frozenset(
+    {
+        GoogleWorkspaceErrorCode.GOOGLE_USER_MUTATION_RESOLUTION_NOT_AVAILABLE,
+        GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH,
+        GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH,
     }
 )
 NOT_FOUND_CODES = frozenset(
@@ -468,15 +483,15 @@ def _undelete_audit_base(reason: str) -> dict[str, object]:
     return {"lifecycle_operation": "user_undelete", "reason_category": reason}
 
 
-def require_restore_admin(
-    *, db: Session, current_user: User, organization: Organization, action: str
+def require_platform_admin_for_tenant(
+    *,
+    db: Session,
+    current_user: User,
+    organization: Organization,
+    action: str,
+    code: GoogleWorkspaceErrorCode,
 ) -> None:
-    """Restore needs tenant access *and* the highest WGASuite role (owner decision 2026-12-19).
-
-    Applied to every restore endpoint, including the read-only reconcile: reconciliation is only
-    available on a confirmation the same actor created, so the stricter role costs nothing and
-    keeps one consistent authorization rule for the whole restore family.
-    """
+    """Tenant access (customer-admin rule) *and* the highest WGASuite role."""
 
     require_user_status_admin(
         db=db, current_user=current_user, organization=organization, action=action
@@ -491,18 +506,30 @@ def require_restore_admin(
         object_id=organization.id,
         customer_id=organization.customer_id,
         outcome="rejected",
-        reason=GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED.value,
+        reason=code.value,
     )
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail={
-            "code": GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED.value,
-            "message": str(
-                GoogleWorkspaceError(
-                    GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED
-                )
-            ),
-        },
+        detail={"code": code.value, "message": str(GoogleWorkspaceError(code))},
+    )
+
+
+def require_restore_admin(
+    *, db: Session, current_user: User, organization: Organization, action: str
+) -> None:
+    """Restore needs tenant access *and* the highest WGASuite role (owner decision 2026-12-19).
+
+    Applied to every restore endpoint, including the read-only reconcile: reconciliation is only
+    available on a confirmation the same actor created, so the stricter role costs nothing and
+    keeps one consistent authorization rule for the whole restore family.
+    """
+
+    require_platform_admin_for_tenant(
+        db=db,
+        current_user=current_user,
+        organization=organization,
+        action=action,
+        code=GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_PLATFORM_ADMIN_REQUIRED,
     )
 
 
@@ -742,6 +769,73 @@ def reconcile_google_workspace_user_undelete(
         ),
     )
     return UserUndeleteReconciliationRead(**result.__dict__)
+
+
+@user_lifecycle_router.post(
+    "/organizations/{organization_id}/google-workspace/users/unresolved-changes/resolve",
+    response_model=UserMutationResolutionRead,
+    tags=["google-workspace"],
+)
+def resolve_google_workspace_user_unresolved_change(
+    organization_id: UUID,
+    payload: UserMutationResolutionRequest,
+    response: Response,
+    db: DbSession,
+    current_user: CurrentUser,
+) -> UserMutationResolutionRead:
+    """Platform-admin escape for an unknown/stale delete, restore or password confirmation."""
+
+    no_store(response)
+    organization = get_organization_or_404(db, organization_id)
+    action = "google_workspace.user_change.resolved"
+    require_platform_admin_for_tenant(
+        db=db,
+        current_user=current_user,
+        organization=organization,
+        action=action,
+        code=GoogleWorkspaceErrorCode.GOOGLE_USER_MUTATION_RESOLUTION_PLATFORM_ADMIN_REQUIRED,
+    )
+    try:
+        result = GoogleWorkspaceUserMutationResolutionService.from_settings(db).resolve(
+            actor=current_user,
+            organization_id=organization.id,
+            correlation_id=payload.correlation_id,
+            typed_acknowledgement=payload.typed_acknowledgement,
+        )
+    except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user_change",
+            object_id=payload.correlation_id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in RESOLUTION_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"correlation_id": str(payload.correlation_id)}),
+        )
+        raise lifecycle_http_error(error, RESOLUTION_REJECTION_CODES) from None
+    record_audit_event(
+        db=db,
+        actor=current_user,
+        action=action,
+        object_type="google_workspace_user",
+        object_id=result.target_google_id,
+        customer_id=organization.customer_id,
+        reason=result.final_status,
+        metadata=mutation_audit_metadata(
+            {
+                "lifecycle_operation": result.operation,
+                "correlation_id": result.correlation_id,
+                "previous_state": result.previous_status,
+                "observed_state": result.observed_state,
+                "final_state": result.final_status,
+                "resolution": result.resolution,
+                "resolved_by_original_actor": result.resolved_by_original_actor,
+            }
+        ),
+    )
+    return UserMutationResolutionRead(**result.__dict__)
 
 
 def _confirmation_for_token(
