@@ -5015,11 +5015,16 @@ h4 {
   min-width: 0;
 }
 
+.group-alias-earlier-unknown,
 .group-alias-unknown,
 .group-alias-unknown form {
   display: grid;
   gap: var(--space-4);
   min-width: 0;
+}
+
+.group-alias-earlier-unknown > .ui-button {
+  justify-self: start;
 }
 
 .group-alias-unknown h4 {

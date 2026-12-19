@@ -11,6 +11,7 @@ import type {
 } from "../../types";
 
 export const GROUP_ALIAS_RESOLVE_ACKNOWLEDGEMENT = "RESOLVE UNKNOWN";
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface UnresolvedGroupAliasChange {
   correlationId: string;
@@ -20,7 +21,8 @@ export interface UnresolvedGroupAliasChange {
 
 interface GroupAliasUnknownResolutionProps {
   organizationId: string;
-  change: UnresolvedGroupAliasChange;
+  /** The in-session unknown change; without it the administrator enters the correlation ID. */
+  change?: UnresolvedGroupAliasChange | null;
   onResolved: (result: GoogleWorkspaceGroupAliasReconciliationResult) => Promise<void> | void;
   onDismiss: () => void;
 }
@@ -45,6 +47,7 @@ export function GroupAliasUnknownResolution({
   onDismiss
 }: GroupAliasUnknownResolutionProps) {
   const [acknowledgement, setAcknowledgement] = useState("");
+  const [enteredCorrelationId, setEnteredCorrelationId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
@@ -52,8 +55,13 @@ export function GroupAliasUnknownResolution({
 
   useEffect(() => () => controller.current?.abort(), []);
 
-  const ready = acknowledgement === GROUP_ALIAS_RESOLVE_ACKNOWLEDGEMENT && !busy;
-  const verb = change.operation === "group_alias_add" ? "add" : "remove";
+  const correlationId = change ? change.correlationId : enteredCorrelationId.trim();
+  const ready =
+    (change ? true : UUID_PATTERN.test(correlationId)) &&
+    acknowledgement === GROUP_ALIAS_RESOLVE_ACKNOWLEDGEMENT &&
+    !busy;
+  const verb = change?.operation === "group_alias_add" ? "add" : "remove";
+  const headingId = change ? "group-alias-unknown-heading" : "group-alias-earlier-unknown-heading";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -67,10 +75,12 @@ export function GroupAliasUnknownResolution({
     try {
       const result = await resolveUnknownGoogleWorkspaceGroupAlias(
         organizationId,
-        change.correlationId,
+        correlationId,
         nextController.signal
       );
       if (nextController.signal.aborted) return;
+      setEnteredCorrelationId("");
+      setAcknowledgement("");
       await onResolved(result);
     } catch (requestError) {
       if (!nextController.signal.aborted) setError(resolutionError(requestError));
@@ -84,16 +94,28 @@ export function GroupAliasUnknownResolution({
   }
 
   return (
-    <section className="group-alias-unknown" aria-labelledby="group-alias-unknown-heading">
-      <h4 id="group-alias-unknown-heading">
-        <ShieldAlert aria-hidden="true" /> Resolve the unknown group alias {verb}
+    <section className="group-alias-unknown" aria-labelledby={headingId}>
+      <h4 id={headingId}>
+        <ShieldAlert aria-hidden="true" />{" "}
+        {change ? `Resolve the unknown group alias ${verb}` : "Resolve an earlier unknown alias change"}
       </h4>
-      <p>
+      {change ? <p>
         The {verb} of <strong>{change.alias}</strong> keeps alias changes for this group locked until it is resolved.
         WGASuite reads the group&apos;s current aliases once, records the change as applied or not applied from what
         Google shows, and never resubmits the original request.
-      </p>
+      </p> : <p>
+        A group alias add or remove whose Google outcome stayed unknown keeps alias changes for that group locked.
+        Enter the correlation ID (reference) shown with that unknown outcome. WGASuite reads the group&apos;s current
+        aliases once, records the change as applied or not applied, and never resubmits the original request.
+      </p>}
       <form onSubmit={(event) => void submit(event)}>
+        {change ? null : <Input
+          label="Correlation ID"
+          value={enteredCorrelationId}
+          autoComplete="off"
+          spellCheck={false}
+          onChange={(event) => setEnteredCorrelationId(event.target.value)}
+        />}
         <Input
           label={`Type “${GROUP_ALIAS_RESOLVE_ACKNOWLEDGEMENT}” to confirm`}
           value={acknowledgement}
@@ -102,7 +124,7 @@ export function GroupAliasUnknownResolution({
           onChange={(event) => setAcknowledgement(event.target.value)}
         />
         <div className="user-profile-form-actions">
-          <Button variant="secondary" onClick={onDismiss} disabled={busy}>Leave unresolved</Button>
+          <Button variant="secondary" onClick={onDismiss} disabled={busy}>{change ? "Leave unresolved" : "Cancel"}</Button>
           <Button type="submit" variant="secondary" loading={busy} disabled={!ready}>
             Check Google and resolve
           </Button>
