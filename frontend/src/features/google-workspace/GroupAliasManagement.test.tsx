@@ -6,7 +6,8 @@ import {
   executeGoogleWorkspaceGroupAlias,
   getGoogleWorkspaceGroupAliasInventory,
   previewGoogleWorkspaceGroupAlias,
-  reconcileGoogleWorkspaceGroupAlias
+  reconcileGoogleWorkspaceGroupAlias,
+  resolveUnknownGoogleWorkspaceGroupAlias
 } from "../../api/client";
 import type {
   GoogleWorkspaceGroup,
@@ -22,7 +23,8 @@ vi.mock("../../api/client", async (loadOriginal) => {
     executeGoogleWorkspaceGroupAlias: vi.fn(),
     getGoogleWorkspaceGroupAliasInventory: vi.fn(),
     previewGoogleWorkspaceGroupAlias: vi.fn(),
-    reconcileGoogleWorkspaceGroupAlias: vi.fn()
+    reconcileGoogleWorkspaceGroupAlias: vi.fn(),
+    resolveUnknownGoogleWorkspaceGroupAlias: vi.fn()
   };
 });
 
@@ -290,6 +292,170 @@ describe("GroupAliasManagement", () => {
     const notice = await screen.findByText(/The outcome remains unknown and was not resubmitted/);
     expect(notice.closest(".ui-alert")).toHaveClass("ui-alert--warning");
     expect(executeGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no resolve-unknown action once reconciliation observed the outcome", async () => {
+    ambiguousExecute("uncertain@example.test");
+    vi.mocked(reconcileGoogleWorkspaceGroupAlias).mockResolvedValue(reconciliation("observed_unattributed"));
+    renderPanel();
+    await confirmAmbiguousAdd();
+
+    expect(await screen.findByText(/Reconciliation finished with observed_unattributed/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Check Google and resolve" })).not.toBeInTheDocument();
+  });
+
+  it("resolves a still-unknown outcome read-only by correlation ID and refreshes the aliases", async () => {
+    ambiguousExecute("uncertain@example.test");
+    vi.mocked(reconcileGoogleWorkspaceGroupAlias).mockResolvedValue(reconciliation("unknown"));
+    vi.mocked(resolveUnknownGoogleWorkspaceGroupAlias).mockResolvedValue({
+      ...reconciliation("observed_not_applied"),
+      message: "Google does not show the approved group alias state."
+    });
+    const { onAliasesChanged } = renderPanel();
+    await confirmAmbiguousAdd();
+
+    const section = await screen.findByRole("region", { name: /Resolve the unknown group alias add/ });
+    expect(section).toHaveTextContent("uncertain@example.test");
+    await waitFor(() => expect(onAliasesChanged).toHaveBeenCalledTimes(1));
+    const resolve = screen.getByRole("button", { name: "Check Google and resolve" });
+    expect(resolve).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Type “RESOLVE UNKNOWN”/), { target: { value: "resolve unknown" } });
+    expect(resolve).toBeDisabled();
+    fireEvent.change(screen.getByLabelText(/Type “RESOLVE UNKNOWN”/), { target: { value: "RESOLVE UNKNOWN" } });
+    expect(resolve).toBeEnabled();
+    fireEvent.click(resolve);
+
+    const notice = await screen.findByText(/Google does not show the approved group alias state\. Reference: correlation-1\./);
+    expect(notice.closest(".ui-alert")).toHaveClass("ui-alert--info");
+    expect(resolveUnknownGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+    expect(resolveUnknownGoogleWorkspaceGroupAlias).toHaveBeenCalledWith(
+      "organization-1",
+      "correlation-1",
+      expect.any(AbortSignal)
+    );
+    expect(screen.queryByRole("region", { name: /Resolve the unknown group alias/ })).not.toBeInTheDocument();
+    await waitFor(() => expect(onAliasesChanged).toHaveBeenCalledTimes(2));
+    expect(getGoogleWorkspaceGroupAliasInventory).toHaveBeenCalledTimes(3);
+    expect(executeGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the resolve-unknown action with the write's correlation ID when reconciliation fails", async () => {
+    ambiguousExecute("uncertain@example.test");
+    vi.mocked(reconcileGoogleWorkspaceGroupAlias).mockRejectedValue(
+      new ApiError("Expired.", 409, "google_group_alias_reconciliation_expired")
+    );
+    vi.mocked(resolveUnknownGoogleWorkspaceGroupAlias).mockRejectedValue(
+      new ApiError("Not available.", 409, "google_group_alias_reconciliation_not_available")
+    );
+    const { onAliasesChanged } = renderPanel();
+    await confirmAmbiguousAdd();
+
+    await screen.findByRole("region", { name: /Resolve the unknown group alias add/ });
+    await waitFor(() => expect(onAliasesChanged).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByLabelText(/Type “RESOLVE UNKNOWN”/), { target: { value: "RESOLVE UNKNOWN" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check Google and resolve" }));
+
+    expect(await screen.findByText(/No unresolved group alias change with this reference exists/)).toBeVisible();
+    expect(resolveUnknownGoogleWorkspaceGroupAlias).toHaveBeenCalledWith(
+      "organization-1",
+      "correlation-1",
+      expect.any(AbortSignal)
+    );
+    expect(screen.getByRole("button", { name: "Check Google and resolve" })).toBeEnabled();
+    expect(onAliasesChanged).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Leave unresolved" }));
+    expect(screen.queryByRole("region", { name: /Resolve the unknown group alias/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/The outcome remains unknown and was not resubmitted/)).toBeVisible();
+  });
+
+  const EARLIER_CORRELATION = "4f6d2a3e-0d0b-4a8e-9b3c-2f1e5d6c7b8a";
+
+  it("resolves an earlier unknown change by a manually entered correlation ID", async () => {
+    vi.mocked(resolveUnknownGoogleWorkspaceGroupAlias).mockResolvedValue({
+      ...reconciliation("observed_unattributed"),
+      correlation_id: EARLIER_CORRELATION,
+      message: "The approved group alias state is visible."
+    });
+    const { onAliasesChanged } = renderPanel();
+    const toggle = await screen.findByRole("button", { name: "Resolve an earlier unknown alias change" });
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByLabelText("Correlation ID")).not.toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("region", { name: /Resolve an earlier unknown alias change/ })).toBeVisible();
+
+    const resolve = screen.getByRole("button", { name: "Check Google and resolve" });
+    fireEvent.change(screen.getByLabelText("Correlation ID"), { target: { value: "not-a-uuid" } });
+    fireEvent.change(screen.getByLabelText(/Type “RESOLVE UNKNOWN”/), { target: { value: "RESOLVE UNKNOWN" } });
+    expect(resolve).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Correlation ID"), { target: { value: ` ${EARLIER_CORRELATION} ` } });
+    expect(resolve).toBeEnabled();
+    fireEvent.click(resolve);
+
+    const notice = await screen.findByText(
+      new RegExp(`The approved group alias state is visible\\. Reference: ${EARLIER_CORRELATION}\\.`)
+    );
+    expect(notice.closest(".ui-alert")).toHaveClass("ui-alert--warning");
+    expect(resolveUnknownGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+    expect(resolveUnknownGoogleWorkspaceGroupAlias).toHaveBeenCalledWith(
+      "organization-1",
+      EARLIER_CORRELATION,
+      expect.any(AbortSignal)
+    );
+    expect(screen.queryByLabelText("Correlation ID")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Resolve an earlier unknown alias change" }))
+      .toHaveAttribute("aria-expanded", "false");
+    await waitFor(() => expect(onAliasesChanged).toHaveBeenCalledTimes(1));
+    expect(getGoogleWorkspaceGroupAliasInventory).toHaveBeenCalledTimes(2);
+    expect(executeGoogleWorkspaceGroupAlias).not.toHaveBeenCalled();
+  });
+
+  it("explains an earlier correlation ID that cannot be resolved without refreshing", async () => {
+    vi.mocked(resolveUnknownGoogleWorkspaceGroupAlias).mockRejectedValue(
+      new ApiError("Not available.", 409, "google_group_alias_reconciliation_not_available")
+    );
+    const { onAliasesChanged } = renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "Resolve an earlier unknown alias change" }));
+    fireEvent.change(screen.getByLabelText("Correlation ID"), { target: { value: EARLIER_CORRELATION } });
+    fireEvent.change(screen.getByLabelText(/Type “RESOLVE UNKNOWN”/), { target: { value: "RESOLVE UNKNOWN" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check Google and resolve" }));
+
+    expect(await screen.findByText(/No unresolved group alias change with this reference exists/)).toBeVisible();
+    expect(resolveUnknownGoogleWorkspaceGroupAlias).toHaveBeenCalledTimes(1);
+    expect(screen.getByLabelText("Correlation ID")).toHaveValue(EARLIER_CORRELATION);
+    expect(onAliasesChanged).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByLabelText("Correlation ID")).not.toBeInTheDocument();
+  });
+
+  it("hides the earlier-change section for read-only viewers", () => {
+    render(
+      <GroupAliasManagement organizationId="organization-1" group={group} canMutate={false} onAliasesChanged={vi.fn()} />
+    );
+    expect(screen.queryByRole("button", { name: "Resolve an earlier unknown alias change" })).not.toBeInTheDocument();
+  });
+
+  it("points to the earlier-change section when a preview is blocked by a used confirmation", async () => {
+    vi.mocked(previewGoogleWorkspaceGroupAlias).mockRejectedValue(
+      new ApiError("Used.", 409, "google_group_alias_confirmation_used")
+    );
+    renderPanel();
+    await reviewAdd("blocked");
+    expect(
+      await screen.findByText(/An earlier group alias change for this group may still be unresolved\./)
+    ).toBeVisible();
+  });
+
+  it("does not add the unresolved hint to other preview errors", async () => {
+    vi.mocked(previewGoogleWorkspaceGroupAlias).mockRejectedValue(
+      new ApiError("Changed.", 409, "google_group_alias_state_changed")
+    );
+    renderPanel();
+    await reviewAdd("changed");
+    expect(await screen.findByText(/Refresh and review again\.$/)).toBeVisible();
+    expect(screen.queryByText(/may still be unresolved/)).not.toBeInTheDocument();
   });
 
   it("ignores a late reconciliation result after switching group and clears busy", async () => {

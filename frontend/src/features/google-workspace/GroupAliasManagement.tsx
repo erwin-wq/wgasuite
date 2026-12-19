@@ -1,4 +1,4 @@
-import { AlertTriangle, AtSign, Plus, Trash2 } from "lucide-react";
+import { AlertTriangle, AtSign, ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react";
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
@@ -16,8 +16,10 @@ import { Modal } from "../../components/ui/Modal";
 import type {
   GoogleWorkspaceGroup,
   GoogleWorkspaceGroupAliasInventory,
-  GoogleWorkspaceGroupAliasPreview
+  GoogleWorkspaceGroupAliasPreview,
+  GoogleWorkspaceGroupAliasReconciliationResult
 } from "../../types";
+import { GroupAliasUnknownResolution, type UnresolvedGroupAliasChange } from "./GroupAliasUnknownResolution";
 
 interface GroupAliasManagementProps {
   organizationId: string;
@@ -32,6 +34,16 @@ const REVIEW_AGAIN_CODES = new Set([
   "google_group_alias_confirmation_used",
   "google_group_alias_confirmation_invalid"
 ]);
+
+const EARLIER_UNKNOWN_HINT =
+  "An earlier group alias change for this group may still be unresolved. If it was reported as unknown, use “Resolve an earlier unknown alias change” below with its reference.";
+
+function groupAliasPreviewError(error: unknown): string {
+  const message = groupAliasError(error);
+  return error instanceof ApiError && error.code === "google_group_alias_confirmation_used"
+    ? `${message} ${EARLIER_UNKNOWN_HINT}`
+    : message;
+}
 
 function groupAliasError(error: unknown): string {
   if (!(error instanceof ApiError)) return "The group alias operation could not be completed safely.";
@@ -78,6 +90,8 @@ export function GroupAliasManagement({
   const [domain, setDomain] = useState("");
   const [preview, setPreview] = useState<GoogleWorkspaceGroupAliasPreview | null>(null);
   const [typedConfirmation, setTypedConfirmation] = useState("");
+  const [unresolved, setUnresolved] = useState<UnresolvedGroupAliasChange | null>(null);
+  const [earlierResolveOpen, setEarlierResolveOpen] = useState(false);
   const generation = useRef(0);
   const inFlight = useRef(false);
   const controller = useRef<AbortController | null>(null);
@@ -138,6 +152,8 @@ export function GroupAliasManagement({
   useEffect(() => {
     setSuccess(null);
     setNotice(null);
+    setUnresolved(null);
+    setEarlierResolveOpen(false);
   }, [organizationId, group.id]);
 
   const proposedAlias = useMemo(
@@ -170,7 +186,7 @@ export function GroupAliasManagement({
       const result = await previewGoogleWorkspaceGroupAlias(organizationId, operation, group.id, alias);
       if (generation.current === currentGeneration) setPreview(result);
     } catch (requestError) {
-      if (generation.current === currentGeneration) setError(groupAliasError(requestError));
+      if (generation.current === currentGeneration) setError(groupAliasPreviewError(requestError));
     } finally {
       inFlight.current = false;
       if (generation.current === currentGeneration) setBusy(false);
@@ -186,6 +202,7 @@ export function GroupAliasManagement({
     setBusy(true);
     setError(null);
     setNotice(null);
+    setUnresolved(null);
     try {
       const result = await executeGoogleWorkspaceGroupAlias(
         organizationId,
@@ -211,6 +228,8 @@ export function GroupAliasManagement({
         setPreview(null);
         setTypedConfirmation("");
         let outcome: { variant: "warning" | "info"; message: string };
+        // Only a still-unknown outcome is offered the read-only resolve-unknown escape.
+        let stillUnknown: UnresolvedGroupAliasChange | null = null;
         try {
           const result = await reconcileGoogleWorkspaceGroupAlias(
             organizationId,
@@ -221,11 +240,25 @@ export function GroupAliasManagement({
             variant: result.status === "observed_not_applied" ? "info" : "warning",
             message: `${result.message} Reference: ${result.correlation_id}.`
           };
+          if (result.status === "unknown") {
+            stillUnknown = {
+              correlationId: result.correlation_id,
+              alias: result.alias,
+              operation: result.operation
+            };
+          }
         } catch (reconciliationError) {
           outcome = {
             variant: "warning",
             message: `The outcome remains unknown and was not resubmitted. ${groupAliasError(reconciliationError)}`
           };
+          if (requestError.correlationId) {
+            stillUnknown = {
+              correlationId: requestError.correlationId,
+              alias: consumed.alias,
+              operation: consumed.operation
+            };
+          }
         }
         if (generation.current !== currentGeneration) return;
         setAddOpen(false);
@@ -233,6 +266,7 @@ export function GroupAliasManagement({
         setLocalPart("");
         setSuccess(null);
         setNotice(outcome);
+        setUnresolved(stillUnknown);
         setBusy(false);
         await loadInventory();
         await onAliasesChanged();
@@ -243,6 +277,18 @@ export function GroupAliasManagement({
       inFlight.current = false;
       if (generation.current === currentGeneration) setBusy(false);
     }
+  }
+
+  async function handleUnknownResolved(result: GoogleWorkspaceGroupAliasReconciliationResult) {
+    setUnresolved(null);
+    setEarlierResolveOpen(false);
+    setSuccess(null);
+    setNotice({
+      variant: result.status === "observed_not_applied" ? "info" : "warning",
+      message: `${result.message} Reference: ${result.correlation_id}.`
+    });
+    await loadInventory();
+    await onAliasesChanged();
   }
 
   const operation = removeAlias ? "remove" : "add";
@@ -308,6 +354,32 @@ export function GroupAliasManagement({
         </div> : <p className="group-safety-note">Only customer administrators can change group aliases.</p>}
         {success ? <Alert variant="success">{success}</Alert> : null}
         {notice ? <Alert variant={notice.variant}>{notice.message}</Alert> : null}
+        {canMutate && unresolved ? <GroupAliasUnknownResolution
+          key={unresolved.correlationId}
+          organizationId={organizationId}
+          change={unresolved}
+          onResolved={handleUnknownResolved}
+          onDismiss={() => setUnresolved(null)}
+        /> : null}
+        {canMutate && !unresolved ? <div className="group-alias-earlier-unknown">
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-expanded={earlierResolveOpen}
+            aria-controls={earlierResolveOpen ? "group-alias-earlier-unknown-panel" : undefined}
+            onClick={() => setEarlierResolveOpen((open) => !open)}
+          >
+            {earlierResolveOpen ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+            Resolve an earlier unknown alias change
+          </Button>
+          {earlierResolveOpen ? <div id="group-alias-earlier-unknown-panel">
+            <GroupAliasUnknownResolution
+              organizationId={organizationId}
+              onResolved={handleUnknownResolved}
+              onDismiss={() => setEarlierResolveOpen(false)}
+            />
+          </div> : null}
+        </div> : null}
         {error && !dialogOpen ? <Alert variant="danger">{error}</Alert> : null}
       </div>
 
