@@ -3,8 +3,9 @@
 Uses the Enterprise License Manager API (licensing v1). Google offers no read-only licensing
 scope: ``apps.licensing`` also authorizes assignment writes. This service therefore isolates the
 scope in its own allowed-scope set and only ever issues ``licenseAssignments.listForProduct`` and
-``licenseAssignments.get`` with retries disabled. It stores nothing and never returns or audits the
-user identities contained in tenant-wide listings; the tenant summary is aggregate counts only.
+``licenseAssignments.get`` (the latter sent as License Manager batch requests) with retries
+disabled. It stores nothing and never returns or audits the user identities contained in
+tenant-wide listings; the tenant summary is aggregate counts only.
 """
 
 from __future__ import annotations
@@ -43,6 +44,12 @@ MAX_SUMMARY_SECONDS = 60.0
 MAX_USER_LOOKUP_REQUESTS = 100
 MAX_USER_LOOKUP_SECONDS = 45.0
 REQUEST_TIMEOUT_SECONDS = 10.0
+# Per-user lookups send licenseAssignments.get calls as License Manager batch requests
+# (https://licensing.googleapis.com/batch; Google allows up to 1000 calls per batch, each call
+# still counts as one request against quota). 50 keeps a batch small enough to finish well within
+# the per-HTTP timeout even if Google executes its items one after another.
+USER_LOOKUP_BATCH_SIZE = 50
+USER_LOOKUP_BATCH_TIMEOUT_SECONDS = 20.0
 LIST_FIELDS = "items(productId,skuId,skuName),nextPageToken"
 GET_FIELDS = "productId,skuId,skuName,userId"
 MAX_PAGE_TOKEN_LENGTH = 4096
@@ -247,6 +254,33 @@ class UserLicenseInventory:
     google_request_count: int
 
 
+GetState = Literal["assigned", "not_assigned", "unavailable", "unchecked"]
+
+
+@dataclass(frozen=True)
+class _GetOutcome:
+    state: GetState
+    response: Any = None
+
+
+_NOT_ASSIGNED = _GetOutcome("not_assigned")
+_UNCHECKED = _GetOutcome("unchecked")
+TRANSIENT_ITEM_ERRORS = frozenset(
+    {
+        GoogleWorkspaceErrorCode.GOOGLE_RATE_LIMITED,
+        GoogleWorkspaceErrorCode.GOOGLE_SERVICE_UNAVAILABLE,
+        GoogleWorkspaceErrorCode.GOOGLE_TIMEOUT,
+    }
+)
+
+
+@dataclass
+class _LookupBudget:
+    deadline: float
+    remaining_requests: int
+    request_count: int = 0
+
+
 class _ProductUnavailable(Exception):
     def __init__(self, reason: UnavailableReason) -> None:
         super().__init__(reason)
@@ -376,6 +410,16 @@ class GoogleWorkspaceLicensing:
         user_id: str,
         product_ids: Sequence[str] | None = None,
     ) -> UserLicenseInventory:
+        """Read one user's catalogued assignments with batched ``licenseAssignments.get`` calls.
+
+        Two phases, each sent as License Manager batch requests (``/batch``, at most
+        ``USER_LOOKUP_BATCH_SIZE`` gets per HTTP round trip): first one get for the first SKU of
+        every product, which also tells whether the tenant has the product at all; then the
+        remaining SKUs of the products that are available. Batches are sent sequentially from a
+        single client (no threads), so the number of HTTP round trips drops from one per SKU to
+        typically two, while the request (quota) count stays bounded by the same budget.
+        """
+
         products = self.select_products(product_ids)
         normalized_id = user_id.strip()
         if not normalized_id.isdigit() or len(normalized_id) > 30:
@@ -385,38 +429,48 @@ class GoogleWorkspaceLicensing:
         )
         primary_email = user.primary_email
         client: Any | None = None
-        request_count = 0
-        unchecked = 0
-        checked_products = 0
-        deadline = self.monotonic() + MAX_USER_LOOKUP_SECONDS
+        budget = _LookupBudget(
+            deadline=self.monotonic() + MAX_USER_LOOKUP_SECONDS,
+            remaining_requests=MAX_USER_LOOKUP_REQUESTS,
+        )
+        outcomes: dict[tuple[int, int], _GetOutcome] = {}
+        try:
+            client = self._client(
+                actor, organization_id, timeout_seconds=USER_LOOKUP_BATCH_TIMEOUT_SECONDS
+            )
+            first_keys = [(index, 0) for index, product in enumerate(products) if product.skus]
+            self._run_get_batches(client, products, first_keys, primary_email, budget, outcomes)
+            remaining_keys = [
+                (index, sku_index)
+                for index, product in enumerate(products)
+                if outcomes.get((index, 0), _UNCHECKED).state != "unavailable"
+                for sku_index in range(1, len(product.skus))
+            ]
+            self._run_get_batches(client, products, remaining_keys, primary_email, budget, outcomes)
+        except GoogleWorkspaceError:
+            raise
+        except Exception as error:
+            raise self._licensing_error(map_google_api_error(error)) from None
+        finally:
+            self._close_client(client, organization_id)
+
         assignments: list[UserLicenseAssignment] = []
         unavailable: list[str] = []
-        try:
-            client = self._client(actor, organization_id)
-            for product in products:
-                product_checked = True
-                for index, sku in enumerate(product.skus):
-                    if request_count >= MAX_USER_LOOKUP_REQUESTS or self.monotonic() >= deadline:
-                        unchecked += len(product.skus) - index
-                        product_checked = False
-                        break
-                    request_count += 1
-                    try:
-                        response = self._execute(
-                            client.licenseAssignments().get(
-                                productId=product.product_id,
-                                skuId=sku.sku_id,
-                                userId=primary_email,
-                                fields=GET_FIELDS,
-                            ),
-                            not_found_is_unavailable=False,
-                        )
-                    except _ProductUnavailable:
-                        unavailable.append(product.product_id)
-                        break
-                    if response is None:
-                        continue
-                    self._verify_assignment(response, product, sku, primary_email)
+        unchecked = 0
+        checked_products = 0
+        for index, product in enumerate(products):
+            if outcomes.get((index, 0), _UNCHECKED).state == "unavailable":
+                # The tenant lacks this product; its other SKUs were deliberately not requested.
+                unavailable.append(product.product_id)
+                checked_products += 1
+                continue
+            product_unchecked = 0
+            for sku_index, sku in enumerate(product.skus):
+                outcome = outcomes.get((index, sku_index), _UNCHECKED)
+                if outcome.state == "unchecked":
+                    product_unchecked += 1
+                elif outcome.state == "assigned":
+                    self._verify_assignment(outcome.response, product, sku, primary_email)
                     assignments.append(
                         UserLicenseAssignment(
                             product_id=product.product_id,
@@ -425,14 +479,9 @@ class GoogleWorkspaceLicensing:
                             sku_name=sku.name,
                         )
                     )
-                if product_checked:
-                    checked_products += 1
-        except GoogleWorkspaceError:
-            raise
-        except Exception as error:
-            raise self._licensing_error(map_google_api_error(error)) from None
-        finally:
-            self._close_client(client, organization_id)
+            unchecked += product_unchecked
+            if product_unchecked == 0:
+                checked_products += 1
         return UserLicenseInventory(
             user=LicenseUser(id=user.id, primary_email=primary_email, full_name=user.full_name),
             assignments=tuple(assignments),
@@ -440,16 +489,109 @@ class GoogleWorkspaceLicensing:
             incomplete=unchecked > 0,
             unchecked_sku_count=unchecked,
             checked_product_count=checked_products,
-            google_request_count=request_count,
+            google_request_count=budget.request_count,
         )
 
-    def _client(self, actor: User, organization_id: UUID) -> Any:
+    def _run_get_batches(
+        self,
+        client: Any,
+        products: Sequence[LicenseProduct],
+        keys: Sequence[tuple[int, int]],
+        primary_email: str,
+        budget: _LookupBudget,
+        outcomes: dict[tuple[int, int], _GetOutcome],
+    ) -> None:
+        """Send ``licenseAssignments.get`` for ``keys`` in bounded batches; record outcomes.
+
+        Keys that do not fit the request or time budget are left out of ``outcomes`` and are
+        reported as unchecked. A batch-level failure (HTTP status of the batch itself, transport,
+        malformed multipart) fails the whole lookup, like a failed single request did before.
+        """
+
+        position = 0
+        while position < len(keys):
+            if budget.remaining_requests <= 0 or self.monotonic() >= budget.deadline:
+                return
+            size = min(USER_LOOKUP_BATCH_SIZE, budget.remaining_requests, len(keys) - position)
+            chunk = keys[position : position + size]
+            position += size
+            raw: dict[str, tuple[Any, Exception | None]] = {}
+
+            def record(
+                request_id: str,
+                response: Any,
+                exception: Exception | None,
+                store: dict[str, tuple[Any, Exception | None]] = raw,
+            ) -> None:
+                store[request_id] = (response, exception)
+
+            batch = client.new_batch_http_request(callback=record)
+            for number, (product_index, sku_index) in enumerate(chunk):
+                product = products[product_index]
+                batch.add(
+                    client.licenseAssignments().get(
+                        productId=product.product_id,
+                        skuId=product.skus[sku_index].sku_id,
+                        userId=primary_email,
+                        fields=GET_FIELDS,
+                    ),
+                    request_id=str(number),
+                )
+            budget.remaining_requests -= size
+            budget.request_count += size
+            # BatchHttpRequest.execute has no backoff retries; googleapiclient only re-sends
+            # items that came back 401 once after a credential refresh.
+            batch.execute()
+            for number, key in enumerate(chunk):
+                if str(number) not in raw:
+                    self._invalid_response()
+                response, exception = raw[str(number)]
+                outcomes[key] = self._classify_get(response, exception, first_sku=key[1] == 0)
+
+    def _classify_get(
+        self, response: Any, exception: Exception | None, *, first_sku: bool
+    ) -> _GetOutcome:
+        """Classify one batched get the same way ``_execute`` classifies a single request.
+
+        404 means the user lacks the SKU. 400/403 (without a scope/quota reason) on a product's
+        first SKU means the tenant lacks the product. On a later SKU of an available product a 400
+        means that SKU is not assignable here (not assigned); a 403 leaves the SKU unchecked so a
+        permission problem is never reported as "not assigned". Per-item
+        rate limits, 5xx and timeouts leave that SKU unchecked (incomplete) instead of failing the
+        whole lookup; scope, API-enablement and other errors fail closed.
+        """
+
+        if exception is None:
+            return _GetOutcome("assigned", response)
+        if not isinstance(exception, HttpError):
+            raise self._licensing_error(map_google_api_error(exception))
+        status_code = getattr(exception.resp, "status", None)
+        if status_code == 404:
+            return _NOT_ASSIGNED
+        mapped = map_google_api_error(exception)
+        if status_code == 400:
+            return _GetOutcome("unavailable") if first_sku else _NOT_ASSIGNED
+        if mapped.code == GoogleWorkspaceErrorCode.GOOGLE_FORBIDDEN:
+            # A 403 on a later SKU of an available product may be a permission problem; never
+            # report it as "not assigned".
+            return _GetOutcome("unavailable") if first_sku else _UNCHECKED
+        if mapped.code in TRANSIENT_ITEM_ERRORS:
+            return _UNCHECKED
+        raise self._licensing_error(mapped)
+
+    def _client(
+        self,
+        actor: User,
+        organization_id: UUID,
+        *,
+        timeout_seconds: float = REQUEST_TIMEOUT_SECONDS,
+    ) -> Any:
         try:
             return self.client_factory.for_licensing_reads(
                 actor=actor,
                 organization_id=organization_id,
                 scopes=(LICENSING_SCOPE,),
-                request_timeout_seconds=REQUEST_TIMEOUT_SECONDS,
+                request_timeout_seconds=timeout_seconds,
             )
         except GoogleWorkspaceError as error:
             raise self._licensing_error(error) from None

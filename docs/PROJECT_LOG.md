@@ -5,6 +5,18 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-19 — Faster per-user license lookup (LIC-001.1 follow-up)
+
+- The per-user lookup now sends its `licenseAssignments.get` calls as License Manager batch
+  requests in two phases (first SKU per product, then the remaining SKUs of available products):
+  2 HTTP round trips instead of 70 for the full catalogue. Quota use, budgets, customer
+  verification, assignment verification, audit and response shape are unchanged.
+- Per-item 429/5xx/timeouts now leave only that SKU unchecked (explicit incomplete state) instead
+  of failing the whole lookup; scope, API-enablement and unknown errors still fail closed. Nothing
+  is retried. A thread pool and customer-wide listing were rejected (see
+  `docs/LIC-001_LICENSING.md`). Mock-tested, including the real googleapiclient batch path against
+  an offline HTTP stub; live timing still to be confirmed.
+
 ## 2026-12-19 — Unique token id for access tokens
 
 - Access tokens now carry a random `jti`. Previously two logins of the same user within the same
