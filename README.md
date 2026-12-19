@@ -76,6 +76,9 @@ Implemented today:
   classification, verification metadata and duplicate-safe alias reconciliation;
 - read-only, customer-scoped Organizational Units hierarchy and identifier-based details, with
   fail-closed parent/cycle validation and no persisted Directory data;
+- on-demand, read-only OU occupancy for one selected unit (direct and subtree user counts with an
+  explicit incomplete-over-budget state, child counts and OU-scoped admin assignments on the unit and
+  its ancestors) using only existing read-only scopes (DIR-003.6, mock-tested; counts only);
 - guarded, single-user Organizational Unit moves between verified existing units, with immutable
   user IDs, one-time confirmation, no-retry writes and read-only ambiguous-outcome reconciliation;
 - guarded Organizational Unit creation and description-only editing for ordinary units, with
