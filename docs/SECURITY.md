@@ -36,6 +36,11 @@
   en primary email in de geverifieerde customer-scope bevestigd en daarna met `members.get` als
   direct lid gevalideerd. Externe/indirecte resultaten lekken niet door; fan-out is begrensd tot 25
   kandidaten en 50 verificatiecalls en wordt niet gecachet of opgeslagen.
+- License-inventory reads (LIC-001.1) gebruiken `apps.licensing`, waarvoor Google geen read-only
+  variant heeft. De scope staat in een eigen scope-set met een aparte read-only client-factory;
+  WGASuite roept alleen `licenseAssignments.listForProduct` en `licenseAssignments.get` aan
+  (`num_retries=0`). Tenant-overzichten bevatten alleen aantallen; licentiegegevens worden niet
+  opgeslagen en audits bevatten alleen aggregaten.
 - Gmail delegate reads gebruiken alleen `gmail.settings.basic`; create/delete gebruiken apart
   alleen `gmail.settings.sharing`. De mailboxeigenaar wordt pas geïmpersoneerd nadat actor,
   organization, Google `customerId` en canonical identity zijn gevalideerd.

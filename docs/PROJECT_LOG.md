@@ -5,6 +5,23 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-19 — LIC-001.1 read-only license inventory
+
+- Added a tenant license summary (per catalogued product/SKU assignment counts via
+  `licenseAssignments.listForProduct`) and a per-user license lookup (`licenseAssignments.get` per
+  catalogued SKU, user resolved by immutable ID), a Directory › Licenses page and an on-demand
+  Licenses section on the user detail view. Nothing is persisted; audits carry aggregates only.
+- The Enterprise License Manager API only offers `https://www.googleapis.com/auth/apps.licensing`,
+  which also permits writes. It is isolated in its own scope set and read-only client factory;
+  WGASuite issues only read calls with `num_retries=0`.
+- Products the tenant lacks (400/403/404) are reported as not available; page, request and time
+  budgets yield an explicit incomplete state. The 70-SKU catalogue comes from Google's public
+  Product and SKU IDs page (retrieved 2026-12-19) and is not yet confirmed live.
+- Mock-tested only. Live acceptance needs the owner to add `apps.licensing` to the DWD client and
+  enable the Enterprise License Manager API. LIC-001.2 (guarded single-user assign/reassign/remove)
+  is designed in `docs/LIC-001_LICENSING.md`; no real license may be removed without explicit owner
+  authorization.
+
 ## 2026-12-19 — DIR-003.4 closure: OU descriptions cannot be cleared in Google
 
 - Owner-run check in the Google Admin Console on `/WGASuite-Create-QA`: saving an empty

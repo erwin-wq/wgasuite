@@ -16,25 +16,25 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Status | Count |
 |---|---:|
-| implemented | 11 |
-| missing | 671 |
-| partial | 3 |
+| implemented | 12 |
+| missing | 668 |
+| partial | 5 |
 | verified | 24 |
 
 ### Functional parity status
 
 | Parity | Count |
 |---|---:|
-| missing | 671 |
-| partial | 38 |
+| missing | 668 |
+| partial | 41 |
 
 ### Access classification
 
 | Access | Count |
 |---|---:|
 | destructive | 111 |
-| read | 317 |
-| write | 281 |
+| read | 319 |
+| write | 279 |
 
 ### Action coverage
 
@@ -726,10 +726,10 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | `licensing.configlicenseskus.list` | licensing | `list` | read | unknown | missing | missing | [LIC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699) |
 | `licensing.license_assignments.create` | licensing | `create` | write | direct | missing | missing | [LIC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699) |
 | `licensing.license_assignments.delete` | licensing | `delete` | destructive | direct | missing | missing | [LIC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699) |
-| `licensing.license_assignments.get` | licensing | `get` | read | direct | missing | missing | [LIC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699) |
-| `licensing.license_assignments.list` | licensing | `list` | read | unknown | missing | missing | [LIC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699) |
-| `licensing.license_assignments.list_for_product` | licensing | `list_for_product` | write | direct | missing | missing | [LIC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699) |
-| `licensing.license_assignments.list_for_product_and_sku` | licensing | `list_for_product_and_sku` | write | direct | missing | missing | [LIC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699) |
+| `licensing.license_assignments.get` | licensing | `get` | read | direct | implemented | partial | [LIC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699) |
+| `licensing.license_assignments.list` | licensing | `list` | read | direct | partial | partial | [LIC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699) |
+| `licensing.license_assignments.list_for_product` | licensing | `list_for_product` | read | direct | partial | partial | [LIC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699) |
+| `licensing.license_assignments.list_for_product_and_sku` | licensing | `list_for_product_and_sku` | read | direct | missing | missing | [LIC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699) |
 | `licensing.license_assignments.sync` | licensing | `sync` | write | unknown | missing | missing | [LIC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699) |
 | `licensing.license_assignments.update` | licensing | `update` | write | direct | missing | missing | [LIC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820050773699) |
 | `meet.conferences.list` | meet | `list` | read | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |

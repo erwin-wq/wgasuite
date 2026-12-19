@@ -188,8 +188,8 @@ DWD. A future scope reduction may use the alias-only scope only after the whole 
 | Direct user group memberships and roles | **Implemented and isolated/mock verified; operator-reported live UI acceptance** | Bounded reverse lookup with tenant and direct-role verification; GW-004. Do not equate the operator report with independent API evidence for every role. |
 | Add/remove direct group MEMBER | **Implemented and independently live verified** | Exactly one guarded add and removal restored the baseline; CORE-003 / GROUP-VERIFY-002. OWNER removal and role changes remain protected/absent. |
 | Administrator-role information | **Implemented with partial live evidence** | Direct assignments were independently observed; non-empty group-derived assignment remains unobserved. Effective permissions are explicitly not calculated; DIR-004. |
-| License information | **Not implemented** | No License Manager client, endpoint or UI; LIC-001. |
-| License assignment/removal | **Not implemented** | Separate `apps.licensing` scope and LIC-001 safety design required. |
+| License information | **Implemented read-only, mock-tested (LIC-001.1, 2026-12-19)** | Tenant summary and per-user lookup via License Manager `listForProduct`/`get`; `apps.licensing` (no read-only variant); see `docs/LIC-001_LICENSING.md`. |
+| License assignment/removal | **Not implemented** | LIC-001.2 safety design in `docs/LIC-001_LICENSING.md`; not built. |
 
 ## Security architecture review
 
@@ -274,7 +274,7 @@ redesign the AppShell or collapse distinct destructive/security actions into one
 | DIR-002 / GW-007 | Keep open. Existing MEMBER add/remove is narrower than group lifecycle and MEMBER/MANAGER/OWNER role management. |
 | DIR-003 | Keep open under its own scope; user move is complete, broader OU work is separate. |
 | DIR-004 | Keep open under its own reconciliation; non-empty group-derived admin-role evidence remains conditional and non-blocking. |
-| LIC-001 `1218820050773699` | Keep open and separate; no licensing code exists. |
+| LIC-001 `1218820050773699` | Keep open and separate; LIC-001.1 read-only inventory exists (2026-12-19), LIC-001.2 writes remain. |
 | MT-001 `1218820282412157` | Keep open as the cross-cutting hardening epic even though current user paths contain strong tenant-isolation tests. |
 
 No existing open parent is eligible for closure from this audit. No new Asana task should be
