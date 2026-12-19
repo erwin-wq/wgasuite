@@ -5,6 +5,19 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-19 — Live read-only acceptance of LIC-001.1 and DIR-003.6
+
+- The owner added `https://www.googleapis.com/auth/apps.licensing` to the DWD client and enabled the
+  Enterprise License Manager API. The license summary (2 Business Starter assignments, 20 catalogued
+  products readable) matched Admin console billing; a per-user lookup matched the user's license.
+  The per-user lookup is slow (~30–40 s, one `get` per SKU); speeding it up is a follow-up.
+- OU occupancy for `/` (2 direct and subtree users, 3 child OUs) and `/WGASuite-Create-QA` (empty)
+  matched the Admin Console user list across all OUs. OU-scoped admin coverage reported none, with
+  2 customer-wide assignments; the Admin Console roles page could not be read automatically, so this
+  part was not independently cross-checked.
+- Parity rows for the licensing reads and `directory.usercountsbyorgunit.list` are marked live
+  verified. No writes were issued.
+
 ## 2026-12-19 — LIC-001.1 read-only license inventory
 
 - Added a tenant license summary (per catalogued product/SKU assignment counts via

@@ -498,7 +498,7 @@ recommendations where they differ.
 | --- | --- |
 | DIR-003.4 | Closed 2026-12-19. Clearing an OU description is unsupported by Google (API and Admin Console both ignore an empty value; non-empty edits apply). Owner accepted the non-empty description `WGASuite DIR-003.4 live acceptance` as the QA OU baseline. |
 | DIR-003.5 | Gate item, in progress (separate branch). |
-| DIR-003.6 | Implemented and mock-tested 2026-12-19 (not gate-blocking); owner-run live read-only acceptance pending. |
+| DIR-003.6 | Implemented 2026-12-19; live read-only acceptance the same day: user/OU counts for `/` (2 direct, 2 subtree, 3 child OUs) and `/WGASuite-Create-QA` (0/0/0) matched the Admin Console user list. OU-scoped admin coverage (none; 2 customer-wide assignments) not independently cross-checked. |
 | DIR-003.7 rename / DIR-003.8 reparent | Deferred beyond the gate; maybe later. |
 | DIR-003.9 delete | Deferred beyond the gate; if built, mandatory emptiness proof (users, child OUs, devices via ChromeOS read scope) or refusal. |
 | ChromeOS device OU moves / device counts | Moved to DEV-001. |
