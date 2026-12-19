@@ -5009,6 +5009,12 @@ h4 {
   gap: var(--density-stack-gap);
 }
 
+.group-alias-panel {
+  display: grid;
+  gap: var(--density-stack-gap);
+  min-width: 0;
+}
+
 .group-add-form {
   align-items: end;
   display: grid;

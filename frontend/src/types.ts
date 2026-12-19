@@ -608,6 +608,52 @@ export interface GoogleWorkspaceUserAliasReconciliationResult {
   message: string;
 }
 
+export type GoogleWorkspaceGroupAliasOperation = "group_alias_add" | "group_alias_remove";
+
+export interface GoogleWorkspaceGroupAliasInventory {
+  group_google_id: string;
+  primary_email: string;
+  name: string;
+  editable_aliases: string[];
+  non_editable_aliases: string[];
+  eligible_domains: string[];
+  alias_limit: number;
+  inventory_status: "available";
+}
+
+export interface GoogleWorkspaceGroupAliasPreview {
+  operation: GoogleWorkspaceGroupAliasOperation;
+  group_google_id: string;
+  primary_email: string;
+  alias: string;
+  editable_alias_count: number;
+  alias_limit: number;
+  typed_confirmation: string;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+}
+
+export interface GoogleWorkspaceGroupAliasMutationResult {
+  operation: GoogleWorkspaceGroupAliasOperation;
+  group_google_id: string;
+  primary_email: string;
+  alias: string;
+  outcome: "added" | "removed";
+  message: string;
+}
+
+export interface GoogleWorkspaceGroupAliasReconciliationResult {
+  operation: GoogleWorkspaceGroupAliasOperation;
+  status: "observed_unattributed" | "unknown";
+  group_google_id: string;
+  alias: string;
+  alias_present: boolean | null;
+  attempts: number;
+  correlation_id: string;
+  message: string;
+}
+
 export interface GoogleWorkspaceOrganizationalUnit {
   id: string;
   name: string;

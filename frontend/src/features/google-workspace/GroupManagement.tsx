@@ -28,6 +28,7 @@ import { DataTable, DataTablePagination, type DataTableColumn } from "../../comp
 import { Alert, Badge, EmptyState } from "../../components/ui/Feedback";
 import { Input, SearchField } from "../../components/ui/FormControls";
 import { Modal } from "../../components/ui/Modal";
+import { GroupAliasManagement } from "./GroupAliasManagement";
 import type {
   GoogleWorkspaceGroup,
   GoogleWorkspaceGroupMember,
@@ -316,6 +317,18 @@ export function GroupManagement({
     setIsMembersLoading(false);
   }
 
+  async function refreshSelectedGroup() {
+    if (!selectedGroup) return;
+    const sequence = requestSequence.current;
+    try {
+      const refreshed = await getGoogleWorkspaceGroup(organizationId, selectedGroup.primary_email);
+      if (requestSequence.current !== sequence) return;
+      setSelectedGroup((current) => (current?.id === refreshed.id ? refreshed : current));
+    } catch {
+      // The alias panel already reported the confirmed outcome; keep the current detail view.
+    }
+  }
+
   async function previewChange(operation: "add" | "remove", email: string) {
     if (!selectedGroup || !canMutate || isPreviewing || isMutating || ambiguousPreview) return;
     const normalized = email.trim().toLowerCase();
@@ -546,6 +559,7 @@ export function GroupManagement({
               <div><dt>Direct members</dt><dd>{selectedGroup.direct_members_count ?? "Unknown"}</dd></div>
             </dl>
           </header>
+          <GroupAliasManagement organizationId={organizationId} group={selectedGroup} canMutate={canMutate} onAliasesChanged={refreshSelectedGroup} />
           {!selectedGroup.membership_mutable && (
             <Alert variant="warning" title="Membership changes unavailable">{selectedGroup.restriction_reason}</Alert>
           )}

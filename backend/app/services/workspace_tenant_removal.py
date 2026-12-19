@@ -21,6 +21,7 @@ from app.models import (
     Finding,
     GoogleWorkspaceCapabilityEvidence,
     GoogleWorkspaceDelegateConfirmation,
+    GoogleWorkspaceGroupAliasConfirmation,
     GoogleWorkspaceGroupMembershipConfirmation,
     GoogleWorkspaceOrgUnitCreationConfirmation,
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
@@ -66,6 +67,7 @@ TERMINAL_DRAFT_STATES = ("activated", "cancelled", "expired")
 CONFIRMATION_MODELS = (
     GoogleWorkspaceDelegateConfirmation,
     GoogleWorkspaceGroupMembershipConfirmation,
+    GoogleWorkspaceGroupAliasConfirmation,
     GoogleWorkspaceUserStatusConfirmation,
     GoogleWorkspaceUserOrgUnitConfirmation,
     GoogleWorkspaceOrgUnitCreationConfirmation,
@@ -76,6 +78,7 @@ CONFIRMATION_MODELS = (
 KNOWN_REMOVAL_FK_TABLES = {
     "connector_configs": {
         "google_workspace_capability_evidence",
+        "google_workspace_group_alias_confirmations",
         "google_workspace_orgunit_creation_confirmations",
         "google_workspace_orgunit_description_confirmations",
         "google_workspace_user_creation_confirmations",
@@ -96,6 +99,7 @@ KNOWN_REMOVAL_FK_TABLES = {
         "connector_accounts",
         "connector_configs",
         "google_workspace_delegate_confirmations",
+        "google_workspace_group_alias_confirmations",
         "google_workspace_group_membership_confirmations",
         "google_workspace_orgunit_creation_confirmations",
         "google_workspace_orgunit_description_confirmations",

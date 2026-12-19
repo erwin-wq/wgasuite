@@ -25,6 +25,7 @@ from app.core.config import get_settings
 from app.models import (
     ConnectorConfig,
     GoogleWorkspaceDelegateConfirmation,
+    GoogleWorkspaceGroupAliasConfirmation,
     GoogleWorkspaceGroupMembershipConfirmation,
     GoogleWorkspaceOrgUnitCreationConfirmation,
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
@@ -488,6 +489,7 @@ class WorkspaceTenantLifecycleService:
         for model in (
             GoogleWorkspaceDelegateConfirmation,
             GoogleWorkspaceGroupMembershipConfirmation,
+            GoogleWorkspaceGroupAliasConfirmation,
             GoogleWorkspaceUserStatusConfirmation,
             GoogleWorkspaceUserOrgUnitConfirmation,
             GoogleWorkspaceOrgUnitCreationConfirmation,

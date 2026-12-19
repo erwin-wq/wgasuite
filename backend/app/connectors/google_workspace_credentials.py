@@ -36,9 +36,13 @@ GMAIL_DELEGATE_ALLOWED_SCOPE_SETS = {
 }
 DIRECTORY_GROUP_READONLY_SCOPE = "https://www.googleapis.com/auth/admin.directory.group.readonly"
 DIRECTORY_GROUP_MEMBER_SCOPE = "https://www.googleapis.com/auth/admin.directory.group.member"
+# Narrowest scope Google accepts for groups.aliases.insert/delete. Only the guarded group-alias
+# write path requests it; reads keep using the read-only group scope.
+DIRECTORY_GROUP_WRITE_SCOPE = "https://www.googleapis.com/auth/admin.directory.group"
 DIRECTORY_GROUP_ALLOWED_SCOPE_SETS = {
     (DIRECTORY_GROUP_READONLY_SCOPE,),
     (DIRECTORY_GROUP_MEMBER_SCOPE,),
+    (DIRECTORY_GROUP_WRITE_SCOPE,),
 }
 DIRECTORY_USER_READONLY_SCOPE = "https://www.googleapis.com/auth/admin.directory.user.readonly"
 DIRECTORY_USER_WRITE_SCOPE = "https://www.googleapis.com/auth/admin.directory.user"

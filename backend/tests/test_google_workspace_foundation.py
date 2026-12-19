@@ -282,7 +282,10 @@ def test_gmail_credentials_reject_unapproved_or_combined_scopes(
     [
         ["https://www.googleapis.com/auth/admin.directory.user.readonly"],
         [DIRECTORY_GROUP_READONLY_SCOPE, DIRECTORY_GROUP_MEMBER_SCOPE],
-        ["https://www.googleapis.com/auth/admin.directory.group"],
+        # The broad group scope is approved only on its own for the guarded alias write path.
+        [DIRECTORY_GROUP_READONLY_SCOPE, "https://www.googleapis.com/auth/admin.directory.group"],
+        [DIRECTORY_GROUP_MEMBER_SCOPE, "https://www.googleapis.com/auth/admin.directory.group"],
+        ["https://www.googleapis.com/auth/admin.directory.groups"],
     ],
 )
 def test_group_credentials_reject_unapproved_or_combined_scopes(
@@ -921,6 +924,16 @@ def test_group_client_allows_customer_user_reads_but_rejects_member_writes(
         )
 
     assert_error_code(error, "organization_access_denied")
+    assert provider.organization_ids == []
+
+    with pytest.raises(GoogleWorkspaceError) as alias_write_error:
+        factory.for_directory_groups(
+            actor=actor,
+            organization_id=organization.id,
+            scopes=["https://www.googleapis.com/auth/admin.directory.group"],
+        )
+
+    assert_error_code(alias_write_error, "organization_access_denied")
     assert provider.organization_ids == []
 
     with patch(

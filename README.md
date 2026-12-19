@@ -185,6 +185,15 @@ read-only reconciliation for ambiguous outcomes. Primary/non-editable aliases, g
 accounts, collisions, deleted-user addresses and quota overflow fail closed. This workflow is
 implemented and mock-tested; no live Google alias mutation is claimed.
 
+Customer administrators can also add or remove one editable alias on an existing Google Group
+from Group Detail (DIR-002.1). The group is resolved by immutable ID inside the verified customer,
+`groups.aliases.list` is reconciled with the group record, and adds are limited to verified primary
+or secondary domains after user, group, deleted-user, quota and pending-claim collision checks.
+Each change uses a five-minute single-use confirmation bound to the actor's session, tenant,
+connector revision, group and alias state, submits exactly one no-retry write with the
+`admin.directory.group` scope, and reconciles ambiguous outcomes read-only. This workflow is
+implemented and mock-tested; no live Google group-alias mutation is claimed.
+
 The **Organizational Units** tool verifies the immutable Google customer ID through the configured
 delegated administrator, then calls `orgunits.list` with `type=allIncludingParent` and the
 least-privilege `admin.directory.orgunit.readonly` scope. It normalizes unordered results into a

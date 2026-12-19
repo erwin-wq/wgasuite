@@ -236,6 +236,10 @@
       "title": "DIR-001.3 secret-safe password lifecycle",
       "url": "https://app.asana.com/1/1198172217694356/task/1221541628690622"
     },
+    "wgasuite.dir0021.task": {
+      "title": "DIR-002.1 guarded group alias lifecycle (DIR-002 Groups administration)",
+      "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
+    },
     "wgasuite.gw0071.task": {
       "title": "GW-007.1 guarded group member role change",
       "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820063189399"
@@ -32648,11 +32652,17 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_group_alias.py",
+          "backend/app/api/v1/router.py",
+          "frontend/src/features/google-workspace/GroupAliasManagement.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0021.task"
+        ],
+        "limitations": "Single-group guarded add on verified primary/secondary domains only; requires the admin.directory.group DWD grant; no bulk/CSV selectors. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "DIR-002",
@@ -32660,9 +32670,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir0021.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
@@ -32688,7 +32700,7 @@
           "Groups.Aliases.List"
         ],
         "scopes": [
-          "https://www.googleapis.com/auth/admin.directory.group"
+          "https://www.googleapis.com/auth/admin.directory.group.readonly"
         ],
         "auth_context": "PSGSuite service-account DWD or user OAuth as documented by the pinned upstream function",
         "feasibility": "direct"
@@ -32704,11 +32716,17 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_group_alias.py",
+          "backend/app/api/v1/router.py",
+          "frontend/src/features/google-workspace/GroupAliasManagement.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0021.task"
+        ],
+        "limitations": "Authoritative single-group inventory by immutable ID, reconciled with groups.get and the verified customer; no bulk/CSV selectors. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "DIR-002",
@@ -32716,9 +32734,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir0021.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
@@ -32760,11 +32780,17 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_group_alias.py",
+          "backend/app/api/v1/router.py",
+          "frontend/src/features/google-workspace/GroupAliasManagement.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0021.task"
+        ],
+        "limitations": "Single-group guarded removal of editable aliases only; non-editable and primary addresses are protected; requires the admin.directory.group DWD grant; no bulk/CSV selectors. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "DIR-002",
@@ -32772,9 +32798,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir0021.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
