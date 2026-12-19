@@ -713,3 +713,126 @@ def test_request_validation_never_reflects_malformed_password_input(
     assert marker not in response.text
     assert "input" not in response.text
     assert response.headers["cache-control"] == "no-store, max-age=0"
+
+
+def _ambiguous_setting(setup: Setup) -> Any:
+    preview = authorize(setup, operation="password_change_required")
+    with pytest.raises(UserPasswordAmbiguousError):
+        setup.service.execute_setting(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            confirmation_token=preview.confirmation_token,
+            typed_confirmation=preview.typed_confirmation,
+            reason="account_recovery",
+            change_password_at_next_login=True,
+            session_binding="session-binding",
+        )
+    return preview
+
+
+def _force_status(db: Session, status: str) -> None:
+    confirmation = db.query(GoogleWorkspaceUserUpdateConfirmation).one()
+    confirmation.status = status
+    db.commit()
+
+
+def test_reconcile_finalizes_row_left_executing_after_crash(db_session: Session) -> None:
+    setup = setup_service(db_session, [TimeoutError("simulated timeout")])
+    preview = _ambiguous_setting(setup)
+    # Simulate a worker that died after consuming the confirmation but before recording.
+    _force_status(db_session, "executing")
+    setup.lookup.target = replace(setup.lookup.target, profile=profile(True))
+
+    result = setup.service.reconcile(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        confirmation_token=preview.confirmation_token,
+        reason="account_recovery",
+        change_password_at_next_login=True,
+    )
+
+    assert result.status == "observed_unattributed"
+    db_session.expire_all()
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "reconciled"
+
+
+def test_reconcile_of_executing_reset_moves_to_unknown_so_it_can_be_acknowledged(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session, [TimeoutError("simulated timeout")])
+    preview = authorize(setup)
+    with pytest.raises(UserPasswordAmbiguousError):
+        setup.service.execute_reset(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            confirmation_token=preview.confirmation_token,
+            typed_confirmation=preview.typed_confirmation,
+            reason="account_recovery",
+            change_password_at_next_login=True,
+            new_password="Temporary-Only-Password-27!",
+            session_binding="session-binding",
+        )
+    _force_status(db_session, "executing")
+
+    result = setup.service.reconcile(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        confirmation_token=preview.confirmation_token,
+        reason="account_recovery",
+        change_password_at_next_login=True,
+    )
+
+    assert result.status == "unknown"
+    db_session.expire_all()
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "unknown"
+    acknowledged = setup.service.acknowledge_unknown_reset(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        confirmation_token=preview.confirmation_token,
+    )
+    assert acknowledged.status == "acknowledged_unknown"
+
+
+def test_reconcile_does_not_claim_observation_when_row_cannot_be_finalized(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = setup_service(db_session, [TimeoutError("simulated timeout")])
+    preview = _ambiguous_setting(setup)
+    setup.lookup.target = replace(setup.lookup.target, profile=profile(True))
+    monkeypatch.setattr(
+        "app.services.google_workspace_user_password.mark_confirmation_reconciled",
+        lambda *_args, **_kwargs: False,
+    )
+
+    result = setup.service.reconcile(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        confirmation_token=preview.confirmation_token,
+        reason="account_recovery",
+        change_password_at_next_login=True,
+    )
+
+    assert result.status == "unknown"
+    assert result.observed_change_password_at_next_login is True
+
+
+def test_profile_update_reconcile_ignores_password_confirmations(db_session: Session) -> None:
+    setup = setup_service(db_session, [TimeoutError("simulated timeout")])
+    preview = _ambiguous_setting(setup)
+    lookups = setup.lookup.by_id_calls
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        setup.service.user_updates.reconcile(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            confirmation_token=preview.confirmation_token,
+            changes=None,
+            new_primary_email=None,
+        )
+
+    assert (
+        raised.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_RECONCILIATION_NOT_AVAILABLE
+    )
+    assert setup.lookup.by_id_calls == lookups
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "unknown"

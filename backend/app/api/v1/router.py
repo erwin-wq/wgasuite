@@ -4955,10 +4955,14 @@ def password_http_error(
         GoogleWorkspaceErrorCode.GOOGLE_FORBIDDEN,
     }:
         code = status.HTTP_403_FORBIDDEN
+    elif error.code == GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED:
+        code = status.HTTP_403_FORBIDDEN
     elif error.code in PASSWORD_REJECTION_CODES:
         code = status.HTTP_409_CONFLICT
     else:
-        code = status.HTTP_502_BAD_GATEWAY
+        # Share the Directory mapping (429 rate limit, 503/504 transport, 409 connector and
+        # credential configuration) with the sibling user families; 502 remains the fallback.
+        code = GOOGLE_USER_LOOKUP_HTTP_STATUS.get(error.code, status.HTTP_502_BAD_GATEWAY)
     return HTTPException(status_code=code, detail=detail)
 
 
@@ -5005,7 +5009,7 @@ def reauthenticate_google_workspace_user_password_operation(
             customer_id=organization.customer_id,
             outcome="rejected",
             reason=error.code.value,
-            metadata=mutation_audit_metadata({"password_operation": payload.operation}),
+            metadata=mutation_audit_metadata({"operation": payload.operation}),
         )
         raise password_http_error(error) from None
     record_audit_event(
@@ -5016,7 +5020,7 @@ def reauthenticate_google_workspace_user_password_operation(
         object_id=payload.target_google_id,
         customer_id=organization.customer_id,
         metadata=mutation_audit_metadata(
-            {"password_operation": payload.operation, "recent_reauthentication": True}
+            {"operation": payload.operation, "recent_reauthentication": True}
         ),
     )
     return UserPasswordReauthenticateRead(**result.__dict__)
@@ -5060,7 +5064,7 @@ def preview_google_workspace_user_password_operation(
             reason=error.code.value,
             metadata=mutation_audit_metadata(
                 {
-                    "password_operation": payload.operation,
+                    "operation": payload.operation,
                     "reason_category": payload.reason,
                     "requested_next_login_change": payload.change_password_at_next_login,
                 }
@@ -5076,7 +5080,7 @@ def preview_google_workspace_user_password_operation(
         customer_id=organization.customer_id,
         metadata=mutation_audit_metadata(
             {
-                "password_operation": result.operation,
+                "operation": result.operation,
                 "reason_category": result.reason,
                 "requested_next_login_change": result.proposed_change_password_at_next_login,
                 "recent_reauthentication": True,
@@ -5149,7 +5153,7 @@ def _execute_user_password_operation(
             reason=error.code.value,
             metadata=mutation_audit_metadata(
                 {
-                    "password_operation": operation,
+                    "operation": operation,
                     "reason_category": payload.reason,
                     "requested_next_login_change": payload.change_password_at_next_login,
                     "confirmation_consumed": confirmation_consumed,
@@ -5167,7 +5171,7 @@ def _execute_user_password_operation(
         customer_id=organization.customer_id,
         metadata=mutation_audit_metadata(
             {
-                "password_operation": operation,
+                "operation": operation,
                 "reason_category": payload.reason,
                 "requested_next_login_change": payload.change_password_at_next_login,
                 "outcome": result.outcome,
@@ -5249,6 +5253,22 @@ def reconcile_google_workspace_user_password_operation(
             actor=current_user, organization_id=organization.id, **payload.model_dump()
         )
     except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in PASSWORD_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata(
+                {
+                    "reason_category": payload.reason,
+                    "requested_next_login_change": payload.change_password_at_next_login,
+                }
+            ),
+        )
         raise password_http_error(error) from None
     record_audit_event(
         db=db,
@@ -5261,7 +5281,7 @@ def reconcile_google_workspace_user_password_operation(
         reason=result.status,
         metadata=mutation_audit_metadata(
             {
-                "password_operation": result.operation,
+                "operation": result.operation,
                 "correlation_id": result.correlation_id,
                 "reconciliation_attempts": result.attempts,
                 "final_state": result.status,
@@ -5296,6 +5316,17 @@ def resolve_unknown_google_workspace_user_password_reset(
             confirmation_token=payload.confirmation_token,
         )
     except GoogleWorkspaceError as error:
+        record_audit_event(
+            db=db,
+            actor=current_user,
+            action=action,
+            object_type="google_workspace_user",
+            object_id=organization.id,
+            customer_id=organization.customer_id,
+            outcome="rejected" if error.code in PASSWORD_REJECTION_CODES else "failure",
+            reason=error.code.value,
+            metadata=mutation_audit_metadata({"operation": "password_reset"}),
+        )
         raise password_http_error(error) from None
     record_audit_event(
         db=db,
@@ -5307,7 +5338,7 @@ def resolve_unknown_google_workspace_user_password_reset(
         outcome="unknown",
         reason=result.status,
         metadata=mutation_audit_metadata(
-            {"password_operation": result.operation, "final_state": result.status}
+            {"operation": result.operation, "final_state": result.status}
         ),
     )
     return UserPasswordUnknownResolutionRead(**result.__dict__)

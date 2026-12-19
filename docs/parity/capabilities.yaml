@@ -236,6 +236,10 @@
       "title": "DIR-001.3 secret-safe password lifecycle",
       "url": "https://app.asana.com/1/1198172217694356/task/1221541628690622"
     },
+    "wgasuite.gw0063.task": {
+      "title": "GW-006 user lifecycle parent task (GW-006.3 deleted inventory, delete and restore)",
+      "url": "https://app.asana.com/1/1198172217694356/task/1218820282366351"
+    },
     "wgasuite.dir0021.task": {
       "title": "DIR-002.1 guarded group alias lifecycle (DIR-002 Groups administration)",
       "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
@@ -37945,11 +37949,17 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_user_delete.py",
+          "backend/app/api/v1/user_lifecycle.py",
+          "frontend/src/features/google-workspace/UserDeletion.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.gw0063.task"
+        ],
+        "limitations": "Single eligible standard user by immutable ID only; administrators, role holders, the acting administrator, the delegated admin subject, the connector service identity, guests and archived users are protected. Requires WGASuite reauthentication, an explicit data-impact acknowledgement and a typed confirmation; exactly one no-retry users.delete. No data transfer, export or license automation and no bulk/CSV selectors. Mocked automated evidence only; live acceptance not performed."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -37957,14 +37967,17 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.gw0063.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
         "upstream.gam7.grammar",
-        "google.directory.reference"
+        "google.directory.reference",
+        "wgasuite.gw0063.task"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },
@@ -38100,12 +38113,15 @@
         "parity": "partial",
         "backend_or_frontend_paths": [
           "backend/app/services/google_workspace_user_directory.py",
-          "frontend/src/features/google-workspace/UserDirectory.tsx"
+          "frontend/src/features/google-workspace/UserDirectory.tsx",
+          "backend/app/services/google_workspace_deleted_users.py",
+          "frontend/src/features/google-workspace/DeletedUserInventory.tsx"
         ],
         "evidence_refs": [
-          "wgasuite.verify.connector"
+          "wgasuite.verify.connector",
+          "wgasuite.gw0063.task"
         ],
-        "limitations": "Single-target, tenant-scoped web workflow; upstream selector, CSV, external/nested/role-changing, or broad-object behavior is not equivalent."
+        "limitations": "Single-target, tenant-scoped web workflow; upstream selector, CSV, external/nested/role-changing, or broad-object behavior is not equivalent. The separate read-only recently-deleted inventory (users.list showDeleted) shows an estimated 20-day restore window derived from deletionTime; it has mocked automated evidence only and Google remains authoritative for restore eligibility."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -38116,7 +38132,8 @@
         "automated_tests": true,
         "live_google": true,
         "evidence_refs": [
-          "wgasuite.verify.connector"
+          "wgasuite.verify.connector",
+          "wgasuite.gw0063.task"
         ]
       },
       "evidence_refs": [
@@ -38125,7 +38142,8 @@
         "google.directory.reference",
         "wgasuite.source",
         "wgasuite.tests",
-        "wgasuite.verify.connector"
+        "wgasuite.verify.connector",
+        "wgasuite.gw0063.task"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },
@@ -38512,11 +38530,17 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_user_undelete.py",
+          "backend/app/api/v1/user_lifecycle.py",
+          "frontend/src/features/google-workspace/UserRestore.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.gw0063.task"
+        ],
+        "limitations": "Single deleted user by immutable ID to one verified, non-guest Organizational Unit. Requires the highest WGASuite role (platform_admin) and a delegated admin subject verified as Google super administrator; deletion must be within Google's documented 20-day window (estimated). Former administrators are restorable with an explicit privilege-return warning (unknown admin flags are treated as possible administrators). Separate restore reauthentication and typed confirmation; exactly one no-retry users.undelete. Restores the account record, not necessarily all data, licenses, group memberships or services. Mocked automated evidence only; live acceptance not performed."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -38524,14 +38548,17 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.gw0063.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
         "upstream.gam7.grammar",
-        "google.directory.reference"
+        "google.directory.reference",
+        "wgasuite.gw0063.task"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },

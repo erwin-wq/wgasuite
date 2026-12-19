@@ -86,6 +86,38 @@
   eenmalige execution-request en nooit in preview, database, audit, foutdetails of reconciliation.
   Een ambigu resetresultaat blijft onbekend: `users.get` kan het wachtwoord niet bewijzen en de
   applicatie retryt niet en authenticeert nooit als de target-user.
+- De deleted-user inventory (GW-006.3) is read-only (`users.list` met `showDeleted=true` en de
+  read-only user scope), tenant-gebonden en alleen voor customer-admins; audits bevatten alleen
+  aantallen. Het restore-venster is een schatting (20 dagen na `deletionTime`); Google is leidend.
+- User-delete is een afzonderlijke immutable-ID workflow voor alleen onbevoorrechte
+  standaardaccounts. Super/delegated admins, houders van admin-rollen, het DWD-subject, de
+  handelende beheerder, de connector-service-identity, guests en gearchiveerde accounts zijn nooit
+  verwijderbaar. Vereist zijn een eigen reauthenticatie-grant (purpose
+  `google_workspace_user_delete`) gebonden aan actor, bearer-session, tenant, connectorrevision,
+  target en operation, Google `USERS_DELETE` en `USERS_RETRIEVE`, een expliciete
+  data-impact-bevestiging (WGASuite draagt geen data over) en een getypte bevestiging. Precies één
+  `users.delete` zonder retry; een ambigu resultaat wordt `unknown` en alleen read-only
+  gereconcilieerd. Reconciliatie is conclusief (niet meer actief → `reconciled`, nog actief na het
+  begrensde venster → `failed`) en een `executing`-bevestiging ouder dan de lease van 10 minuten
+  is reconcilieerbaar, zodat een target niet permanent geblokkeerd raakt. Een `platform_admin` kan
+  een onopgeloste delete/restore/wachtwoord-bevestiging via de correlation-ID read-only sluiten
+  (`.../users/unresolved-changes/resolve`, getypte bevestiging `ACKNOWLEDGE UNKNOWN`, geaudit,
+  tenant-gebonden, zonder Google-write of retry).
+- User-restore (undelete) is een aparte workflow met een eigen reauthenticatie-grant (purpose
+  `google_workspace_user_undelete`) en een eigen getypte bevestiging (`RESTORE <adres>`); delete-
+  en restore-goedkeuringen zijn niet uitwisselbaar. Restore vereist de hoogste WGASuite-rol
+  (`platform_admin`) op alle restore-endpoints en is alleen mogelijk als het DWD-subject door Google
+  als super-admin wordt gerapporteerd (user-record én customer-scoped super-admin-rol). Voormalige
+  admins mogen worden teruggezet, met een expliciete waarschuwing dat beheerrechten kunnen
+  terugkomen (onbekende admin-flags worden als mogelijke admin behandeld; audit legt alleen de
+  categorie vast). Het DWD-subject, de handelende beheerder en de connector-service-identity zijn
+  beschermd; buiten het geschatte venster of bij onbekende
+  `deletionTime` wordt niets geprobeerd; een adres dat in gebruik is (user, user-alias, Google
+  group of group-alias via `groups.get` met de read-only group scope) of geclaimd is blokkeert.
+  Het verwijderde account wordt op immutable ID gevonden, met begrensde paging als Google de
+  `query` negeert (cap → fail-closed `google_deleted_user_lookup_incomplete`). De
+  doel-OU wordt op ID geverifieerd (nooit Workspace Guests). Precies één `users.undelete` zonder
+  retry; WGASuite claimt nooit dat data volledig is hersteld.
 
 ## Applicatiebeveiliging
 

@@ -23,17 +23,18 @@ class GoogleWorkspaceUserUpdateConfirmation(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (
         CheckConstraint(
             "operation IN ('profile_update','primary_email_rename','user_alias_add',"
-            "'user_alias_remove','password_reset','password_change_required')",
+            "'user_alias_remove','password_reset','password_change_required','user_delete',"
+            "'user_undelete')",
             name="ck_google_user_update_operation",
         ),
         CheckConstraint(
             "status IN ('pending','executing','succeeded','failed','unknown','reconciled',"
-            "'rejected','expired')",
+            "'rejected','expired','invalidated')",
             name="ck_google_user_update_status",
         ),
         CheckConstraint(
-            "(operation IN ('profile_update','password_reset','password_change_required') "
-            "AND destination_email_key IS NULL) OR "
+            "(operation IN ('profile_update','password_reset','password_change_required',"
+            "'user_delete','user_undelete') AND destination_email_key IS NULL) OR "
             "(operation IN ('primary_email_rename','user_alias_add','user_alias_remove') "
             "AND destination_email_key IS NOT NULL)",
             name="ck_google_user_update_destination",

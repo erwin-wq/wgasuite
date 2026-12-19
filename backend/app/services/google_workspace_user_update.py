@@ -59,6 +59,9 @@ from app.services.google_workspace_user_lookup import (
 
 logger = logging.getLogger(__name__)
 Operation = Literal["profile_update", "primary_email_rename"]
+# The confirmation table is shared with other user-mutation families (for example password
+# operations); this service may only reconcile its own operations.
+USER_UPDATE_OPERATIONS: tuple[Operation, ...] = ("profile_update", "primary_email_rename")
 RAW_USER_FIELDS = (
     "id,primaryEmail,customerId,name,aliases,nonEditableAliases,suspended,archived,"
     "isAdmin,isDelegatedAdmin,isGuestUser,deletionTime,organizations,relations,phones,emails"
@@ -378,6 +381,7 @@ class GoogleWorkspaceUserUpdateService:
                 GoogleWorkspaceUserUpdateConfirmation.token_digest == digest,
                 GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
                 GoogleWorkspaceUserUpdateConfirmation.actor_user_id == actor.id,
+                GoogleWorkspaceUserUpdateConfirmation.operation.in_(USER_UPDATE_OPERATIONS),
             )
         )
         if confirmation is None or confirmation.status not in {"unknown", "executing"}:

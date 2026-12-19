@@ -7850,3 +7850,118 @@ h4 {
   .onboarding-actions > div { display: grid; grid-template-columns: 1fr; }
   .onboarding-actions button { inline-size: 100%; }
 }
+
+/* GW-006.3 — deleted-user inventory */
+.deleted-user-inventory {
+  display: grid;
+  gap: var(--space-5);
+  min-width: 0;
+}
+
+.deleted-user-window {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.deleted-user-restriction {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  margin: 0;
+}
+
+/* GW-006.3 — guarded delete and restore */
+.user-lifecycle-danger {
+  border: 1px solid var(--color-danger-action);
+  border-radius: var(--radius-md);
+  display: grid;
+  gap: var(--space-3);
+  margin-block-start: var(--space-3);
+  padding: var(--space-3);
+}
+
+.user-lifecycle-danger h5 {
+  color: var(--color-text-strong);
+  font-size: var(--font-size-sm);
+  margin: 0;
+}
+
+.user-lifecycle-danger > button {
+  white-space: normal;
+  width: 100%;
+}
+
+.user-lifecycle-note {
+  color: var(--color-text-secondary);
+  font-size: var(--font-size-sm);
+  margin: 0;
+}
+
+.user-lifecycle-modal {
+  width: min(46rem, calc(100vw - 2rem));
+}
+
+.user-lifecycle-form,
+.user-lifecycle-preview {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.user-lifecycle-summary {
+  border-block-start: 1px solid var(--color-border-default);
+  margin: 0;
+}
+
+.user-lifecycle-summary > div {
+  border-block-end: 1px solid var(--color-border-default);
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: minmax(9rem, 0.45fr) minmax(0, 1fr);
+  padding: var(--space-3) 0;
+}
+
+.user-lifecycle-summary dt {
+  color: var(--color-text-secondary);
+}
+
+.user-lifecycle-summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.user-lifecycle-warnings {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}
+
+.user-lifecycle-checkbox {
+  align-items: flex-start;
+  color: var(--color-text-primary);
+  display: flex;
+  gap: var(--space-2);
+  line-height: var(--line-height-body);
+}
+
+.user-lifecycle-checkbox input {
+  block-size: 1.15rem;
+  flex: 0 0 auto;
+  inline-size: 1.15rem;
+  margin-block-start: 0.15rem;
+}
+
+.user-lifecycle-form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: flex-end;
+}
+
+@media (max-width: 40rem) {
+  .user-lifecycle-summary > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+}
