@@ -61,7 +61,14 @@ Alembic migration is required.
   write client impersonates the canonical mailbox owner and can only manage delegates.
 - Groups proves group ownership through the verified Google customer, supports direct internal
   users only, adds only `MEMBER`, and protects owners, nested/external/customer-wide and special
-  groups.
+  groups. Add/remove confirmations (CORE-003 binding) are also bound to the WGASuite customer,
+  connector ID and revision, the member's Google customer and the bearer session. Execution
+  re-checks those local bindings before any Google request and again under the membership lock
+  right before the confirmation is consumed; any difference is `group_confirmation_invalid` with
+  the confirmation `rejected` and no Google write. A pending confirmation issued before this
+  binding (NULL binding columns) is never executed unbound; it is rejected the same way and the
+  administrator previews again. Reconciliation requires the same connector ID and revision but not
+  the same session.
 - Group member role change (GW-007.1) sends one role-only `members.patch` per confirmation. Its
   confirmation additionally binds the customer, connector ID and revision, observed and requested
   roles, a membership state fingerprint and the bearer session; any difference at execution is
