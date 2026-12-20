@@ -123,7 +123,8 @@ describe("OrganizationalUnits", () => {
     expect(screen.getByText("Product builders")).toBeVisible();
     expect(screen.getByRole("heading", { name: "Direct children" })).toBeVisible();
     expect(screen.getByText("Effective inherited policies are unknown.")).toBeVisible();
-    expect(screen.getByText(/Rename, reparent, delete/)).toBeVisible();
+    expect(screen.getByText(/Rename, reparent, and device movement are not available/)).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Delete organizational unit" })).not.toBeInTheDocument();
     expect(listGoogleWorkspaceOrganizationalUnits).toHaveBeenCalledWith(
       "organization-1",
       expect.any(AbortSignal)
@@ -288,6 +289,7 @@ describe("OrganizationalUnits", () => {
     expect(screen.queryByRole("button", { name: "Create child OU" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Edit description" })).not.toBeInTheDocument();
     expect(screen.getByText(/Workspace Guests and its descendants are protected/)).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Delete organizational unit" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Expand Workspace Guests" }));
     await user.click(screen.getByRole("treeitem", { name: "Contractors (/Workspace Guests/Contractors)" }));
@@ -306,9 +308,12 @@ describe("OrganizationalUnits", () => {
     expect(await screen.findByRole("heading", { name: "Example Workspace" })).toBeVisible();
     expect(screen.queryByRole("button", { name: "Edit description" })).not.toBeInTheDocument();
     expect(screen.getByText(/root Organizational Unit description is protected/)).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Delete organizational unit" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("treeitem", { name: "Engineering (/Engineering)" }));
     expect(screen.getByRole("button", { name: "Edit description" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Delete organizational unit" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Delete organizational unit…/ })).toBeDisabled();
   });
 
   it("hides creation from non-administrators", async () => {
