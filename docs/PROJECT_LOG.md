@@ -11,7 +11,7 @@ data model; WGASuite is the current product name.
   update of one group's name and/or description (`groups.patch` with only those fields). One
   no-retry write per digest-only, single-use, five-minute confirmation bound to customer,
   connector ID and revision, bearer session and target; new table and Alembic revision
-  `0034_group_changes`.
+  `0035_group_changes`.
 - Create requires a content-bound WGASuite reauthentication grant and the typed acknowledgement
   `CREATE GROUP <email>`; the preview checks the address against users, user aliases, groups,
   group aliases, recently deleted users and pending local claims, and fingerprints "absent".
@@ -25,6 +25,31 @@ data model; WGASuite is the current product name.
 - Writes reuse `admin.directory.group` and the customer-administrator role of the existing group
   writes; no scope was added or broadened. Mock-tested only (backend, PostgreSQL
   constraints/concurrency, vitest, Playwright/axe); no live group write was performed.
+
+## 2026-12-20 — DIR-003.7 guarded delete of one proven-empty Organizational Unit
+
+- Added a guarded single-OU delete (`orgunits.delete` by immutable ID). Product rule: an OU can
+  only be deleted when WGASuite proves it empty: zero direct users (exact paginated count), zero
+  child OUs, zero ChromeOS devices and zero OU-scoped admin role assignments. A check that cannot
+  run or is incomplete is `unverifiable` and blocks the delete; "could not check" never counts as
+  empty. Evidence is gathered at preview and again right before the write and is part of the
+  confirmation's state fingerprint.
+- New optional DWD grant `admin.directory.device.chromeos.readonly` with its own scope set and the
+  admin-gated `for_orgunit_delete_checks` factory; existing scope sets unchanged. Without the grant
+  the device check is unverifiable and deletes stay blocked.
+- Root and Workspace Guests are protected. Requires a customer administrator, a delegated subject
+  with a customer-scoped super-admin role (stricter than other OU writes because list calls only
+  show what the delegated admin can see), purpose-bound reauthentication, typed
+  `DELETE OU <path>` and a single-use digest confirmation; exactly one no-retry delete. Unknown
+  outcomes are reconciled read-only or via resolve-unknown. New table and Alembic revision
+  `0034_orgunit_delete`.
+- Mobile devices (follow their user), Chrome browsers, shared drives and directly applied settings
+  are documented limitations; Google's own refusal (400/409/412) maps to a structured failure.
+- Review follow-ups: the ChromeOS filter uses the immutable OU ID (`id:<id>`), never the path;
+  users returned for the OU but not attributable to it make the user check unverifiable; reconcile
+  and resolve-unknown re-verify the Google customer and the super-admin role before closing a row.
+- Mock-tested only (backend, PostgreSQL constraints/concurrency, vitest, Playwright/axe). Live
+  acceptance with a mandatory ChromeOS positive control is pending (`docs/DIR-0037_RECOVERY.md`).
 
 ## 2026-12-20 — DIR-001.4 read-only user security panel
 

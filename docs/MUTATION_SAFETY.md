@@ -182,5 +182,15 @@ Alembic migration is required.
   412 seat shortages, 400/404/409 rejections and 429 are definitive failures; reconciliation and
   the customer-admin resolve-unknown use `licenseAssignments.get` only.
 
+- OU delete (DIR-003.7) lives in its own table (`google_workspace_orgunit_delete_confirmations`,
+  revision `0034`), one row per OU, and sends exactly one `orgunits.delete` by immutable ID through
+  the customer-admin-gated `for_orgunit_delete` factory. It is only offered when four emptiness
+  checks (direct users, child OUs, ChromeOS devices, OU-scoped admin assignments) are proven zero;
+  an unverifiable check blocks. The evidence is part of the state fingerprint and is re-read
+  immediately before the write. Requires a customer-scoped super-admin delegated subject, an
+  OU-bound reauthentication grant and a typed `DELETE OU <path>`. 400/409/412 are definitive
+  `google_orgunit_delete_rejected` failures; reconciliation and resolve-unknown observe only
+  presence or absence of the OU.
+
 Automated regression tests use mocked Google clients. Running the test suite does not authorize or
 perform live Google Workspace writes.

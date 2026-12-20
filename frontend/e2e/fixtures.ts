@@ -181,6 +181,24 @@ export const hierarchy = {
   }]
 };
 
+export const orgUnitDeleteCheck = {
+  org_unit_id: "id:engineering",
+  name: "Engineering",
+  path: "/Engineering",
+  parent_org_unit_id: "id:root",
+  parent_path: "/",
+  checks: [
+    { key: "users", status: "empty", count: 0, count_complete: true, unverifiable_reason: null, detail: "No users are directly in this organizational unit." },
+    { key: "child_org_units", status: "empty", count: 0, count_complete: true, unverifiable_reason: null, detail: "No child organizational units." },
+    { key: "chromeos_devices", status: "empty", count: 0, count_complete: true, unverifiable_reason: null, detail: "No ChromeOS devices are in this organizational unit." },
+    { key: "admin_role_assignments", status: "empty", count: 0, count_complete: true, unverifiable_reason: null, detail: "No admin role assignments are scoped to this organizational unit." }
+  ],
+  deletable: true,
+  blocking_code: null,
+  typed_confirmation: "DELETE OU /Engineering",
+  known_limitations: ["Mobile devices follow their user and are covered by the user check."]
+};
+
 export const domainInventory = {
   domains: [
     { name: "northstar.example.invalid", kind: "primary", verified: true, creation_time: 1700000000 },
@@ -996,6 +1014,32 @@ export async function installApiHarness(
         checked_product_count: 20,
         google_request_count: 60,
         read_only: true
+      });
+    }
+    if (path.endsWith("/google-workspace/orgunits/delete/check") && method === "POST") {
+      const orgUnitId = String(request.postDataJSON()?.org_unit_id ?? "");
+      if (orgUnitId !== "id:engineering") rejectedWrites.push(`UNEXPECTED_DELETE_CHECK_TARGET ${path}`);
+      return respond(orgUnitDeleteCheck);
+    }
+    if (path.endsWith("/google-workspace/orgunits/delete/reauthenticate") && method === "POST") {
+      return respond({ reauthentication_token: "fictional-orgunit-delete-reauthentication-token", expires_at: "2099-11-21T08:04:00Z" });
+    }
+    if (path.endsWith("/google-workspace/orgunits/delete/preview") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if ("password" in payload) rejectedWrites.push(`SECRET_IN_PREVIEW ${path}`);
+      if (!payload.reauthentication_token) rejectedWrites.push(`UNAUTHENTICATED ${path}`);
+      return respond({
+        org_unit_id: orgUnitDeleteCheck.org_unit_id,
+        name: orgUnitDeleteCheck.name,
+        path: orgUnitDeleteCheck.path,
+        parent_path: orgUnitDeleteCheck.parent_path,
+        checks: orgUnitDeleteCheck.checks,
+        typed_confirmation: orgUnitDeleteCheck.typed_confirmation,
+        confirmation_token: "fictional-orgunit-delete-preview-token",
+        expires_at: "2099-11-21T08:05:00Z",
+        effect: "Delete this empty organizational unit with one orgunits.delete request.",
+        impact_warnings: ["Settings applied directly to this organizational unit are lost."],
+        known_limitations: orgUnitDeleteCheck.known_limitations
       });
     }
     if (path.endsWith("/google-workspace/users/security") && method === "POST") {

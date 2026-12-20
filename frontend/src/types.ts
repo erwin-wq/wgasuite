@@ -1792,3 +1792,63 @@ export interface GoogleWorkspaceLicenseChangeReconciliationResult
   resolved_by_original_actor: boolean;
   message: string;
 }
+
+export type GoogleWorkspaceOrgUnitDeleteCheckKey =
+  | "users"
+  | "child_org_units"
+  | "chromeos_devices"
+  | "admin_role_assignments";
+
+export interface GoogleWorkspaceOrgUnitEmptinessCheck {
+  key: GoogleWorkspaceOrgUnitDeleteCheckKey;
+  status: "empty" | "not_empty" | "unverifiable";
+  count: number | null;
+  count_complete: boolean;
+  unverifiable_reason: string | null;
+  detail: string;
+}
+
+export interface GoogleWorkspaceOrgUnitDeleteCheck {
+  org_unit_id: string;
+  name: string;
+  path: string;
+  parent_org_unit_id: string;
+  parent_path: string;
+  checks: GoogleWorkspaceOrgUnitEmptinessCheck[];
+  deletable: boolean;
+  blocking_code: string | null;
+  typed_confirmation: string;
+  known_limitations: string[];
+}
+
+export interface GoogleWorkspaceOrgUnitDeletePreview {
+  org_unit_id: string;
+  name: string;
+  path: string;
+  parent_path: string;
+  checks: GoogleWorkspaceOrgUnitEmptinessCheck[];
+  typed_confirmation: string;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+  impact_warnings: string[];
+  known_limitations: string[];
+}
+
+export interface GoogleWorkspaceOrgUnitDeleteResult {
+  org_unit_id: string;
+  path: string;
+  outcome: "deleted";
+  message: string;
+}
+
+export interface GoogleWorkspaceOrgUnitDeleteReconciliationResult {
+  status: "observed_deleted_unattributed" | "observed_present" | "unknown";
+  org_unit_id: string;
+  path: string;
+  attempts: number;
+  correlation_id: string;
+  previous_status: "unknown" | "executing";
+  resolved_by_original_actor: boolean;
+  message: string;
+}

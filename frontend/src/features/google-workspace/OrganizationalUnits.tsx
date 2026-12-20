@@ -24,6 +24,7 @@ import type {
 } from "../../types";
 import { DIRECTORY_ORGUNIT_READONLY_SCOPE } from "./scopes";
 import { OrganizationalUnitCreation } from "./OrganizationalUnitCreation";
+import { OrganizationalUnitDelete } from "./OrganizationalUnitDelete";
 import { OrganizationalUnitDescription } from "./OrganizationalUnitDescription";
 import { OrganizationalUnitOccupancy } from "./OrganizationalUnitOccupancy";
 
@@ -141,6 +142,7 @@ export function OrganizationalUnits({
   const [mobileView, setMobileView] = useState<MobileView>("hierarchy");
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const requestSequence = useRef(0);
   const requestController = useRef<AbortController | null>(null);
   const itemRefs = useRef(new Map<string, HTMLDivElement>());
@@ -194,6 +196,7 @@ export function OrganizationalUnits({
     setSelectedId(null);
     setMobileView("hierarchy");
     setError(null);
+    setNotice(null);
     setIsLoading(false);
     if (organizationId && connectorReady && canRead) void loadHierarchy();
     return () => requestController.current?.abort();
@@ -267,6 +270,12 @@ export function OrganizationalUnits({
           <RefreshCw className={isLoading ? "spin" : ""} aria-hidden="true" /> Refresh
         </Button>
       </div>
+
+      {notice ? (
+        <Alert variant="success" title="Organizational unit deleted">
+          {notice}
+        </Alert>
+      ) : null}
 
       {!organizationId ? (
         <div className="ou-state" role="status">
@@ -465,11 +474,23 @@ export function OrganizationalUnits({
                   ) : <p>No direct child units.</p>}
                 </section>
                 <OrganizationalUnitOccupancy organizationId={organizationId} unit={selectedUnit} />
+                {canCreate && !isDescriptionProtected(selectedUnit) ? (
+                  <OrganizationalUnitDelete
+                    organizationId={organizationId}
+                    unit={selectedUnit}
+                    onDeleted={(message) => {
+                      setNotice(message);
+                      void loadHierarchy();
+                    }}
+                  />
+                ) : null}
                 <Alert variant="warning" title="Effective inherited policies are unknown.">
                   Google Directory does not expose the effective inherited policy configuration in this view.
                 </Alert>
                 <Alert variant="info" title="Unsupported operations">
-                  Rename, reparent, delete, and device movement are not available. Supported writes retain explicit preview and confirmation safeguards.
+                  Rename, reparent, and device movement are not available. Delete is only available
+                  for an organizational unit that WGASuite proves empty. Supported writes retain
+                  explicit preview and confirmation safeguards.
                 </Alert>
               </>
             ) : (

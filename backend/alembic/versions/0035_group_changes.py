@@ -10,8 +10,8 @@ purpose-scoped reauthentication grant. Only digests of names/descriptions are st
 The downgrade refuses to run while any row exists so group-change evidence is never dropped
 silently.
 
-Revision ID: 0034_group_changes
-Revises: 0033_license_changes
+Revision ID: 0035_group_changes
+Revises: 0034_orgunit_delete
 """
 
 from collections.abc import Sequence
@@ -20,8 +20,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0034_group_changes"
-down_revision: str | None = "0033_license_changes"
+revision: str = "0035_group_changes"
+down_revision: str | None = "0034_orgunit_delete"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -107,7 +107,7 @@ def downgrade() -> None:
     ).scalar_one()
     if evidence_count:
         raise RuntimeError(
-            "Downgrade blocked: retain guarded group-change evidence before removing revision 0034."
+            "Downgrade blocked: retain guarded group-change evidence before removing revision 0035."
         )
     for column in reversed(INDEXED_COLUMNS):
         op.drop_index(op.f(f"ix_{TABLE}_{column}"), table_name=TABLE)

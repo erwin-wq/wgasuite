@@ -30,6 +30,7 @@ from app.models import (
     GoogleWorkspaceGroupMembershipConfirmation,
     GoogleWorkspaceLicenseChangeConfirmation,
     GoogleWorkspaceOrgUnitCreationConfirmation,
+    GoogleWorkspaceOrgUnitDeleteConfirmation,
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
     GoogleWorkspaceUserOrgUnitConfirmation,
     GoogleWorkspaceUserStatusConfirmation,
@@ -497,6 +498,7 @@ class WorkspaceTenantLifecycleService:
             GoogleWorkspaceUserStatusConfirmation,
             GoogleWorkspaceUserOrgUnitConfirmation,
             GoogleWorkspaceOrgUnitCreationConfirmation,
+            GoogleWorkspaceOrgUnitDeleteConfirmation,
             GoogleWorkspaceOrgUnitDescriptionConfirmation,
             GoogleWorkspaceUserUpdateConfirmation,
         ):

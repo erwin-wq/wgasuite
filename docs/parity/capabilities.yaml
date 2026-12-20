@@ -283,6 +283,14 @@
     "wgasuite.dir0014.task": {
       "title": "DIR-001.4 read-only user security panel (DIR-001 user administration epic)",
       "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
+    },
+    "google.directory.orgunits.delete": {
+      "title": "Admin SDK Directory API orgunits.delete reference",
+      "url": "https://developers.google.com/workspace/admin/directory/reference/rest/v1/orgunits/delete"
+    },
+    "google.directory.chromeosdevices.list": {
+      "title": "Admin SDK Directory API chromeosdevices.list reference",
+      "url": "https://developers.google.com/workspace/admin/directory/reference/rest/v1/chromeosdevices/list"
     }
   },
   "inventory_counts": {
@@ -35437,11 +35445,19 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_orgunit_delete.py",
+          "backend/app/api/v1/orgunit_delete.py",
+          "frontend/src/features/google-workspace/OrganizationalUnitDelete.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.tests",
+          "google.directory.orgunits.delete",
+          "google.directory.chromeosdevices.list"
+        ],
+        "limitations": "Single Organizational Unit by immutable ID, only when WGASuite proves it empty: zero direct users (exact paginated count), zero child OUs, zero ChromeOS devices (chromeosdevices.list filtered by the immutable OU ID, with the new admin.directory.device.chromeos.readonly DWD grant) and zero OU-scoped admin role assignments. Any check that cannot run, is incomplete or returns users it cannot attribute to the OU makes emptiness unproven and refuses the delete; evidence is gathered at preview and again immediately before the write and is part of the state fingerprint. Root and Workspace Guests (with descendants) are protected. Requires a customer administrator in WGASuite, a delegated admin subject with a customer-scoped super-admin role, purpose-bound WGASuite password reauthentication, a typed DELETE OU <path> confirmation and a single-use digest-only confirmation; exactly one no-retry orgunits.delete. Google 400/409/412 refusals map to google_orgunit_delete_rejected. Unknown outcomes are reconciled read-only (absent = deleted, present = failed) or closed via resolve-unknown, both only after re-verifying the Google customer and super-admin role. Mobile devices, Chrome browsers, shared drives and directly applied settings are not read. No bulk, CSV or selectors. Mocked automated evidence only; live acceptance not performed."
       },
       "roadmap": {
         "epic": "DIR-003",
@@ -35449,14 +35465,19 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.tests"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
         "upstream.gam7.grammar",
-        "google.directory.reference"
+        "google.directory.reference",
+        "wgasuite.source",
+        "wgasuite.tests",
+        "google.directory.orgunits.delete"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },

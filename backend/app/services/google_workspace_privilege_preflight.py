@@ -80,3 +80,28 @@ def require_customer_privileges(
     granted, _ = granted_customer_privileges(inventory, required_set)
     if not required_set.issubset(granted):
         raise GoogleWorkspaceError(error_code)
+
+
+def require_customer_super_admin(
+    admin_roles: UserRoleAssignmentReader | None,
+    *,
+    actor: User,
+    organization_id: UUID,
+    administrator_id: str,
+    error_code: GoogleWorkspaceErrorCode,
+) -> None:
+    """Fail closed unless the delegated subject holds a CUSTOMER-scoped super-admin role.
+
+    Used where a delegated role is not enough evidence: Directory list calls only return the
+    users and devices a delegated administrator can see, so a restricted role could make a
+    non-empty Organizational Unit look empty (DIR-003.7 OU delete).
+    """
+
+    if admin_roles is None:
+        raise GoogleWorkspaceError(error_code)
+    inventory = admin_roles.list_user_assignments(
+        actor=actor, organization_id=organization_id, user_id=administrator_id
+    )
+    _, super_admin_role = granted_customer_privileges(inventory, ())
+    if not super_admin_role:
+        raise GoogleWorkspaceError(error_code)

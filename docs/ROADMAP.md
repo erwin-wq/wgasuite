@@ -102,8 +102,9 @@ The following themes remain directional and are not release commitments:
 - approval and separation-of-duty workflows;
 - ChromeOS, mobile and endpoint inventory and administration;
 - broader Gmail settings/message workflows, Drive and license administration;
-- Organizational Unit rename, reparent and delete (deferred beyond the Administration gate; a
-  delete must refuse any OU not proven empty of users, child OUs and devices);
+- Organizational Unit rename and reparent (deferred beyond the Administration gate). Delete of a
+  single OU is available (DIR-003.7) only when WGASuite proves it empty of users, child OUs,
+  ChromeOS devices and OU-scoped admin assignments;
 - domain, domain-alias, admin-role and role-assignment writes (deferred; DIR-004 is a read-only
   release);
 - expanded security posture, audit-event and remediation workflows;

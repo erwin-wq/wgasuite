@@ -4624,6 +4624,87 @@ h4 {
   overflow-wrap: anywhere;
 }
 
+.ou-delete {
+  border: 1px solid var(--color-danger-action);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+  margin: var(--space-4) 0;
+  padding: var(--space-4);
+}
+
+.ou-delete > * {
+  justify-self: stretch;
+}
+
+.ou-delete > .ui-button {
+  justify-self: start;
+}
+
+.ou-delete-heading {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  justify-content: space-between;
+}
+
+.ou-delete-heading h4 {
+  align-items: center;
+  display: flex;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.ou-delete-heading h4 svg {
+  height: 1rem;
+  width: 1rem;
+}
+
+.ou-delete-hint {
+  color: var(--color-ink-soft);
+  margin: 0;
+}
+
+.ou-delete-checks {
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.ou-delete-check {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-sm);
+  display: grid;
+  gap: var(--space-1);
+  padding: var(--space-3);
+}
+
+.ou-delete-check__heading {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: space-between;
+}
+
+.ou-delete-check__count {
+  color: var(--color-ink-soft);
+  font-size: var(--font-size-xs);
+}
+
+.ou-delete-check p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ou-delete-limitations summary {
+  cursor: pointer;
+}
+
 .ou-current-path,
 .ou-mobile-back,
 .ou-mobile-view-switch {
