@@ -38,6 +38,7 @@ from app.services.google_workspace_mutation_safety import (
     confirmation_token_digest,
     connector_session_binding_matches,
     consume_confirmation,
+    finish_confirmation_execution,
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
@@ -375,12 +376,13 @@ class GoogleWorkspaceOrgUnitCreationService:
                 confirmation.id,
                 confirmation.expected_path,
             )
-        self.db.execute(
-            update(GoogleWorkspaceOrgUnitCreationConfirmation)
-            .where(GoogleWorkspaceOrgUnitCreationConfirmation.id == confirmation.id)
-            .values(status="succeeded", created_org_unit_id=created.id)
+        finish_confirmation_execution(
+            self.db,
+            GoogleWorkspaceOrgUnitCreationConfirmation,
+            confirmation.id,
+            "succeeded",
+            values={"created_org_unit_id": created.id},
         )
-        self.db.commit()
         return OrgUnitCreateResult(created, "created", f"{created.path} was created.")
 
     def _require_local_bindings(

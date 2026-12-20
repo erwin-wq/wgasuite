@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import secrets
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -18,6 +19,8 @@ from app.connectors.google_workspace_errors import (
     GoogleWorkspaceErrorCode,
 )
 from app.services.audit import sanitize_audit_metadata
+
+logger = logging.getLogger(__name__)
 
 CONFIRMATION_LIFETIME = timedelta(minutes=5)
 AMBIGUOUS_MUTATION_CODES = frozenset(
@@ -200,18 +203,24 @@ def transition_confirmation_status(
     *,
     expected: Iterable[ConfirmationStatus],
     status: ConfirmationStatus,
+    values: Mapping[str, Any] | None = None,
 ) -> bool:
     """Compare-and-set: change the status only while it is one of ``expected``.
 
     Returns whether the row was updated. A concurrent execute that already consumed the
     confirmation (``executing``/``unknown``/``succeeded``/...) is never overwritten by a late
-    rejection from a duplicate request.
+    rejection from a duplicate request, and a late post-write outcome never overwrites a row a
+    reconcile or resolve-unknown already concluded. ``values`` are extra columns written in the
+    same conditional update (for example the created object's immutable ID).
     """
 
+    expected_statuses = tuple(expected)
+    if not expected_statuses:
+        raise ValueError("a conditional transition needs at least one expected status")
     updated_id = db.execute(
         update(model)
-        .where(model.id == confirmation_id, model.status.in_(tuple(expected)))
-        .values(status=status)
+        .where(model.id == confirmation_id, model.status.in_(expected_statuses))
+        .values(status=status, **dict(values or {}))
         .returning(model.id)
     ).scalar_one_or_none()
     db.commit()
@@ -231,23 +240,83 @@ def reject_pending_confirmation(
     )
 
 
+PostWriteStatus = Literal["succeeded", "failed", "unknown"]
+POST_WRITE_STATUSES: frozenset[str] = frozenset({"succeeded", "failed", "unknown"})
+
+
+def finish_confirmation_execution(
+    db: Session,
+    model: type[Any],
+    confirmation_id: UUID,
+    status: PostWriteStatus,
+    *,
+    values: Mapping[str, Any] | None = None,
+) -> bool:
+    """Record the outcome of the single Google write: only from ``executing``.
+
+    The consuming request is the only one that may move its own ``executing`` row. If a
+    stale-lease resolution or another resolver already concluded the row, this is a no-op and
+    returns False; the caller still reports what Google answered to its own request.
+    """
+
+    if status not in POST_WRITE_STATUSES:
+        raise ValueError(f"not a post-write status: {status!r}")
+    changed = transition_confirmation_status(
+        db, model, confirmation_id, expected=("executing",), status=status, values=values
+    )
+    if not changed:
+        logger.warning(
+            "Stale post-write transition ignored table=%s confirmation_id=%s status=%s",
+            getattr(model, "__tablename__", model.__name__),
+            confirmation_id,
+            status,
+        )
+    return changed
+
+
+def conclude_unknown_confirmation(
+    db: Session,
+    model: type[Any],
+    confirmation_id: UUID,
+    status: Literal["reconciled", "failed"],
+    *,
+    values: Mapping[str, Any] | None = None,
+) -> bool:
+    """Close an ``unknown`` outcome after a read-only observation: only from ``unknown``."""
+
+    if status not in {"reconciled", "failed"}:
+        raise ValueError(f"an unknown outcome closes as reconciled or failed, not {status!r}")
+    return transition_confirmation_status(
+        db, model, confirmation_id, expected=("unknown",), status=status, values=values
+    )
+
+
 def set_confirmation_status(
     db: Session,
     model: type[Any],
     confirmation_id: UUID,
     status: ConfirmationStatus,
-) -> None:
-    """Set a confirmation status.
+) -> bool:
+    """Conditionally set a confirmation status from the state it may legally come from.
 
-    ``rejected`` and ``expired`` are pre-consume outcomes, so they only apply to a row that is
-    still ``pending`` (see ``reject_pending_confirmation``); other statuses are written as given.
+    There is no unconditional status write:
+
+    * ``rejected``/``expired`` are pre-consume outcomes and only apply to a ``pending`` row;
+    * ``succeeded``/``failed``/``unknown`` are post-write outcomes and only apply to the
+      ``executing`` row the request itself consumed (``finish_confirmation_execution``);
+    * ``reconciled`` only closes an ``unknown`` row. A reconciliation that concludes ``failed``
+      must call ``conclude_unknown_confirmation`` explicitly.
+
+    Returns whether the row changed; a stale transition is a no-op.
     """
 
     if status in PRE_CONSUME_REJECTION_STATUSES:
-        reject_pending_confirmation(db, model, confirmation_id, status)  # type: ignore[arg-type]
-        return
-    db.execute(update(model).where(model.id == confirmation_id).values(status=status))
-    db.commit()
+        return reject_pending_confirmation(db, model, confirmation_id, status)  # type: ignore[arg-type]
+    if status in POST_WRITE_STATUSES:
+        return finish_confirmation_execution(db, model, confirmation_id, status)  # type: ignore[arg-type]
+    if status == "reconciled":
+        return conclude_unknown_confirmation(db, model, confirmation_id, "reconciled")
+    raise ValueError(f"status {status!r} is only set by consume_confirmation or a preview")
 
 
 def mark_confirmation_reconciled(
@@ -257,14 +326,7 @@ def mark_confirmation_reconciled(
 ) -> bool:
     """Atomically finalize only an unknown confirmation after read-only observation."""
 
-    updated_id = db.execute(
-        update(model)
-        .where(model.id == confirmation_id, model.status == "unknown")
-        .values(status="reconciled")
-        .returning(model.id)
-    ).scalar_one_or_none()
-    db.commit()
-    return updated_id is not None
+    return conclude_unknown_confirmation(db, model, confirmation_id, "reconciled")
 
 
 def is_ambiguous_mutation_error(error: GoogleWorkspaceError) -> bool:

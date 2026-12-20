@@ -1,0 +1,458 @@
+"""Post-write and reconcile transitions are conditional on the expected prior state.
+
+A late post-write outcome must never overwrite a row that a reconcile, resolve-unknown or
+stale-lease resolver already concluded, and a reconcile must only close an ``unknown`` row.
+Each family test simulates that concurrent resolver by concluding the row right after the
+family consumed it (and before it records the Google outcome). All Google clients are fakes.
+"""
+
+from __future__ import annotations
+
+import ast
+from collections.abc import Callable
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+import pytest
+from sqlalchemy import select, update
+from sqlalchemy.orm import Session
+
+from app.models import (
+    GoogleWorkspaceDelegateConfirmation,
+    GoogleWorkspaceGroupAliasConfirmation,
+    GoogleWorkspaceGroupMembershipConfirmation,
+    GoogleWorkspaceLicenseChangeConfirmation,
+    GoogleWorkspaceUserCreationConfirmation,
+    GoogleWorkspaceUserStatusConfirmation,
+    GoogleWorkspaceUserUpdateConfirmation,
+)
+from app.services import (
+    google_workspace_gmail_delegation,
+    google_workspace_group_alias,
+    google_workspace_group_member_role,
+    google_workspace_license_changes,
+    google_workspace_orgunit_creation,
+    google_workspace_orgunit_description,
+    google_workspace_user_creation,
+    google_workspace_user_delete,
+    google_workspace_user_orgunit,
+    google_workspace_user_status,
+    google_workspace_user_undelete,
+)
+from app.services.google_workspace_mutation_safety import (
+    conclude_unknown_confirmation,
+    consume_confirmation,
+    finish_confirmation_execution,
+    issue_confirmation,
+    mark_confirmation_reconciled,
+    set_confirmation_status,
+    transition_confirmation_status,
+)
+from tests import test_google_workspace_gmail_delegation as gmail_tests
+from tests import test_google_workspace_group_alias as group_alias_tests
+from tests import test_google_workspace_group_member_role as role_tests
+from tests import test_google_workspace_license_changes as license_tests
+from tests import test_google_workspace_user_creation as creation_tests
+from tests import test_google_workspace_user_delete as delete_tests
+from tests import test_google_workspace_user_status as status_tests
+from tests import test_google_workspace_user_undelete as undelete_tests
+from tests.orgunit_write_fakes import SESSION
+from tests.test_google_workspace_connection import create_connector
+from tests.test_google_workspace_orgunit_write_hardening import HARNESSES
+
+SERVICES = Path(__file__).resolve().parents[1] / "app" / "services"
+
+
+def _delegate_row(db: Session) -> tuple[Any, str]:
+    connector, actor = create_connector(db)
+    grant = issue_confirmation()
+    row = GoogleWorkspaceDelegateConfirmation(
+        organization_id=connector.organization_id,
+        actor_user_id=actor.id,
+        operation="remove",
+        owner_google_id="owner-9",
+        owner_primary_email="owner@example.test",
+        delegate_google_id="delegate-9",
+        delegate_primary_email="delegate@example.test",
+        token_digest=grant.token_digest,
+        expires_at=grant.expires_at,
+    )
+    db.add(row)
+    db.commit()
+    return row, grant.token_digest
+
+
+def _status(db: Session, model: Any, row_id: Any) -> str:
+    db.expire_all()
+    return db.scalar(select(model.status).where(model.id == row_id))
+
+
+# --- kernel ---------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("status", ["succeeded", "failed", "unknown"])
+def test_post_write_status_never_applies_to_a_pending_row(db_session: Session, status: str) -> None:
+    row, _ = _delegate_row(db_session)
+    model = GoogleWorkspaceDelegateConfirmation
+    assert not set_confirmation_status(db_session, model, row.id, status)  # type: ignore[arg-type]
+    assert not finish_confirmation_execution(db_session, model, row.id, status)  # type: ignore[arg-type]
+    assert _status(db_session, model, row.id) == "pending"
+
+
+@pytest.mark.parametrize("concluded", ["reconciled", "failed", "succeeded", "unknown"])
+@pytest.mark.parametrize("late", ["succeeded", "failed", "unknown"])
+def test_late_post_write_outcome_never_overwrites_a_concluded_row(
+    db_session: Session, concluded: str, late: str
+) -> None:
+    row, digest = _delegate_row(db_session)
+    model = GoogleWorkspaceDelegateConfirmation
+    assert consume_confirmation(db_session, model, confirmation_id=row.id, token_digest=digest)
+    db_session.execute(update(model).where(model.id == row.id).values(status=concluded))
+    db_session.commit()
+
+    assert not set_confirmation_status(db_session, model, row.id, late)  # type: ignore[arg-type]
+    assert _status(db_session, model, row.id) == concluded
+
+
+def test_post_write_outcome_applies_once_from_executing(db_session: Session) -> None:
+    row, digest = _delegate_row(db_session)
+    model = GoogleWorkspaceDelegateConfirmation
+    assert consume_confirmation(db_session, model, confirmation_id=row.id, token_digest=digest)
+    assert finish_confirmation_execution(db_session, model, row.id, "unknown")
+    assert not finish_confirmation_execution(db_session, model, row.id, "succeeded")
+    assert _status(db_session, model, row.id) == "unknown"
+
+
+@pytest.mark.parametrize("prior", ["pending", "executing", "succeeded", "failed", "reconciled"])
+def test_reconcile_only_closes_an_unknown_row(db_session: Session, prior: str) -> None:
+    row, _ = _delegate_row(db_session)
+    model = GoogleWorkspaceDelegateConfirmation
+    db_session.execute(update(model).where(model.id == row.id).values(status=prior))
+    db_session.commit()
+
+    assert not conclude_unknown_confirmation(db_session, model, row.id, "failed")
+    assert not conclude_unknown_confirmation(db_session, model, row.id, "reconciled")
+    assert not mark_confirmation_reconciled(db_session, model, row.id)
+    assert not set_confirmation_status(db_session, model, row.id, "reconciled")
+    assert _status(db_session, model, row.id) == prior
+
+
+def test_concurrent_reconciles_conclude_once(db_session: Session) -> None:
+    row, _ = _delegate_row(db_session)
+    model = GoogleWorkspaceDelegateConfirmation
+    db_session.execute(update(model).where(model.id == row.id).values(status="unknown"))
+    db_session.commit()
+    assert conclude_unknown_confirmation(db_session, model, row.id, "failed")
+    assert not conclude_unknown_confirmation(db_session, model, row.id, "reconciled")
+    assert _status(db_session, model, row.id) == "failed"
+
+
+def test_kernel_refuses_meaningless_transitions(db_session: Session) -> None:
+    row, _ = _delegate_row(db_session)
+    model = GoogleWorkspaceDelegateConfirmation
+    with pytest.raises(ValueError):
+        set_confirmation_status(db_session, model, row.id, "executing")
+    with pytest.raises(ValueError):
+        set_confirmation_status(db_session, model, row.id, "pending")
+    with pytest.raises(ValueError):
+        finish_confirmation_execution(db_session, model, row.id, "reconciled")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        conclude_unknown_confirmation(db_session, model, row.id, "succeeded")  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        transition_confirmation_status(db_session, model, row.id, expected=(), status="failed")
+
+
+# --- families: a resolver concludes the row between consumption and the post-write ---------
+
+
+def _race_after_consume(
+    monkeypatch: pytest.MonkeyPatch, module: ModuleType, concluded: str = "reconciled"
+) -> list[Any]:
+    real = module.consume_confirmation  # type: ignore[attr-defined]
+    raced: list[Any] = []
+
+    def racing(db: Session, model: Any, *, confirmation_id: Any, **kwargs: Any) -> bool:
+        consumed = real(db, model, confirmation_id=confirmation_id, **kwargs)
+        if consumed:
+            db.execute(update(model).where(model.id == confirmation_id).values(status=concluded))
+            db.commit()
+            raced.append((model, confirmation_id))
+        return consumed
+
+    monkeypatch.setattr(module, "consume_confirmation", racing)
+    return raced
+
+
+OU_MODULES = {
+    "orgunit_create": google_workspace_orgunit_creation,
+    "orgunit_description": google_workspace_orgunit_description,
+    "user_orgunit_move": google_workspace_user_orgunit,
+}
+
+
+@pytest.mark.parametrize("flow", sorted(HARNESSES))
+def test_ou_write_families_do_not_overwrite_a_concluded_row(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch, flow: str
+) -> None:
+    harness = HARNESSES[flow](db_session)
+    preview = harness.preview(SESSION)
+    raced = _race_after_consume(monkeypatch, OU_MODULES[flow])
+
+    harness.execute(preview.confirmation_token, SESSION)
+
+    assert raced and harness.writes() == 1
+    model, row_id = raced[0]
+    assert _status(db_session, model, row_id) == "reconciled"
+
+
+def _user_creation(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    service, _, _, _, _, connector, actor = creation_tests.creation_service(
+        db, write_response=creation_tests.insert_response()
+    )
+    grant = creation_tests.preview(service, connector, actor)
+    raced = _race_after_consume(monkeypatch, google_workspace_user_creation)
+    service.execute_creation(
+        actor=actor,
+        organization_id=connector.organization_id,
+        confirmation_token=grant.confirmation_token,
+        initial_password=creation_tests.PASSWORD_MARKER,
+    )
+    row = db.scalar(select(GoogleWorkspaceUserCreationConfirmation))
+    assert row is not None and row.created_google_user_id is None
+    return raced
+
+
+def _user_undelete(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    setup = undelete_tests.setup_service(db, [""])
+    preview = undelete_tests.authorize(setup)
+    raced = _race_after_consume(monkeypatch, google_workspace_user_undelete)
+    undelete_tests.execute(setup, preview)
+    return raced
+
+
+def _user_delete(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    setup = delete_tests.setup_service(db, [""])
+    preview = delete_tests.authorize(setup)
+    raced = _race_after_consume(monkeypatch, google_workspace_user_delete)
+    delete_tests.execute(setup, preview)
+    return raced
+
+
+def _group_alias(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    t = group_alias_tests
+    setup = t.setup_service(
+        db,
+        [
+            *t.add_preview_script(),
+            *t.resolution(),
+            t.alias_list(),
+            t.not_found(),
+            {"users": []},
+            {"id": t.GROUP_ID, "primaryEmail": t.GROUP_EMAIL, "alias": "sales@example.test"},
+            t.alias_list("sales@example.test"),
+        ],
+    )
+    preview = t.preview_add(setup)
+    raced = _race_after_consume(monkeypatch, google_workspace_group_alias)
+    t.execute(setup, preview)
+    return raced
+
+
+def _group_member_role(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    t = role_tests
+    write = t.FakeDirectoryClient(t.member_response(role="MANAGER"))
+    setup = t.setup_service(
+        db, [*t.resolution(t.member_response()), *t.resolution(t.member_response()), write]
+    )
+    previewed = t.preview(setup, "MANAGER")
+    raced = _race_after_consume(monkeypatch, google_workspace_group_member_role)
+    t.execute(setup, previewed.confirmation_token, "MANAGER")
+    return raced
+
+
+def _license_assign(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    t = license_tests
+    setup = t.setup_service(db)
+    values = t.intent("license_assign")
+    result = t.preview(setup, values)
+    setup.factory.write_response = {
+        "productId": t.PRODUCT,
+        "skuId": t.STARTER,
+        "userId": t.TARGET_EMAIL,
+    }
+    raced = _race_after_consume(monkeypatch, google_workspace_license_changes)
+    t.execute(setup, result, values)
+    return raced
+
+
+def _gmail_delegate(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    t = gmail_tests
+    created = t.FakeGmailClient(
+        {"delegateEmail": "delegate@example.com", "verificationStatus": "accepted"}
+    )
+    service, _, _, organization_id, actor = t.delegation_service(
+        db, [t.FakeGmailClient({"delegates": []}), t.FakeGmailClient({"delegates": []}), created]
+    )
+    preview = t.preview_create(service, actor, organization_id)
+    raced = _race_after_consume(monkeypatch, google_workspace_gmail_delegation)
+    service.execute_change(
+        actor=actor,
+        organization_id=organization_id,
+        operation="create",
+        confirmation_token=preview.confirmation_token,
+    )
+    return raced
+
+
+def _user_status(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    t = status_tests
+    target = t.identity("person@example.com", "user-1")
+    client = t.FakeDirectoryClient(t.google_response(target, True))
+    service, _, connector, actor, _ = t.status_service(db, [client], target=target)
+    preview = service.preview_change(
+        actor=actor,
+        organization_id=connector.organization_id,
+        operation="suspend",
+        user_email=target.primary_email,
+    )
+    raced = _race_after_consume(monkeypatch, google_workspace_user_status)
+    service.execute_change(
+        actor=actor,
+        organization_id=connector.organization_id,
+        operation="suspend",
+        confirmation_token=preview.confirmation_token,
+    )
+    return raced
+
+
+FAMILIES: dict[str, tuple[Callable[[Session, pytest.MonkeyPatch], list[Any]], Any]] = {
+    "user_creation": (_user_creation, GoogleWorkspaceUserCreationConfirmation),
+    "user_undelete": (_user_undelete, GoogleWorkspaceUserUpdateConfirmation),
+    "user_delete": (_user_delete, GoogleWorkspaceUserUpdateConfirmation),
+    "group_alias": (_group_alias, GoogleWorkspaceGroupAliasConfirmation),
+    "group_member_role": (_group_member_role, GoogleWorkspaceGroupMembershipConfirmation),
+    "license_change": (_license_assign, GoogleWorkspaceLicenseChangeConfirmation),
+    "gmail_delegation": (_gmail_delegate, GoogleWorkspaceDelegateConfirmation),
+    "user_status": (_user_status, GoogleWorkspaceUserStatusConfirmation),
+}
+
+
+@pytest.mark.parametrize("family", sorted(FAMILIES))
+def test_family_success_does_not_overwrite_a_concluded_row(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch, family: str
+) -> None:
+    run, model = FAMILIES[family]
+    raced = run(db_session, monkeypatch)
+    assert len(raced) == 1
+    raced_model, row_id = raced[0]
+    assert raced_model is model
+    assert _status(db_session, model, row_id) == "reconciled"
+
+
+# --- structural guard -----------------------------------------------------------------------
+
+# Modules owned by other in-flight work or that are not confirmation families.
+EXCLUDED_MODULES = {
+    "google_workspace_mutation_safety.py",  # the kernel itself
+    "google_workspace_group_changes.py",  # DIR-002.x, hardened separately
+    "google_workspace_user_security.py",  # user security writes, hardened separately
+    "google_workspace_connection.py",  # connector/evidence status, not a confirmation family
+}
+# ``<module>:<function>`` sites that reset an existing row to ``pending`` while issuing a new
+# preview (before any consumption); they are not post-write transitions.
+PREVIEW_RESET_ALLOWLIST = {
+    "google_workspace_gmail_delegation.py:preview_change",
+    "google_workspace_groups.py:_rebind_confirmation",
+}
+CONFIRMATION_OUTCOMES = {"succeeded", "failed", "unknown", "reconciled", "executing", "pending"}
+
+
+def _where_mentions_status(node: ast.AST) -> bool:
+    """Whether an ``update(...)...where(...)`` chain constrains a ``status`` column."""
+
+    for inner in ast.walk(node):
+        if (
+            isinstance(inner, ast.Call)
+            and isinstance(inner.func, ast.Attribute)
+            and inner.func.attr == "where"
+        ):
+            for argument in ast.walk(inner):
+                if isinstance(argument, ast.Attribute) and argument.attr == "status":
+                    return True
+    return False
+
+
+def test_no_unconditional_confirmation_status_writes_in_services() -> None:
+    problems: list[str] = []
+    for path in sorted(SERVICES.glob("google_workspace_*.py")):
+        if path.name in EXCLUDED_MODULES:
+            continue
+        tree = ast.parse(path.read_text(), filename=str(path))
+        for function in ast.walk(tree):
+            if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+                continue
+            site = f"{path.name}:{function.name}"
+            for node in ast.walk(function):
+                # ``row.status = "..."`` on a loaded object.
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if (
+                            isinstance(target, ast.Attribute)
+                            and target.attr == "status"
+                            and site not in PREVIEW_RESET_ALLOWLIST
+                        ):
+                            problems.append(f"{site}:{node.lineno} assigns .status directly")
+                # ``setattr(row, "status", ...)``.
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "setattr"
+                    and len(node.args) >= 2
+                    and isinstance(node.args[1], ast.Constant)
+                    and node.args[1].value == "status"
+                ):
+                    problems.append(f"{site}:{node.lineno} setattr(..., 'status', ...)")
+                # ``update(...).where(...).values(status=...)`` without a status condition.
+                if (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "values"
+                    and any(keyword.arg == "status" for keyword in node.keywords)
+                    and not _where_mentions_status(node.func.value)
+                ):
+                    problems.append(
+                        f"{site}:{node.lineno} .values(status=...) without a status where"
+                    )
+    assert problems == []
+
+
+def test_structural_guard_flags_an_unconditional_update() -> None:
+    sample = ast.parse(
+        "def f(db, M, i):\n"
+        "    db.execute(update(M).where(M.id == i).values(status='succeeded'))\n"
+    )
+    call = next(
+        node
+        for node in ast.walk(sample)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "values"
+    )
+    assert isinstance(call.func, ast.Attribute)
+    assert not _where_mentions_status(call.func.value)
+    guarded = ast.parse(
+        "def f(db, M, i):\n"
+        "    db.execute(update(M).where(M.id == i, M.status == 'executing')"
+        ".values(status='succeeded'))\n"
+    )
+    call = next(
+        node
+        for node in ast.walk(guarded)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "values"
+    )
+    assert isinstance(call.func, ast.Attribute)
+    assert _where_mentions_status(call.func.value)
+    assert CONFIRMATION_OUTCOMES >= {"succeeded", "failed", "unknown", "reconciled"}

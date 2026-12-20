@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -42,6 +42,7 @@ from app.services.google_workspace_mutation_safety import (
     confirmation_is_expired,
     confirmation_token_digest,
     consume_confirmation,
+    finish_confirmation_execution,
     is_ambiguous_mutation_error,
     issue_confirmation,
     orgunit_claim,
@@ -413,12 +414,13 @@ class GoogleWorkspaceUserCreationService:
                 confirmation.id,
                 confirmation.target_primary_email,
             )
-        self.db.execute(
-            update(GoogleWorkspaceUserCreationConfirmation)
-            .where(GoogleWorkspaceUserCreationConfirmation.id == confirmation.id)
-            .values(status="succeeded", created_google_user_id=verified.id)
+        finish_confirmation_execution(
+            self.db,
+            GoogleWorkspaceUserCreationConfirmation,
+            confirmation.id,
+            "succeeded",
+            values={"created_google_user_id": verified.id},
         )
-        self.db.commit()
         return UserCreationResult(
             google_user_id=verified.id,
             primary_email=verified.primary_email,
