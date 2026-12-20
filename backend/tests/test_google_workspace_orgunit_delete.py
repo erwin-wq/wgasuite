@@ -94,12 +94,12 @@ def http_error(status: int, reason: str | None = None) -> HttpError:
     return HttpError(Response({"status": str(status)}), content)
 
 
-def users(direct: int = 0, *, status: str = "complete") -> OrgUnitOccupancyUsers:
+def users(direct: int = 0, *, status: str = "complete", excluded: int = 0) -> OrgUnitOccupancyUsers:
     return OrgUnitOccupancyUsers(
         status=status,  # type: ignore[arg-type]
         direct_user_count=direct,
         subtree_user_count=direct,
-        excluded_user_count=0,
+        excluded_user_count=excluded,
         pages_read=1,
         page_budget=20,
         page_size=500,
@@ -129,6 +129,7 @@ class OuState:
     role_assignments: tuple[WorkspaceRoleAssignment, ...] | Exception = ()
     delete_response: Any = ""
     get_error: Exception | None = None
+    lookup_customer: str = CUSTOMER
 
 
 class FakeOrgUnits:
@@ -265,11 +266,14 @@ class FakeFactory:
 
 
 class FakeLookup:
+    def __init__(self, state: OuState) -> None:
+        self.state = state
+
     def lookup(self, **kwargs: Any) -> GoogleWorkspaceUserLookupResult:
         assert kwargs["email"] == "admin@example.com"
         return GoogleWorkspaceUserLookupResult(
             id=ADMIN_ID,
-            customer_id=CUSTOMER,
+            customer_id=self.state.lookup_customer,
             full_name="Admin",
             primary_email="admin@example.com",
             aliases=[],
@@ -308,7 +312,7 @@ def setup_service(db: Session, state: OuState | None = None) -> Setup:
     service = GoogleWorkspaceOrgUnitDeleteService(
         db,
         factory,  # type: ignore[arg-type]
-        FakeLookup(),  # type: ignore[arg-type]
+        FakeLookup(state),  # type: ignore[arg-type]
         SimpleNamespace(
             google_workspace_recovery_lockdown=False,
             workspace_tenant_removal_reauthentication_minutes=5,
@@ -404,7 +408,7 @@ def test_check_proves_all_four_checks_empty_with_read_only_calls(db_session: Ses
     assert setup.occupancy.calls[0]["customer_id"] == CUSTOMER
     [device_list] = setup.factory.device_lists()
     assert device_list["kwargs"]["customerId"] == CUSTOMER
-    assert device_list["kwargs"]["orgUnitPath"] == "QA-Delete"
+    assert device_list["kwargs"]["orgUnitPath"] == TARGET.id
     assert device_list["kwargs"]["includeChildOrgunits"] is False
     assert device_list["execute_kwargs"] == {"num_retries": 0}
     assert setup.factory.check_factory_calls[0]["scopes"] == (CHROMEOS_DEVICE_READONLY_SCOPE,)
@@ -1273,3 +1277,124 @@ def test_device_check_factory_refuses_any_other_scope(db_session: Session) -> No
                 actor=actor, organization_id=organization.id, scopes=scopes
             )
         assert raised.value.code == GoogleWorkspaceErrorCode.MISSING_SCOPE_OR_PERMISSION
+
+
+# --- review follow-ups ---------------------------------------------------------------------
+
+
+def test_device_check_filters_by_immutable_ou_id_not_path(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    check(setup)
+    [call] = setup.factory.device_lists()
+    # Discovery doc: orgUnitPath is "the full path ... (minus the leading /) or its unique ID".
+    assert call["kwargs"]["orgUnitPath"] == TARGET.id == "id:03target"
+    assert call["kwargs"]["includeChildOrgunits"] is False
+    assert "QA-Delete" not in call["kwargs"]["orgUnitPath"]
+
+    # A bare ID (without Google's id: prefix) is sent in the same canonical id: form.
+    bare = OrganizationalUnit("03bare", "Bare", None, "/Bare", "id:00root", "/")
+    setup.state.units[bare.id] = bare
+    setup.factory.calls.clear()
+    check(setup, bare.id)
+    assert setup.factory.device_lists()[0]["kwargs"]["orgUnitPath"] == "id:03bare"
+
+
+def test_device_check_with_an_unusable_ou_id_is_unverifiable_without_a_call(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session)
+    odd = OrganizationalUnit("id:id:odd", "Odd", None, "/Odd", "id:00root", "/")
+    setup.state.units[odd.id] = odd
+    result = check(setup, odd.id)
+    [devices] = [item for item in result.checks if item.key == "chromeos_devices"]
+    assert (devices.status, devices.unverifiable_reason) == (
+        "unverifiable",
+        "google_resource_id_invalid",
+    )
+    assert result.deletable is False
+    assert setup.factory.device_lists() == []
+
+
+def test_excluded_users_make_the_user_check_unverifiable(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    setup.state.users = users(0, excluded=2)
+    result = check(setup)
+    [user_check] = [item for item in result.checks if item.key == "users"]
+    assert (user_check.status, user_check.count, user_check.unverifiable_reason) == (
+        "unverifiable",
+        None,
+        "user_attribution_incomplete",
+    )
+    assert "could not attribute" in user_check.detail
+    assert result.deletable is False
+    assert result.blocking_code == "google_orgunit_delete_emptiness_unproven"
+    reauth = reauthenticate(setup)
+    with pytest.raises(OrgUnitDeleteBlockedError):
+        preview(setup, token=reauth)
+
+    # Also refused at execute when the exclusion appears after the preview.
+    setup.state.users = users(0)
+    result = preview(setup, token=reauthenticate(setup))
+    setup.state.users = users(0, excluded=1)
+    with pytest.raises(GoogleWorkspaceError):
+        execute(setup, result)
+    assert setup.factory.deletes() == []
+
+
+@pytest.mark.parametrize("path", ["reconcile", "resolve"])
+def test_reconciliation_refuses_another_google_customer(db_session: Session, path: str) -> None:
+    setup = setup_service(db_session)
+    result = _unknown(setup)
+    setup.state.units.pop(TARGET.id)
+    setup.state.lookup_customer = "C0other"
+    gets_before = len(setup.orgunits.get_calls)
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        _reconcile_or_resolve(setup, path, result)
+
+    assert (
+        raised.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE
+    )
+    assert len(setup.orgunits.get_calls) == gets_before
+    assert confirmation(db_session).status == "unknown"
+
+
+@pytest.mark.parametrize("path", ["reconcile", "resolve"])
+def test_reconciliation_requires_the_super_admin_preflight(db_session: Session, path: str) -> None:
+    setup = setup_service(db_session)
+    result = _unknown(setup)
+    setup.state.units.pop(TARGET.id)
+    setup.roles.grant("ORGANIZATION_UNITS_RETRIEVE")
+    gets_before = len(setup.orgunits.get_calls)
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        _reconcile_or_resolve(setup, path, result)
+
+    assert (
+        raised.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE
+    )
+    assert len(setup.orgunits.get_calls) == gets_before
+    assert confirmation(db_session).status == "unknown"
+
+    # With the privilege restored the same row can still be concluded.
+    setup.roles.assignments = FakeRoles(setup.state).assignments
+    outcome = _reconcile_or_resolve(setup, path, result)
+    assert outcome.status == "observed_deleted_unattributed"
+    assert confirmation(db_session).status == "reconciled"
+
+
+def _reconcile_or_resolve(setup: Setup, path: str, result: OrgUnitDeletePreview) -> Any:
+    if path == "reconcile":
+        return setup.service.reconcile(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            confirmation_token=result.confirmation_token,
+        )
+    return setup.service.resolve_unknown(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        correlation_id=confirmation(setup.service.db).id,
+        typed_acknowledgement=TYPED_ACKNOWLEDGEMENT,
+    )

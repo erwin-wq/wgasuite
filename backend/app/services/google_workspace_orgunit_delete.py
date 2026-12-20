@@ -524,6 +524,7 @@ class GoogleWorkspaceOrgUnitDeleteService:
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE
             )
         self._require_same_connector(confirmation, organization_id)
+        self._require_verified_observer(actor, organization_id, confirmation)
         previous = "unknown" if confirmation.status == "unknown" else "executing"
         attempts = 0
         absent: bool | None = None
@@ -573,6 +574,7 @@ class GoogleWorkspaceOrgUnitDeleteService:
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE
             )
         self._require_same_connector(confirmation, organization_id)
+        self._require_verified_observer(actor, organization_id, confirmation)
         previous = "unknown" if confirmation.status == "unknown" else "executing"
         absent = self.observe_absent(actor, organization_id, confirmation)
         return self._conclude(confirmation, actor, absent, 1, previous)
@@ -680,6 +682,36 @@ class GoogleWorkspaceOrgUnitDeleteService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE
             )
+
+    def _require_verified_observer(
+        self,
+        actor: User,
+        organization_id: UUID,
+        confirmation: GoogleWorkspaceOrgUnitDeleteConfirmation,
+    ) -> None:
+        """Before an observation may close a row: same Google customer, same privilege bar.
+
+        An "absent" read through a delegated admin of another customer, or one who cannot see
+        the whole tenant, proves nothing about the deleted OU. On any mismatch the row stays
+        unresolved; errors propagate and nothing is concluded.
+        """
+
+        connector = tenant_connector(self.db, organization_id)
+        assert connector.admin_subject_email is not None
+        administrator = self.user_lookup.lookup(
+            actor=actor, organization_id=organization_id, email=connector.admin_subject_email
+        )
+        if administrator.customer_id != confirmation.google_customer_id:
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE
+            )
+        require_customer_super_admin(
+            self.admin_roles,
+            actor=actor,
+            organization_id=organization_id,
+            administrator_id=administrator.id,
+            error_code=GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE,
+        )
 
     # Target resolution and validation -------------------------------------------------------
 
@@ -878,11 +910,15 @@ class GoogleWorkspaceOrgUnitDeleteService:
 
     @staticmethod
     def _unverifiable(key: CheckKey, reason: str) -> EmptinessCheck:
-        hint = (
-            "The count could not be completed within WGASuite's read budget."
-            if reason.endswith("_incomplete")
-            else UNVERIFIABLE_HINTS[key]
-        )
+        if reason == "user_attribution_incomplete":
+            hint = (
+                "Google returned users for this organizational unit that WGASuite could not "
+                "attribute to it. Check the users in the Admin console, then check again."
+            )
+        elif reason.endswith("_incomplete"):
+            hint = "The count could not be completed within WGASuite's read budget."
+        else:
+            hint = UNVERIFIABLE_HINTS[key]
         return EmptinessCheck(key, "unverifiable", None, False, reason, f"Not verifiable. {hint}")
 
     def _user_check(
@@ -899,6 +935,10 @@ class GoogleWorkspaceOrgUnitDeleteService:
             if error.code in ORG_UNIT_PATH_CONTEXT_ERRORS:
                 raise
             return self._unverifiable("users", error.code.value)
+        if users.excluded_user_count > 0:
+            # Google returned users for this OU's query that WGASuite could not attribute to the
+            # OU or its subtree. They cannot be dropped from an emptiness proof.
+            return self._unverifiable("users", "user_attribution_incomplete")
         count = max(users.direct_user_count, users.subtree_user_count)
         if users.status != "complete":
             if count > 0:
@@ -946,7 +986,7 @@ class GoogleWorkspaceOrgUnitDeleteService:
     ) -> EmptinessCheck:
         try:
             count, complete = self._count_chromeos_devices(
-                actor, organization_id, customer_id, target.path
+                actor, organization_id, customer_id, target.id
             )
         except GoogleWorkspaceError as error:
             if error.code in ORG_UNIT_PATH_CONTEXT_ERRORS:
@@ -960,9 +1000,22 @@ class GoogleWorkspaceOrgUnitDeleteService:
         return self._count_check("chromeos_devices", count, "ChromeOS device", complete=complete)
 
     def _count_chromeos_devices(
-        self, actor: User, organization_id: UUID, customer_id: str, path: str
+        self, actor: User, organization_id: UUID, customer_id: str, org_unit_id: str
     ) -> tuple[int, bool]:
-        """Count ChromeOS devices directly in one OU; ``(count, complete)``. Read-only."""
+        """Count ChromeOS devices directly in one OU; ``(count, complete)``. Read-only.
+
+        The OU is addressed by its immutable ID, never by its path: the Directory discovery
+        document (admin directory_v1, ``chromeosdevices.list``) documents ``orgUnitPath`` as "The
+        full path of the organizational unit (minus the leading ``/``) or its unique ID". A path
+        filter could silently match nothing after a rename or an encoding difference and report a
+        false zero; the ID cannot drift. Google returns OU IDs as ``id:<id>``, the same form the
+        delete itself sends.
+        """
+
+        bare_id = normalize_orgunit_id(org_unit_id)
+        if not bare_id or not ORGUNIT_ID_PATTERN.fullmatch(bare_id) or ":" in bare_id:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_RESOURCE_ID_INVALID)
+        device_filter = f"id:{bare_id}"
 
         client: Any | None = None
         count = 0
@@ -980,8 +1033,8 @@ class GoogleWorkspaceOrgUnitDeleteService:
                     return count, False
                 request: dict[str, Any] = {
                     "customerId": customer_id,
-                    # Google: "the full path of the organizational unit (minus the leading /)".
-                    "orgUnitPath": path.lstrip("/"),
+                    # Immutable OU ID (see the docstring), never the path.
+                    "orgUnitPath": device_filter,
                     "includeChildOrgunits": False,
                     "maxResults": self.device_page_size,
                     "projection": "BASIC",

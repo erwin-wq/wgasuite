@@ -20,13 +20,23 @@ delete is refused with `google_orgunit_delete_emptiness_unproven` and the failin
 
 | Check | Source | Unverifiable when |
 |---|---|---|
-| `users` (direct) | exact paginated count via the DIR-003.6 occupancy service (`users.list`, client-side `orgUnitPath` equality) | page budget exhausted with no user found, any read error |
+| `users` (direct) | exact paginated count via the DIR-003.6 occupancy service (`users.list`, client-side `orgUnitPath` equality) | page budget exhausted with no user found; any user returned by the query that could not be attributed to the OU (`excluded_user_count > 0`, reason `user_attribution_incomplete`); any read error |
 | `child_org_units` | `orgunits.list` (allIncludingParent) | hierarchy read error |
-| `chromeos_devices` | `chromeosdevices.list(orgUnitPath=<path without leading />, includeChildOrgunits=false, projection=BASIC)`, max 5 pages × 200, `num_retries=0` | scope `admin.directory.device.chromeos.readonly` not delegated, 403, timeout, page budget exhausted with no device found |
+| `chromeos_devices` | `chromeosdevices.list(orgUnitPath=id:<immutable OU ID>, includeChildOrgunits=false, projection=BASIC)`, max 5 pages × 200, `num_retries=0`; every returned device counts | scope `admin.directory.device.chromeos.readonly` not delegated, 403, timeout, page budget exhausted with no device found, unusable OU ID |
 | `admin_role_assignments` | `roleAssignments.list` joined with the OU ID | role read error, assignment with an unrecognised scope |
 
 Tenant-context failures (recovery lockdown, lifecycle block, access denied) are re-raised and never
 downgraded to a check result.
+
+Device filter format: the bundled discovery document (`admin.directory_v1`, revision 20260729)
+documents `chromeosdevices.list` `orgUnitPath` as "The full path of the organizational unit (minus
+the leading `/`) or its unique ID". WGASuite sends the immutable ID in Google's `id:<id>` form (the
+same form `orgunits.get`/`delete` use), never the path, so a rename or path-encoding difference
+cannot silently filter to zero. Whether Google accepts the `id:` form for this parameter is
+verified only by the live positive control below.
+
+The informational occupancy view (DIR-003.6) is unchanged: it still shows excluded users as a
+separate count; only the delete's emptiness proof treats them as "not verifiable".
 
 Known limitations (shown in the UI): mobile devices have no OU of their own and follow their user
 (covered by the user check); Chrome browsers (Chrome Browser Cloud Management), shared drives
@@ -69,8 +79,10 @@ non-empty OU remains the second line of defence and maps to `google_orgunit_dele
   emptiness evidence → fingerprint compare → lock + atomic consume → exactly one
   `orgunits.delete(customerId, orgUnitPath=<id>)` with `num_retries=0`.
 - Ambiguous (timeout, network, 5xx) → `unknown` + correlation ID. Reconcile (token, original
-  actor) and resolve-unknown (correlation ID, any customer admin, typed `ACKNOWLEDGE UNKNOWN`) are
-  read-only: OU absent ⇒ `observed_deleted_unattributed` (row `reconciled`), OU present ⇒
+  actor) and resolve-unknown (correlation ID, any customer admin, typed `ACKNOWLEDGE UNKNOWN`) first
+  re-verify that the delegated subject belongs to the confirmation's Google customer and holds a
+  customer-scoped super-admin role (otherwise `google_orgunit_delete_reconciliation_not_available`
+  and the row stays unresolved), then are read-only: OU absent ⇒ `observed_deleted_unattributed` (row `reconciled`), OU present ⇒
   `observed_present` (row `failed`).
 - Audit actions: `google_workspace.orgunit.delete_checked`, `delete_reauthenticated`,
   `delete_previewed`, `deleted`, `delete_reconciled`, `delete_resolved`; metadata carries per-check
@@ -105,6 +117,13 @@ Mock-tested only. Before marking the capability verified:
 
 1. delegate `https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly` to the
    service account;
-2. positive control: put one ChromeOS device in a synthetic test OU and confirm the check reports
-   `not_empty` (this also confirms the `orgUnitPath` format without leading `/`);
+2. **mandatory positive control**: put one ChromeOS device in a synthetic test OU and confirm the
+   check reports `not_empty` with a count > 0. This proves Google accepts the `id:<id>` filter; a
+   zero here means the filter matched nothing and the capability must not be marked verified;
 3. delete one empty synthetic test OU and verify its absence independently in the Admin console.
+
+## Follow-ups (out of scope)
+
+- Cross-workflow OU lock: the delete checks pending/executing/unknown sibling OU writes at preview
+  and execute, but the other OU write families (user OU move, OU create, description) do not yet
+  check for a pending OU delete. A shared per-OU claim across families would close that window.

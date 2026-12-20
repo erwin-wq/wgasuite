@@ -62,7 +62,7 @@ def _service(db: Session, state: OuState) -> tuple[GoogleWorkspaceOrgUnitDeleteS
     service = GoogleWorkspaceOrgUnitDeleteService(
         db,
         factory,  # type: ignore[arg-type]
-        FakeLookup(),  # type: ignore[arg-type]
+        FakeLookup(state),  # type: ignore[arg-type]
         SimpleNamespace(
             google_workspace_recovery_lockdown=False,
             workspace_tenant_removal_reauthentication_minutes=5,

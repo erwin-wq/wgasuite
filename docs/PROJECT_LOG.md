@@ -24,8 +24,11 @@ data model; WGASuite is the current product name.
   `0034_orgunit_delete`.
 - Mobile devices (follow their user), Chrome browsers, shared drives and directly applied settings
   are documented limitations; Google's own refusal (400/409/412) maps to a structured failure.
+- Review follow-ups: the ChromeOS filter uses the immutable OU ID (`id:<id>`), never the path;
+  users returned for the OU but not attributable to it make the user check unverifiable; reconcile
+  and resolve-unknown re-verify the Google customer and the super-admin role before closing a row.
 - Mock-tested only (backend, PostgreSQL constraints/concurrency, vitest, Playwright/axe). Live
-  acceptance with a ChromeOS positive control is pending (`docs/DIR-0037_RECOVERY.md`).
+  acceptance with a mandatory ChromeOS positive control is pending (`docs/DIR-0037_RECOVERY.md`).
 
 ## 2026-12-20 — DIR-001.4 read-only user security panel
 
