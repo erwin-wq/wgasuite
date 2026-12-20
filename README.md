@@ -362,8 +362,8 @@ typed confirmation. Bulk, CSV, selectors and SKU synchronization are not impleme
 See [Google Workspace connector](docs/GOOGLE_WORKSPACE_CONNECTOR.md) for setup, scope,
 security and live-verification instructions, and [mutation safety](docs/MUTATION_SAFETY.md) for the
 shared confirmation, single-execution, outcome and audit contract. Gmail delegation cannot read or
-modify messages, and Groups management cannot create/delete groups, change roles or perform bulk
-operations.
+modify messages, and Groups management cannot delete groups, rename group addresses, change group
+settings or perform bulk operations.
 
 After a successful connection, the Google Workspace page shows a compact persisted connection
 status and provides dedicated **Users & aliases**, **Groups**, **Domains**, **Admin roles**, and

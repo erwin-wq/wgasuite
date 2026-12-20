@@ -5,6 +5,27 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-20 — DIR-002.2 guarded single-group create and name/description update
+
+- Added guarded creation of one group (`groups.insert`: email, name, description) and guarded
+  update of one group's name and/or description (`groups.patch` with only those fields). One
+  no-retry write per digest-only, single-use, five-minute confirmation bound to customer,
+  connector ID and revision, bearer session and target; new table and Alembic revision
+  `0034_group_changes`.
+- Create requires a content-bound WGASuite reauthentication grant and the typed acknowledgement
+  `CREATE GROUP <email>`; the preview checks the address against users, user aliases, groups,
+  group aliases, recently deleted users and pending local claims, and fingerprints "absent".
+  Pending group creates in turn block the address in user creation, rename, user/group aliases
+  and undelete. Update binds name, description and etag, shows a before/after diff and uses a
+  lighter impact checkbox. Email rename, description clearing, group settings and delete are out
+  of scope.
+- Ambiguous outcomes stay `unknown` and are reconciled read-only (by address for create, by
+  immutable ID for update) or closed by a customer administrator via resolve-unknown;
+  conflicting observations are left for manual follow-up.
+- Writes reuse `admin.directory.group` and the customer-administrator role of the existing group
+  writes; no scope was added or broadened. Mock-tested only (backend, PostgreSQL
+  constraints/concurrency, vitest, Playwright/axe); no live group write was performed.
+
 ## 2026-12-19 — LIC-001.2 guarded single-user license assign, reassign and remove
 
 - Added guarded assign (`licenseAssignments.insert`), reassign within one product (`patch` with the

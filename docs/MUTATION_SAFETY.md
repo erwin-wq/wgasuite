@@ -3,7 +3,7 @@
 WGASuite exposes deliberately narrow Google Workspace mutation families: Gmail mailbox delegate
 create/remove, direct Google Group member add/remove and role change, eligible Directory user
 suspend/reactivate, standard-user creation, guarded user-alias add/remove, guarded group-alias
-add/remove, user Organizational Unit movement, and selected
+add/remove, guarded single-group create and name/description update, user Organizational Unit movement, and selected
 Organizational Unit changes. They retain separate API scopes and operation-specific eligibility
 rules, but share a small safety kernel in `google_workspace_mutation_safety.py`.
 
@@ -106,6 +106,17 @@ Alembic migration is required.
   present at the end of the window: failed), and a customer administrator can close an unknown
   outcome by correlation id after one fresh read-only observation, so an unresolved write cannot
   lock the group's aliases forever.
+
+- Group create and update (DIR-002.2) use `google_workspace_group_change_confirmations` with one
+  active row per target (`email:<addr>` for create, `group:<id>` for update). Create requires a
+  reauthentication grant bound to a digest of email, name and description plus the typed
+  acknowledgement `CREATE GROUP <email>`; the preview fingerprints the address as absent after
+  checking users, aliases, groups, deleted users and pending local claims, and a pending create
+  claims the address for all other address-creating workflows. Update binds name, description and
+  etag and patches only those fields. Each execute sends exactly one `groups.insert` or
+  `groups.patch` with the `admin.directory.group` scope and retries disabled. Reconciliation is
+  read-only (create: by address; update: by immutable ID); a conflicting observation stays
+  `unknown` until a customer administrator closes it via resolve-unknown.
 
 - Organizational Unit writes (DIR-003.5 retrofit): OU creation, OU description update and the
   single-user OU move bind their confirmation at preview to the connector ID, its
