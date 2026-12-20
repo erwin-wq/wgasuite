@@ -802,7 +802,7 @@ export interface GoogleWorkspaceGroupAliasReconciliationResult {
   message: string;
 }
 
-export type GoogleWorkspaceGroupChangeOperation = "group_create" | "group_update";
+export type GoogleWorkspaceGroupChangeOperation = "group_create" | "group_update" | "group_delete";
 
 export interface GoogleWorkspaceGroupCreateValues {
   email: string;
@@ -863,6 +863,54 @@ export interface GoogleWorkspaceGroupChangeReconciliationResult {
   correlation_id: string;
   previous_status: "unknown" | "executing";
   resolved_by_original_actor: boolean;
+  message: string;
+}
+
+export type GoogleWorkspaceGroupDeleteRefusalCode =
+  | "admin_role_assignments"
+  | "admin_role_assignments_unverifiable"
+  | "members_unverifiable"
+  | "parent_groups_unverifiable"
+  | "special_group"
+  | "group_change_in_progress";
+
+export interface GoogleWorkspaceGroupDeleteEvidence {
+  group_google_id: string;
+  primary_email: string;
+  name: string;
+  aliases: string[];
+  non_editable_aliases: string[];
+  direct_member_count: number | null;
+  owner_count: number | null;
+  manager_count: number | null;
+  nested_group_count: number | null;
+  admin_role_assignment_count: number | null;
+  admin_role_names: string[];
+  parent_group_count: number | null;
+  parent_groups: Array<{ id: string; email: string; name: string | null }>;
+  refusals: Array<{ code: GoogleWorkspaceGroupDeleteRefusalCode; detail: string }>;
+  deletable: boolean;
+}
+
+export interface GoogleWorkspaceGroupDeleteCheck {
+  evidence: GoogleWorkspaceGroupDeleteEvidence;
+  typed_confirmation: string;
+  known_limitations: string[];
+}
+
+export interface GoogleWorkspaceGroupDeletePreview {
+  evidence: GoogleWorkspaceGroupDeleteEvidence;
+  typed_confirmation: string;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+  known_limitations: string[];
+}
+
+export interface GoogleWorkspaceGroupDeleteResult {
+  group_google_id: string;
+  primary_email: string;
+  outcome: "deleted";
   message: string;
 }
 

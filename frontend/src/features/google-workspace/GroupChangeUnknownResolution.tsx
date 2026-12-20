@@ -41,7 +41,7 @@ function resolutionError(error: unknown): string {
   return error.message;
 }
 
-/** Customer-admin escape for a group creation or update whose Google outcome stayed unknown. */
+/** Customer-admin escape for a group creation, update or deletion whose Google outcome stayed unknown. */
 export function GroupChangeUnknownResolution({
   organizationId,
   change,
@@ -63,7 +63,12 @@ export function GroupChangeUnknownResolution({
     (change ? true : UUID_PATTERN.test(correlationId)) &&
     acknowledgement === GROUP_CHANGE_RESOLVE_ACKNOWLEDGEMENT &&
     !busy;
-  const verb = change?.operation === "group_create" ? "creation" : "update";
+  const verb =
+    change?.operation === "group_create"
+      ? "creation"
+      : change?.operation === "group_delete"
+        ? "deletion"
+        : "update";
   const headingId = `${idPrefix}-${change ? "unknown" : "earlier-unknown"}-heading`;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -106,8 +111,11 @@ export function GroupChangeUnknownResolution({
         The {verb} of <strong>{change.target}</strong> stays locked until it is resolved. WGASuite reads the group
         once, records the change as applied, not applied or conflicting from what Google shows, and never resubmits
         the original request.
+        {change.operation === "group_delete"
+          ? " Google can keep showing a just-deleted group for a few minutes, so a group that is still visible can only be recorded as not deleted 10 minutes after the request."
+          : null}
       </p> : <p>
-        A group creation or update whose Google outcome stayed unknown keeps that address or group locked. Enter the
+        A group creation, update or deletion whose Google outcome stayed unknown keeps that address or group locked. Enter the
         correlation ID (reference) shown with that unknown outcome. WGASuite reads the group once and never resubmits
         the original request.
       </p>}
