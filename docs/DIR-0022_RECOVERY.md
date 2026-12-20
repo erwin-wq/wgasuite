@@ -74,6 +74,13 @@ table. **Merge note:** another parallel branch may also claim `0034`; renumber a
 - Parity catalog valid (709 capabilities); `directory.groups.create` and `directory.groups.update`
   are `implemented`/`partial` with `live_google: false`; `directory.groups.delete` stays missing.
 
+- After merging `origin/main` (DIR-001.4, #97): backend 1508 passed / 42 skips, PostgreSQL 42
+  passed, vitest 391 passed in 51 files, Playwright 121 passed / 29 skips; CI green.
+- Fix found by CI: `frontend/src/app.css` on main had an unterminated
+  `.user-license-changes__list li > span` rule, which disabled every later rule (including the
+  DIR-003.6 OU move coverage styles and this task's styles). Closed it; the "Open <email>" button
+  after creation now wraps long addresses on the 390px mobile viewport.
+
 ## Known limits
 
 - Description cannot be cleared (Google's patch semantics for an empty description are not
