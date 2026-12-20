@@ -16,8 +16,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Status | Count |
 |---|---:|
-| implemented | 19 |
-| missing | 661 |
+| implemented | 20 |
+| missing | 660 |
 | partial | 5 |
 | verified | 24 |
 
@@ -25,8 +25,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Parity | Count |
 |---|---:|
-| missing | 661 |
-| partial | 48 |
+| missing | 660 |
+| partial | 49 |
 
 ### Access classification
 
@@ -499,7 +499,7 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | `directory.orgtree.list` | directory | `list` | read | unknown | missing | missing | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
 | `directory.orgunits.check` | directory | `check` | read | unknown | missing | missing | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
 | `directory.orgunits.create` | directory | `create` | write | direct | verified | partial | [DIR-003](https://app.asana.com/1/1198172217694356/task/1220328715145980) |
-| `directory.orgunits.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
+| `directory.orgunits.delete` | directory | `delete` | destructive | direct | implemented | partial | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
 | `directory.orgunits.get` | directory | `get` | read | direct | verified | partial | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
 | `directory.orgunits.list` | directory | `list` | read | direct | verified | partial | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
 | `directory.orgunits.update` | directory | `update` | write | direct | partial | partial | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |

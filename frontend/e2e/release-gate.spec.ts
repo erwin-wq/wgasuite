@@ -1426,6 +1426,58 @@ test("user OU move preview shows the admin coverage change accessibly without ex
   expect(api.calls.some((call) => call.path.endsWith("/users/orgunit"))).toBe(false);
 });
 
+test("OU delete requires a proven-empty check, reauthentication and typed confirmation and is accessible without executing", async ({ page }, testInfo) => {
+  test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover OU delete.");
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => { if (message.type() === "error") consoleErrors.push(message.text()); });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await page.goto("/directory/org-units");
+  await page.getByRole("treeitem", { name: /Engineering/ }).click();
+  if (testInfo.project.name === "mobile") {
+    await page.getByRole("button", { name: "Details" }).click();
+  }
+  const section = page.locator(".ou-delete");
+  await expect(section.getByRole("heading", { name: "Delete organizational unit" })).toBeVisible();
+  const open = section.getByRole("button", { name: /Delete organizational unit…/ });
+  await expect(open).toBeDisabled();
+  expect(api.calls.filter((call) => call.path.endsWith("/orgunits/delete/check"))).toHaveLength(0);
+  await section.getByRole("button", { name: "Check if empty" }).click();
+  await expect(section.getByRole("list", { name: /Emptiness checks for \/Engineering/ })).toBeVisible();
+  await expect(open).toBeEnabled();
+  const sectionAccessibility = await new AxeBuilder({ page })
+    .include(".ou-delete")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(sectionAccessibility.violations).toEqual([]);
+
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Delete /Engineering" });
+  await dialog.getByLabel("Your WGASuite password").fill("fictional-local-auth-marker");
+  const formAccessibility = await new AxeBuilder({ page })
+    .include(".user-lifecycle-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(formAccessibility.violations).toEqual([]);
+  await dialog.getByRole("button", { name: "Reauthenticate and review" }).click();
+  const confirm = dialog.getByRole("button", { name: "Delete organizational unit once" });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel(/Type “DELETE OU \/Engineering”/).fill("DELETE OU /Engineering");
+  await expect(confirm).toBeEnabled();
+  const previewAccessibility = await new AxeBuilder({ page })
+    .include(".user-lifecycle-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(previewAccessibility.violations).toEqual([]);
+  await expectHealthyPage(page);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toBeHidden();
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+  expect(api.calls.some((call) => call.path.endsWith("/orgunits/delete/execute"))).toBe(false);
+  expect(api.calls.filter((call) => call.path.endsWith("/orgunits/delete/reauthenticate"))).toHaveLength(1);
+});
+
 test("license removal requires reauthentication and typed confirmation and is accessible without executing", async ({ page }, testInfo) => {
   test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover license changes.");
   const consoleErrors: string[] = [];

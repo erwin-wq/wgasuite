@@ -20,3 +20,7 @@ export const LICENSING_SCOPE = "https://www.googleapis.com/auth/apps.licensing";
 // passwords and the number of backup codes with it (DIR-001.4).
 export const DIRECTORY_USER_SECURITY_SCOPE =
   "https://www.googleapis.com/auth/admin.directory.user.security";
+
+// DIR-003.7: read-only ChromeOS device scope, used only to prove an OU has no devices before delete.
+export const CHROMEOS_DEVICE_READONLY_SCOPE =
+  "https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly";

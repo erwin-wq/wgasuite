@@ -38,6 +38,10 @@ import type {
   GoogleWorkspaceOrganizationalUnit,
   GoogleWorkspaceOrganizationalUnitHierarchy,
   GoogleWorkspaceOrganizationalUnitOccupancy,
+  GoogleWorkspaceOrgUnitDeleteCheck,
+  GoogleWorkspaceOrgUnitDeletePreview,
+  GoogleWorkspaceOrgUnitDeleteReconciliationResult,
+  GoogleWorkspaceOrgUnitDeleteResult,
   GoogleWorkspaceCheck,
   GoogleWorkspaceUser,
   GoogleWorkspaceUserStatusMutationResult,
@@ -132,12 +136,18 @@ export class ApiError extends Error {
   code: string | null;
   correlationId: string | null;
   reconciliationAvailable: boolean;
+  /** The structured error detail, when the API returned one (for example OU delete evidence). */
+  detail: unknown;
 
   constructor(
     message: string,
     status: number,
     code: string | null = null,
-    options: { correlationId?: string | null; reconciliationAvailable?: boolean } = {}
+    options: {
+      correlationId?: string | null;
+      reconciliationAvailable?: boolean;
+      detail?: unknown;
+    } = {}
   ) {
     super(message);
     this.name = "ApiError";
@@ -145,6 +155,7 @@ export class ApiError extends Error {
     this.code = code;
     this.correlationId = options.correlationId ?? null;
     this.reconciliationAvailable = options.reconciliationAvailable ?? false;
+    this.detail = options.detail ?? null;
   }
 }
 
@@ -227,7 +238,8 @@ async function request<T>(path: string, options: RequestOptions = {}): Promise<T
       rawDetail.reconciliation_available === true;
     throw new ApiError(detail, response.status, code, {
       correlationId,
-      reconciliationAvailable
+      reconciliationAvailable,
+      detail: rawDetail
     });
   }
 
@@ -2047,6 +2059,110 @@ export function resolveGoogleWorkspaceLicenseChangeUnknown(
 ): Promise<GoogleWorkspaceLicenseChangeReconciliationResult> {
   return request<GoogleWorkspaceLicenseChangeReconciliationResult>(
     `/api/v1/organizations/${organizationId}/${LICENSE_CHANGES_PATH}/resolve-unknown`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        correlation_id: correlationId,
+        typed_acknowledgement: typedAcknowledgement
+      }),
+      cache: "no-store",
+      signal
+    }
+  );
+}
+
+const ORGUNIT_DELETE_PATH = "google-workspace/orgunits/delete";
+
+export function checkGoogleWorkspaceOrgUnitDelete(
+  organizationId: string,
+  orgUnitId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceOrgUnitDeleteCheck> {
+  return request<GoogleWorkspaceOrgUnitDeleteCheck>(
+    `/api/v1/organizations/${organizationId}/${ORGUNIT_DELETE_PATH}/check`,
+    {
+      method: "POST",
+      body: JSON.stringify({ org_unit_id: orgUnitId }),
+      cache: "no-store",
+      signal
+    }
+  );
+}
+
+export function reauthenticateGoogleWorkspaceOrgUnitDelete(
+  organizationId: string,
+  payload: { org_unit_id: string; password: string },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserLifecycleReauthentication> {
+  return request<GoogleWorkspaceUserLifecycleReauthentication>(
+    `/api/v1/organizations/${organizationId}/${ORGUNIT_DELETE_PATH}/reauthenticate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
+  );
+}
+
+export function previewGoogleWorkspaceOrgUnitDelete(
+  organizationId: string,
+  payload: { org_unit_id: string; reauthentication_token: string },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceOrgUnitDeletePreview> {
+  return request<GoogleWorkspaceOrgUnitDeletePreview>(
+    `/api/v1/organizations/${organizationId}/${ORGUNIT_DELETE_PATH}/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
+  );
+}
+
+export function executeGoogleWorkspaceOrgUnitDelete(
+  organizationId: string,
+  payload: { confirmation_token: string; typed_confirmation: string },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceOrgUnitDeleteResult> {
+  return request<GoogleWorkspaceOrgUnitDeleteResult>(
+    `/api/v1/organizations/${organizationId}/${ORGUNIT_DELETE_PATH}/execute`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      signal
+    }
+  );
+}
+
+export function reconcileGoogleWorkspaceOrgUnitDelete(
+  organizationId: string,
+  confirmationToken: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceOrgUnitDeleteReconciliationResult> {
+  return request<GoogleWorkspaceOrgUnitDeleteReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/${ORGUNIT_DELETE_PATH}/reconcile`,
+    {
+      method: "POST",
+      body: JSON.stringify({ confirmation_token: confirmationToken }),
+      cache: "no-store",
+      signal
+    }
+  );
+}
+
+export function resolveGoogleWorkspaceOrgUnitDeleteUnknown(
+  organizationId: string,
+  correlationId: string,
+  typedAcknowledgement: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceOrgUnitDeleteReconciliationResult> {
+  return request<GoogleWorkspaceOrgUnitDeleteReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/${ORGUNIT_DELETE_PATH}/resolve-unknown`,
     {
       method: "POST",
       body: JSON.stringify({

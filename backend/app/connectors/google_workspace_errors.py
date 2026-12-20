@@ -267,6 +267,27 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GROUP_ROLE_REAUTHENTICATION_REQUIRED = "group_role_reauthentication_required"
     GROUP_ROLE_REAUTHENTICATION_FAILED = "group_role_reauthentication_failed"
     GROUP_ROLE_TYPED_CONFIRMATION_INVALID = "group_role_typed_confirmation_invalid"
+    GOOGLE_ORGUNIT_DELETE_TARGET_PROTECTED = "google_orgunit_delete_target_protected"
+    GOOGLE_ORGUNIT_DELETE_NOT_EMPTY = "google_orgunit_delete_not_empty"
+    GOOGLE_ORGUNIT_DELETE_EMPTINESS_UNPROVEN = "google_orgunit_delete_emptiness_unproven"
+    GOOGLE_ORGUNIT_DELETE_PRIVILEGE_REQUIRED = "google_orgunit_delete_privilege_required"
+    GOOGLE_ORGUNIT_DELETE_REJECTED = "google_orgunit_delete_rejected"
+    GOOGLE_ORGUNIT_DELETE_IN_PROGRESS = "google_orgunit_delete_in_progress"
+    GOOGLE_ORGUNIT_DELETE_UNRESOLVED = "google_orgunit_delete_unresolved"
+    GOOGLE_ORGUNIT_DELETE_STATE_CHANGED = "google_orgunit_delete_state_changed"
+    GOOGLE_ORGUNIT_DELETE_CONFIRMATION_INVALID = "google_orgunit_delete_confirmation_invalid"
+    GOOGLE_ORGUNIT_DELETE_CONFIRMATION_EXPIRED = "google_orgunit_delete_confirmation_expired"
+    GOOGLE_ORGUNIT_DELETE_CONFIRMATION_USED = "google_orgunit_delete_confirmation_used"
+    GOOGLE_ORGUNIT_DELETE_TYPED_CONFIRMATION_INVALID = (
+        "google_orgunit_delete_typed_confirmation_invalid"
+    )
+    GOOGLE_ORGUNIT_DELETE_REAUTHENTICATION_FAILED = "google_orgunit_delete_reauthentication_failed"
+    GOOGLE_ORGUNIT_DELETE_REAUTHENTICATION_REQUIRED = (
+        "google_orgunit_delete_reauthentication_required"
+    )
+    GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE = (
+        "google_orgunit_delete_reconciliation_not_available"
+    )
     LICENSING_SCOPE_NOT_GRANTED = "licensing_scope_not_granted"
     LICENSING_API_NOT_ENABLED = "licensing_api_not_enabled"
     LICENSING_PRODUCT_UNSUPPORTED = "licensing_product_unsupported"
@@ -948,6 +969,65 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GOOGLE_SUBJECT_MISMATCH: (
         "Google returned a different primary account for the delegated administrator subject."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_TARGET_PROTECTED: (
+        "The root organizational unit and the Workspace Guests organizational unit (and its "
+        "descendants) cannot be deleted in WGASuite."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_NOT_EMPTY: (
+        "The organizational unit is not empty. Move its users, ChromeOS devices and child "
+        "organizational units and remove OU-scoped admin role assignments first; nothing was "
+        "deleted."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_EMPTINESS_UNPROVEN: (
+        "WGASuite could not prove that the organizational unit is empty, so it cannot be "
+        "deleted. Resolve every check marked not verifiable (for example authorize "
+        "https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly for this "
+        "connector's Domain-Wide Delegation client) and check again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PRIVILEGE_REQUIRED: (
+        "Deleting an organizational unit requires the delegated administrator to hold a "
+        "customer-wide super administrator role, so that every user and device in the "
+        "organizational unit is visible to the emptiness checks."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_REJECTED: (
+        "Google refused to delete the organizational unit, for example because it still has "
+        "dependencies WGASuite cannot see (such as enrolled Chrome browsers or shared drives). "
+        "Nothing was retried; review the organizational unit in the Admin console."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_IN_PROGRESS: (
+        "Another organizational-unit change that involves this organizational unit is pending "
+        "or unresolved. Finish or let it expire before deleting."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_UNRESOLVED: (
+        "An earlier delete of this organizational unit has an unresolved outcome. Reconcile or "
+        "resolve it before a new delete."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_STATE_CHANGED: (
+        "The organizational unit, its emptiness evidence, the tenant connection or the session "
+        "changed after the preview. Nothing was sent to Google; review the delete again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_CONFIRMATION_INVALID: (
+        "The organizational-unit delete confirmation is invalid."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_CONFIRMATION_EXPIRED: (
+        "The organizational-unit delete confirmation expired. Review the delete again."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_CONFIRMATION_USED: (
+        "The organizational-unit delete confirmation was already used."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_TYPED_CONFIRMATION_INVALID: (
+        "The typed confirmation does not match the required text."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_REAUTHENTICATION_FAILED: (
+        "WGASuite password reauthentication failed."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_REAUTHENTICATION_REQUIRED: (
+        "Recent WGASuite reauthentication for deleting this exact organizational unit is "
+        "required."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE: (
+        "No unresolved organizational-unit delete is available for reconciliation."
     ),
     GoogleWorkspaceErrorCode.LICENSING_SCOPE_NOT_GRANTED: (
         "Google rejected the licensing request. Authorize "
