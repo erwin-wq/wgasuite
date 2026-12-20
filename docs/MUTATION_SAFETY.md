@@ -36,6 +36,52 @@ metadata validation. Authorization, connector resolution, Google clients, identi
 eligibility and the read/write calls remain in the family services. This keeps the common
 invariants testable without creating a generic framework that could widen privileges.
 
+## Conditional status transitions
+
+There is no unconditional confirmation status write. Every transition is a compare-and-set
+against the state it may legally come from (`transition_confirmation_status`):
+
+| Transition | Allowed prior state | Kernel helper |
+| --- | --- | --- |
+| `pending` → `executing` | `pending`, unexpired, matching token digest | `consume_confirmation` |
+| → `rejected` / `expired` (pre-consume) | `pending` | `reject_pending_confirmation` |
+| → `succeeded` / `failed` / `unknown` (post-write) | `executing` (the row this request consumed) | `finish_confirmation_execution` |
+| → `reconciled` / `failed` (reconcile, resolve-unknown) | `unknown` | `conclude_unknown_confirmation`, `mark_confirmation_reconciled` |
+
+`set_confirmation_status` maps a target status onto these rules (`failed` means post-write
+there; a reconciliation that concludes `failed` calls `conclude_unknown_confirmation`).
+Families with a stale-lease resolver (user delete/restore/password, license, OU delete) also
+accept `executing` older than the lease in their own conditional finalizers. A stale transition is
+a logged no-op, so a late post-write outcome can never overwrite a row that a reconcile,
+resolve-unknown or stale-lease resolver already concluded, and two concurrent reconciles conclude
+once. `backend/tests/test_confirmation_stale_transitions.py` proves this per family and holds an
+AST guard that rejects direct `.status =` assignments, `setattr(..., "status", ...)` and
+`.values(status=...)` without a status condition in service modules (preview re-issue of a
+non-blocking row is the only allowlisted direct assignment).
+
+## Claim-lock order
+
+Cross-workflow claims are PostgreSQL transaction-scoped advisory locks taken with
+`acquire_mutation_claim_lock(db, organization_id, "<kind>:<key>")`. Within one transaction kinds
+must be taken in this global order (and, within one kind, in ascending key order):
+
+`user` < `group` < `group-member` < `group-owners` < `address` < `orgunit`
+
+This matches the existing workflows (user/group before the address they touch, membership before
+the group-owner lock) and puts the OU last, because a user creation, restore or move only knows
+its destination OU after the user/address claim. The kernel fails closed with
+`MutationClaimLockOrderError` *before* locking when a transaction would take a lower-ranked lock
+after a higher-ranked one or uses an unranked kind; the check runs on every dialect, so the SQLite
+suite enforces it, and a static AST test checks every service function. A new lock kind must be
+added to `MUTATION_CLAIM_LOCK_ORDER` deliberately.
+
+The `orgunit:<id>` claim (`orgunit_claim()`, ID without the `id:` prefix) is shared by the OU
+delete and every workflow that puts something into an OU or changes it: user OU move
+(destination), OU create (parent), OU description, standard-user creation and user restore (target
+OU). Those refuse with `google_orgunit_delete_pending` while a delete of the OU is pending,
+executing or unknown (`orgunit_delete_is_active`), at preview and again under the claim right
+before consumption.
+
 ## Before/after matrix
 
 | Control | Gmail delegates before | Groups before | User status before | Standardized result |

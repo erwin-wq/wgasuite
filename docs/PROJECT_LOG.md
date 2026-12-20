@@ -5,6 +5,30 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-20 — Hardening: cross-workflow OU claim, lock order, conditional transitions
+
+- Closed the DIR-003.7 follow-up: user OU move, OU create, OU description, standard-user creation
+  and user restore take the same `orgunit:<id>` advisory claim as the OU delete and refuse with
+  the new `google_orgunit_delete_pending` (409) while a delete of that OU is pending, executing or
+  unknown, at preview and again under the claim before consumption (no Google write). The delete
+  now also sees a pending user creation into the OU.
+- Decision: one global claim-lock order `user < group < group-member < group-owners < address <
+  orgunit`, enforced fail-closed by the kernel before locking (all dialects) and by a static AST
+  test. It follows the existing user/group-before-address pattern instead of an address-first
+  order, so no existing workflow had to be reordered.
+- Decision: no unconditional confirmation status writes. `set_confirmation_status` is now a
+  compare-and-set from the legal prior state (post-write only from `executing`, `reconciled` only
+  from `unknown`, rejections only from `pending`); new kernel helpers
+  `finish_confirmation_execution` and `conclude_unknown_confirmation`. A concurrent
+  reconcile/resolve can no longer be overwritten by a late post-write outcome. Per-family race
+  tests and an AST guard cover it (group changes and user security writes are hardened in their
+  own branches).
+- LIC-001.2's per-product state read now reuses the LIC-001.1 License Manager batch helper (one
+  round trip instead of one `get` per SKU) with identical classification; any incomplete evidence
+  still refuses preview and execute.
+- No migration, scope or parity change. Mock-tested only (backend incl. PostgreSQL); no live
+  Google call was made.
+
 ## 2026-12-20 — DIR-002.2 guarded single-group create and name/description update
 
 - Added guarded creation of one group (`groups.insert`: email, name, description) and guarded
