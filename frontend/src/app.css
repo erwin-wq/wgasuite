@@ -8185,6 +8185,7 @@ h4 {
   flex: 1 1 12rem;
   min-width: 0;
   overflow-wrap: anywhere;
+}
 
 /* DIR-003.6 follow-up: admin-coverage change in the user OU move preview */
 .ou-move-coverage {
@@ -8217,6 +8218,13 @@ h4 {
 .group-create > .ui-button,
 .group-details-edit > .ui-button {
   justify-self: start;
+}
+
+/* The address has no natural break points; let it wrap inside the button on narrow screens. */
+.group-create-open {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: start;
 }
 
 .group-change-checks {

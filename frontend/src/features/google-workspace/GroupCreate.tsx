@@ -225,7 +225,12 @@ export function GroupCreate({ organizationId, canMutate, onOpenGroup }: GroupCre
       {created ? (
         <Alert variant="success" title="Group created">
           {created.message}{" "}
-          <Button size="sm" variant="ghost" onClick={() => { onOpenGroup(created.email); setCreated(null); }}>
+          <Button
+            className="group-create-open"
+            size="sm"
+            variant="ghost"
+            onClick={() => { onOpenGroup(created.email); setCreated(null); }}
+          >
             Open {created.email}
           </Button>
         </Alert>
