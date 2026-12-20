@@ -51,6 +51,7 @@ from app.models import (
     User,
     WorkspaceTenantReauthenticationGrant,
 )
+from app.services.google_workspace_address_claims import group_creation_claim_exists
 from app.services.google_workspace_deleted_users import (
     RESTORE_WINDOW_NOTICE,
     GoogleWorkspaceDeletedUser,
@@ -743,7 +744,8 @@ class GoogleWorkspaceUserUndeleteService:
         ).all()
         if any(
             confirmation_claim_is_active(row.status, row.expires_at) for row in group_alias_claims
-        ):
+        ) or group_creation_claim_exists(self.db, organization_id=organization_id, address=key):
+            # A pending or unresolved group creation (DIR-002.2) on the address blocks it too.
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT
             )

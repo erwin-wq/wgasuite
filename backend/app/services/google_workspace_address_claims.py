@@ -1,4 +1,4 @@
-"""Address helpers shared by the guarded user-alias and group-alias workflows.
+"""Address helpers shared by the guarded user-alias, group-alias and group-creation workflows.
 
 Each workflow keeps its own authorization, target resolution, scopes and error codes. These
 helpers only centralize the address normalization, verified-domain eligibility, the
@@ -21,7 +21,11 @@ from app.connectors.google_workspace_errors import (
     GoogleWorkspaceErrorCode,
     map_google_api_error,
 )
-from app.models import GoogleWorkspaceGroupAliasConfirmation, User
+from app.models import (
+    GoogleWorkspaceGroupAliasConfirmation,
+    GoogleWorkspaceGroupChangeConfirmation,
+    User,
+)
 from app.services.google_workspace_mutation_safety import confirmation_claim_is_active
 
 logger = logging.getLogger(__name__)
@@ -135,15 +139,20 @@ def group_alias_claim_exists(
     address: str,
     exclude_group_google_id: str | None = None,
 ) -> bool:
-    """Whether a pending or unresolved group-alias confirmation claims ``address``.
+    """Whether a pending or unresolved group-alias or group-creation row claims ``address``.
 
     Callers hold the shared ``address:<address>`` advisory lock, so the check and their own claim
-    are serialized with group-alias previews.
+    are serialized with group-alias and group-creation previews. ``exclude_group_google_id`` only
+    excludes the caller's own group-alias rows.
     """
+
+    key = address.strip().casefold()
+    if group_creation_claim_exists(db, organization_id=organization_id, address=key):
+        return True
 
     statement = select(GoogleWorkspaceGroupAliasConfirmation).where(
         GoogleWorkspaceGroupAliasConfirmation.organization_id == organization_id,
-        GoogleWorkspaceGroupAliasConfirmation.alias_key == address.strip().casefold(),
+        GoogleWorkspaceGroupAliasConfirmation.alias_key == key,
     )
     if exclude_group_google_id is not None:
         statement = statement.where(
@@ -153,6 +162,19 @@ def group_alias_claim_exists(
         confirmation_claim_is_active(row.status, row.expires_at)
         for row in db.scalars(statement).all()
     )
+
+
+def group_creation_claim_exists(db: Session, *, organization_id: UUID, address: str) -> bool:
+    """Whether a pending or unresolved DIR-002.2 group creation claims ``address``."""
+
+    rows = db.scalars(
+        select(GoogleWorkspaceGroupChangeConfirmation).where(
+            GoogleWorkspaceGroupChangeConfirmation.organization_id == organization_id,
+            GoogleWorkspaceGroupChangeConfirmation.operation == "group_create",
+            GoogleWorkspaceGroupChangeConfirmation.group_email_key == address.strip().casefold(),
+        )
+    ).all()
+    return any(confirmation_claim_is_active(row.status, row.expires_at) for row in rows)
 
 
 def close_directory_client(client: Any | None, organization_id: UUID) -> None:

@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from app.api.v1.group_changes import group_changes_router
 from app.api.v1.license_changes import license_changes_router
 from app.api.v1.licensing import licensing_router
 from app.api.v1.orgunit_occupancy import orgunit_occupancy_router
@@ -79,6 +80,7 @@ def create_app() -> FastAPI:
     app.include_router(user_lifecycle_router, prefix="/api/v1")
     app.include_router(licensing_router, prefix="/api/v1")
     app.include_router(license_changes_router, prefix="/api/v1")
+    app.include_router(group_changes_router, prefix="/api/v1")
     app.include_router(orgunit_occupancy_router, prefix="/api/v1")
     return app
 
