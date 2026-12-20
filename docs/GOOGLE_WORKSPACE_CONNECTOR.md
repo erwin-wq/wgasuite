@@ -160,6 +160,25 @@ and `licenseAssignments.get` with `num_retries=0`. Without the grant the license
 [LIC-001 licensing](LIC-001_LICENSING.md) for the product/SKU catalogue, budgets and the LIC-001.2
 write design.
 
+The read-only user security panel (DIR-001.4) needs one additional, optional grant for connected
+apps, app passwords and backup codes:
+
+```text
+https://www.googleapis.com/auth/admin.directory.user.security
+```
+
+Add it to the connector's Domain-Wide Delegation client in the Google Admin console (Security >
+Access and data control > API controls > Domain-wide delegation) next to the existing scopes.
+Google has no read-only variant: this grant would also allow revoking OAuth tokens, deleting app
+passwords and generating or invalidating backup codes. WGASuite isolates it in its own scope set
+(`DIRECTORY_USER_SECURITY_ALLOWED_SCOPE_SETS`), builds the client through the dedicated,
+customer-admin-gated `for_user_security_reads` factory method and only calls `tokens.list`,
+`asps.list` and `verificationCodes.list` (one Directory batch, `num_retries=0`). Backup codes are
+requested with `fields=items(kind)`, so Google does not send the code values; WGASuite only shows
+how many are available. Without the grant those three sections report "scope missing"; 2-Step
+Verification state (from `users.get` with the read-only user scope) and all other features keep
+working.
+
 The guarded OU delete (DIR-003.7) needs one additional, optional read-only grant to prove that
 an OU holds no ChromeOS devices:
 

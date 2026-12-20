@@ -54,6 +54,17 @@
   WGASuite roept alleen `licenseAssignments.listForProduct` en `licenseAssignments.get` aan
   (`num_retries=0`). Tenant-overzichten bevatten alleen aantallen; licentiegegevens worden niet
   opgeslagen en audits bevatten alleen aggregaten.
+- Het read-only user-securitypanel (DIR-001.4) gebruikt `admin.directory.user.security`, waarvoor
+  Google geen read-only variant heeft. De scope staat in een eigen scope-set met een aparte,
+  customer-admin-gated client-factory (`for_user_security_reads`); WGASuite roept alleen
+  `tokens.list`, `asps.list` en `verificationCodes.list` aan (één batch, `num_retries=0`, expliciete
+  field masks). Tests bewaken dat nooit een delete/insert/invalidate/generate-methode wordt
+  aangeroepen.
+- **Backup-verificatiecodes zijn geheimen.** WGASuite vraagt ze op met `fields=items(kind)`, zodat
+  Google de codewaarden niet eens meestuurt, en telt alleen het aantal. Codewaarden worden nooit
+  teruggegeven, gelogd, geaudit, opgeslagen of in de UI getoond; een test bewijst dit voor response,
+  logs en auditpayloads, ook als Google de field mask zou negeren. Audits van dit panel bevatten
+  alleen aantallen en sectiestatussen (geen client-ID's, app-namen of scopes).
 - License-writes (LIC-001.2) gebruiken dezelfde scope via een aparte, customer-admin-gated
   `for_licensing_writes` factory en sturen per bevestiging precies één
   `licenseAssignments.insert`/`patch`/`delete` (`num_retries=0`), alleen voor gereviewde

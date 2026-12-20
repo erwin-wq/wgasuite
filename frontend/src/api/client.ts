@@ -26,6 +26,7 @@ import type {
   GoogleWorkspaceDomainInventory,
   GoogleWorkspaceLicenseSummary,
   GoogleWorkspaceUserLicenseInventory,
+  GoogleWorkspaceUserSecurity,
   GoogleWorkspaceAdminRoleInventory,
   GoogleWorkspaceAdminRoleDetail,
   GoogleWorkspacePrivilegeCatalog,
@@ -1449,6 +1450,17 @@ export function listGoogleWorkspaceUserLicenses(
   return request<GoogleWorkspaceUserLicenseInventory>(
     `/api/v1/organizations/${organizationId}/google-workspace/users/licenses/list`,
     { method: "POST", body: JSON.stringify({ user_id: userId, product_ids: [] }), signal }
+  );
+}
+
+export function getGoogleWorkspaceUserSecurity(
+  organizationId: string,
+  userId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserSecurity> {
+  return request<GoogleWorkspaceUserSecurity>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/security`,
+    { method: "POST", body: JSON.stringify({ user_id: userId }), signal }
   );
 }
 

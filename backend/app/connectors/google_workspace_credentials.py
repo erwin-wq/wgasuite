@@ -76,6 +76,12 @@ CHROMEOS_DEVICE_READONLY_SCOPE = (
     "https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly"
 )
 CHROMEOS_DEVICE_ALLOWED_SCOPE_SETS = {(CHROMEOS_DEVICE_READONLY_SCOPE,)}
+# Directory user-security resources (tokens, asps, verificationCodes) have no read-only scope:
+# admin.directory.user.security also authorizes token revocation, ASP deletion and backup-code
+# generation/invalidation. DIR-001.4 isolates it in its own scope set and only issues the list
+# methods; any future write needs its own reviewed, admin-gated factory and mutation kernel.
+DIRECTORY_USER_SECURITY_SCOPE = "https://www.googleapis.com/auth/admin.directory.user.security"
+DIRECTORY_USER_SECURITY_ALLOWED_SCOPE_SETS = {(DIRECTORY_USER_SECURITY_SCOPE,)}
 
 
 class CredentialProvider(Protocol):
@@ -319,6 +325,24 @@ class DelegatedCredentialFactory:
 
         normalized_scopes = normalize_scopes(scopes)
         if normalized_scopes not in LICENSING_ALLOWED_SCOPE_SETS:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.MISSING_SCOPE_OR_PERMISSION)
+        if not is_valid_admin_subject(connector_config.admin_subject_email):
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.INVALID_ADMIN_SUBJECT)
+        return self._create_with_subject(
+            connector_config,
+            normalized_scopes,
+            connector_config.admin_subject_email,
+        )
+
+    def create_for_user_security(
+        self,
+        connector_config: ConnectorConfig,
+        scopes: Sequence[str],
+    ) -> tuple[Credentials, tuple[str, ...]]:
+        """Create a Directory client limited to the isolated user-security scope set."""
+
+        normalized_scopes = normalize_scopes(scopes)
+        if normalized_scopes not in DIRECTORY_USER_SECURITY_ALLOWED_SCOPE_SETS:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.MISSING_SCOPE_OR_PERMISSION)
         if not is_valid_admin_subject(connector_config.admin_subject_email):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.INVALID_ADMIN_SUBJECT)

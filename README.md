@@ -84,6 +84,11 @@ Implemented today:
   reauthentication plus typed confirmation for remove/reassign, exactly one no-retry
   `licenseAssignments` insert/patch/delete and read-only reconciliation of unknown outcomes
   (mock-tested only; no live license write performed);
+- read-only user security panel (DIR-001.4) for one verified user: 2-Step Verification
+  enrollment/enforcement, connected OAuth apps with their scopes, app-specific passwords and the
+  number of available backup verification codes (never the code values), with a per-section
+  "scope missing"/unavailable state (mock-tested only; requires the
+  `admin.directory.user.security` DWD grant, which has no read-only variant);
 - read-only, customer-scoped Organizational Units hierarchy and identifier-based details, with
   fail-closed parent/cycle validation and no persisted Directory data;
 - on-demand, read-only OU occupancy for one selected unit (direct and subtree user counts with an
@@ -358,6 +363,18 @@ use a separate, customer-administrator-gated write client and the mutation-safet
 reviewed per-user SKUs. Remove and reassign also need SKU-bound WGASuite reauthentication and a
 typed confirmation. Bulk, CSV, selectors and SKU synchronization are not implemented. See
 [LIC-001 licensing](docs/LIC-001_LICENSING.md). License reads were live read-only verified on 2026-12-19; the write flows are mock-tested only.
+
+The **Security** section of the exact user detail (DIR-001.4) is loaded on demand by a customer
+administrator. 2-Step Verification state comes from the existing read-only `users.get`. Connected
+apps (`tokens.list`), app-specific passwords (`asps.list`) and backup verification codes
+(`verificationCodes.list`) need `https://www.googleapis.com/auth/admin.directory.user.security`,
+isolated in its own scope set and client factory (`for_user_security_reads`). Google offers no
+read-only variant, so WGASuite enforces read-only use in code: only the three `list` methods are
+called, as one Directory batch without retries, with explicit field masks. Backup codes are
+requested with `fields=items(kind)` and only counted: code values are never returned, logged or
+audited. Without the grant each of those three sections shows a scope message while 2SV still
+loads. Revoking tokens, deleting app passwords, generating/invalidating codes, sign-out and turning
+off 2SV are not implemented.
 
 See [Google Workspace connector](docs/GOOGLE_WORKSPACE_CONNECTOR.md) for setup, scope,
 security and live-verification instructions, and [mutation safety](docs/MUTATION_SAFETY.md) for the

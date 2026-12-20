@@ -276,6 +276,10 @@
       "title": "Google Admin SDK Directory API users.list and user search",
       "url": "https://developers.google.com/workspace/admin/directory/v1/guides/search-users"
     },
+    "wgasuite.dir0014.task": {
+      "title": "DIR-001.4 read-only user security panel (DIR-001 user administration epic)",
+      "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
+    },
     "google.directory.orgunits.delete": {
       "title": "Admin SDK Directory API orgunits.delete reference",
       "url": "https://developers.google.com/workspace/admin/directory/reference/rest/v1/orgunits/delete"
@@ -31216,11 +31220,18 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_user_security.py",
+          "backend/app/api/v1/user_security.py",
+          "frontend/src/features/google-workspace/UserSecurity.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0014.task",
+          "google.directory.reference"
+        ],
+        "limitations": "Single user by immutable ID (verified with users.get): asps.list with an explicit field mask; only codeId, name, creationTime and lastTimeUsed are returned. Deleting an app password is not implemented. Requires a customer administrator and the admin.directory.user.security DWD grant, which has no read-only variant; WGASuite only issues the list methods (guarded by tests) with retries disabled, in one Directory batch together with the other user-security lists. A missing grant or Google error is reported per section as unavailable with a reason instead of failing the panel. Read-only, nothing persisted; audit carries counts and section states only. No bulk, CSV or selectors. Mocked automated evidence only; no live read performed yet."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -31228,9 +31239,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir0014.task"
+        ]
       },
       "evidence_refs": [
         "upstream.gam7.grammar",
@@ -37300,11 +37313,18 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_user_security.py",
+          "backend/app/api/v1/user_security.py",
+          "frontend/src/features/google-workspace/UserSecurity.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0014.task",
+          "google.directory.reference"
+        ],
+        "limitations": "Single user by immutable ID (verified with users.get): tokens.list with an explicit field mask; only displayText, clientId, anonymous, nativeApp and scopes are returned (no userKey echo, etag or token material). Revocation (tokens.delete) is not implemented. Requires a customer administrator and the admin.directory.user.security DWD grant, which has no read-only variant; WGASuite only issues the list methods (guarded by tests) with retries disabled, in one Directory batch together with the other user-security lists. A missing grant or Google error is reported per section as unavailable with a reason instead of failing the panel. Read-only, nothing persisted; audit carries counts and section states only. No bulk, CSV or selectors. Mocked automated evidence only; no live read performed yet."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -37312,9 +37332,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir0014.task"
+        ]
       },
       "evidence_refs": [
         "upstream.gam7.grammar",
@@ -39129,11 +39151,18 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_user_security.py",
+          "backend/app/api/v1/user_security.py",
+          "frontend/src/features/google-workspace/UserSecurity.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0014.task",
+          "google.directory.reference"
+        ],
+        "limitations": "Single user by immutable ID (verified with users.get): verificationCodes.list requested with fields=items(kind), so Google does not send the code values; WGASuite only returns the number of available backup codes. Code values are never read, returned, logged or audited (tested). Generate/invalidate are not implemented. Requires a customer administrator and the admin.directory.user.security DWD grant, which has no read-only variant; WGASuite only issues the list methods (guarded by tests) with retries disabled, in one Directory batch together with the other user-security lists. A missing grant or Google error is reported per section as unavailable with a reason instead of failing the panel. Read-only, nothing persisted; audit carries counts and section states only. No bulk, CSV or selectors. Mocked automated evidence only; no live read performed yet."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -39141,9 +39170,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir0014.task"
+        ]
       },
       "evidence_refs": [
         "upstream.gam7.grammar",

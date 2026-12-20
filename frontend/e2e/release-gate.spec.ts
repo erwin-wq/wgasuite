@@ -1140,6 +1140,43 @@ test("per-user administrator assignments load on demand without effective-access
   expect(api.rejectedWrites).toEqual([]);
 });
 
+test("user security panel loads on demand, shows per-section scope state and stays read-only", async ({ page }, testInfo) => {
+  test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover the per-user detail.");
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await page.goto("/directory/users/lookup");
+  await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
+  await page.getByRole("button", { name: "Look up user" }).click();
+  await expect(page.getByRole("heading", { name: "Security", exact: true })).toBeVisible();
+  expect(api.calls.some((call) => call.path.endsWith("/users/security"))).toBe(false);
+
+  await page.getByRole("button", { name: "Load security" }).click();
+
+  await expect(page.getByText("2SV enrolled", { exact: true })).toBeVisible();
+  await expect(page.getByText("2SV not enforced", { exact: true })).toBeVisible();
+  const apps = page.getByRole("table", { name: "Connected apps" });
+  await expect(apps.getByText("Fictional Calendar Sync")).toBeVisible();
+  await apps.getByText("3 scopes").click();
+  await expect(apps.getByText("openid", { exact: true })).toBeVisible();
+  await expect(page.getByText("App passwords unavailable")).toBeVisible();
+  await expect(page.getByText(/admin\.directory\.user\.security/).first()).toBeVisible();
+  await expect(page.getByText(/8 backup codes available/)).toBeVisible();
+
+  const accessibility = await new AxeBuilder({ page })
+    .include(".user-security")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await expectHealthyPage(page);
+  await expect.poll(() => api.calls.filter((call) => call.path.endsWith("/users/security")).length).toBe(1);
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
 test("Domains inventory details, search and refresh remain read-only", async ({ page }, testInfo) => {
   test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover domain interactions.");
   const consoleErrors: string[] = [];
