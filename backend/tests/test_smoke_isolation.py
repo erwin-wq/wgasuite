@@ -20,7 +20,7 @@ def test_isolated_compose_has_no_database_port_or_google_credential_mount():
 
     assert "ports:" not in postgres_section
     assert "127.0.0.1::8000" in backend_section
-    assert 'GOOGLE_WORKSPACE_CONNECTOR_ENABLED: "false"' in backend_section
+    assert "GOOGLE_WORKSPACE_CONNECTOR_ENABLED: \"false\"" in backend_section
     assert "empty-google-credentials" in backend_section
     assert "/secrets/google" not in compose
     assert "google_workspace_credentials" not in compose
@@ -45,7 +45,7 @@ def test_isolated_runner_has_project_scoped_cleanup_and_random_binding_checks():
 
     assert 'PROJECT_NAME="wgasuite_smoke_${random_suffix}"' in runner
     assert "down --volumes --remove-orphans --rmi local" in runner
-    assert "published_port=$(compose port backend 8000)" in runner
+    assert 'published_port=$(compose port backend 8000)' in runner
     assert 'port_number" = "8000' in runner
     assert "docker volume prune" not in runner
     assert "docker system prune" not in runner
@@ -63,12 +63,14 @@ def test_fixture_writer_refuses_direct_or_normal_stack_execution():
 
 
 def test_committed_cleanup_test_is_scoped_to_disposable_infrastructure():
-    runner = (REPOSITORY_ROOT / "scripts/dev/test_synthetic_cleanup_isolated.sh").read_text()
+    runner = (
+        REPOSITORY_ROOT / "scripts/dev/test_synthetic_cleanup_isolated.sh"
+    ).read_text()
 
     assert 'PROJECT_NAME="wgasuite_cleanup_test_${random_suffix}"' in runner
     assert "docker-compose.qa-isolated.yml" in runner
     assert "down --volumes --remove-orphans --rmi local" in runner
-    assert "published_port=$(compose port backend 8000)" in runner
+    assert 'published_port=$(compose port backend 8000)' in runner
     assert "empty isolated credential archive" not in runner
     assert "docker volume prune" not in runner
     assert "docker system prune" not in runner

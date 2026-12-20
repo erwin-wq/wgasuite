@@ -22,7 +22,9 @@ from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookup
 
 logger = logging.getLogger(__name__)
 
-ORGUNIT_FIELDS = "orgUnitId,name,description,orgUnitPath,parentOrgUnitId,parentOrgUnitPath"
+ORGUNIT_FIELDS = (
+    "orgUnitId,name,description,orgUnitPath,parentOrgUnitId,parentOrgUnitPath"
+)
 ORGUNIT_LIST_FIELDS = f"organizationUnits({ORGUNIT_FIELDS})"
 MAX_ORGANIZATIONAL_UNITS = 10_000
 ORGUNIT_ID_PATTERN = re.compile(r"^[A-Za-z0-9:_-]+$")
@@ -225,7 +227,9 @@ class GoogleWorkspaceOrganizationalUnits:
             )
             unit = self._to_unit(response)
             if unit.id != org_unit_id:
-                raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_LOOKUP_MISMATCH)
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_LOOKUP_MISMATCH
+                )
             return unit
         except GoogleWorkspaceError:
             raise
@@ -264,7 +268,9 @@ class GoogleWorkspaceOrganizationalUnits:
         if not isinstance(raw_units, list):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_API_ERROR)
         if len(raw_units) > MAX_ORGANIZATIONAL_UNITS:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_OPERATION_BUDGET_EXCEEDED)
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_OPERATION_BUDGET_EXCEEDED
+            )
         if not raw_units:
             return OrganizationalUnitHierarchy(roots=(), total=0)
 
@@ -281,10 +287,14 @@ class GoogleWorkspaceOrganizationalUnits:
 
         roots = [unit for unit in units.values() if unit.path == "/"]
         if len(roots) != 1:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_HIERARCHY_INVALID)
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_HIERARCHY_INVALID
+            )
         root = roots[0]
         if root.parent_id is not None or root.parent_path is not None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_HIERARCHY_INVALID)
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_HIERARCHY_INVALID
+            )
 
         resolved: dict[str, OrganizationalUnit] = {root.id: root}
         parent_by_id: dict[str, str] = {}
@@ -351,10 +361,16 @@ class GoogleWorkspaceOrganizationalUnits:
     @staticmethod
     def _to_unit(value: Any) -> OrganizationalUnit:
         if not isinstance(value, dict):
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_HIERARCHY_INVALID)
-        unit_id = GoogleWorkspaceOrganizationalUnits._required_string(value.get("orgUnitId"), 256)
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_HIERARCHY_INVALID
+            )
+        unit_id = GoogleWorkspaceOrganizationalUnits._required_string(
+            value.get("orgUnitId"), 256
+        )
         name = GoogleWorkspaceOrganizationalUnits._required_string(value.get("name"), 256)
-        path = GoogleWorkspaceOrganizationalUnits._required_string(value.get("orgUnitPath"), 1000)
+        path = GoogleWorkspaceOrganizationalUnits._required_string(
+            value.get("orgUnitPath"), 1000
+        )
         if not path.startswith("/") or any(ord(character) < 32 for character in path):
             GoogleWorkspaceOrganizationalUnits._invalid_hierarchy()
         if not ORGUNIT_ID_PATTERN.fullmatch(unit_id):
@@ -370,7 +386,8 @@ class GoogleWorkspaceOrganizationalUnits:
         if parent_id is not None and not ORGUNIT_ID_PATTERN.fullmatch(parent_id):
             GoogleWorkspaceOrganizationalUnits._invalid_hierarchy()
         if parent_path is not None and (
-            not parent_path.startswith("/") or any(ord(character) < 32 for character in parent_path)
+            not parent_path.startswith("/")
+            or any(ord(character) < 32 for character in parent_path)
         ):
             GoogleWorkspaceOrganizationalUnits._invalid_hierarchy()
         return OrganizationalUnit(
@@ -401,7 +418,9 @@ class GoogleWorkspaceOrganizationalUnits:
 
     @staticmethod
     def _invalid_hierarchy() -> None:
-        raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_HIERARCHY_INVALID)
+        raise GoogleWorkspaceError(
+            GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_HIERARCHY_INVALID
+        )
 
     @staticmethod
     def _close_client(client: Any | None, organization_id: UUID) -> None:

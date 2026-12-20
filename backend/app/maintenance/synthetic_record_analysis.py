@@ -132,7 +132,9 @@ class CandidateSet:
     scan_runs: list[ScanRun] = field(default_factory=list)
     memberships: list[CustomerMembership] = field(default_factory=list)
     audit_events: list[AuditEvent] = field(default_factory=list)
-    delegate_confirmations: list[GoogleWorkspaceDelegateConfirmation] = field(default_factory=list)
+    delegate_confirmations: list[GoogleWorkspaceDelegateConfirmation] = field(
+        default_factory=list
+    )
     group_membership_confirmations: list[GoogleWorkspaceGroupMembershipConfirmation] = field(
         default_factory=list
     )
@@ -145,9 +147,9 @@ class CandidateSet:
     orgunit_creation_confirmations: list[GoogleWorkspaceOrgUnitCreationConfirmation] = field(
         default_factory=list
     )
-    orgunit_description_confirmations: list[GoogleWorkspaceOrgUnitDescriptionConfirmation] = field(
-        default_factory=list
-    )
+    orgunit_description_confirmations: list[
+        GoogleWorkspaceOrgUnitDescriptionConfirmation
+    ] = field(default_factory=list)
 
     @property
     def credential_bearing_connector_count(self) -> int:
@@ -210,17 +212,24 @@ class CandidateSet:
                 "scan_runs": _ids(self.scan_runs),
                 "customer_memberships": _ids(self.memberships),
                 "delegate_confirmations": _ids(self.delegate_confirmations),
-                "group_membership_confirmations": _ids(self.group_membership_confirmations),
+                "group_membership_confirmations": _ids(
+                    self.group_membership_confirmations
+                ),
                 "user_status_confirmations": _ids(self.user_status_confirmations),
                 "user_orgunit_confirmations": _ids(self.user_orgunit_confirmations),
-                "orgunit_creation_confirmations": _ids(self.orgunit_creation_confirmations),
-                "orgunit_description_confirmations": _ids(self.orgunit_description_confirmations),
+                "orgunit_creation_confirmations": _ids(
+                    self.orgunit_creation_confirmations
+                ),
+                "orgunit_description_confirmations": _ids(
+                    self.orgunit_description_confirmations
+                ),
             },
             "records_expected_to_be_preserved": {
                 "audit_events_detached_from_customer": _ids(self.audit_events),
             },
             "record_identity_sha256": {
-                name: _record_identity_digest(records) for name, records in deleted_records.items()
+                name: _record_identity_digest(records)
+                for name, records in deleted_records.items()
             },
             "audit_event_original_customer_associations": [
                 {
@@ -267,7 +276,9 @@ class SyntheticDataAnalysis:
             totals.update(candidate.counts())
         totals["candidate_like_customers"] = self.candidate_like_customers
         totals["candidate_like_organizations"] = self.candidate_like_organizations
-        totals["non_candidate_customer_organizations"] = self.non_candidate_customer_organizations
+        totals["non_candidate_customer_organizations"] = (
+            self.non_candidate_customer_organizations
+        )
         totals["cross_tenant_findings"] = self.cross_tenant_findings
         return dict(sorted(totals.items()))
 
@@ -387,7 +398,9 @@ def _load_candidate_set(
     )
     findings = (
         list(
-            session.scalars(select(Finding).where(Finding.assessment_id.in_(assessment_ids))).all()
+            session.scalars(
+                select(Finding).where(Finding.assessment_id.in_(assessment_ids))
+            ).all()
         )
         if assessment_ids
         else []
@@ -395,14 +408,18 @@ def _load_candidate_set(
     finding_ids = [finding.id for finding in findings]
     dread_scores = (
         list(
-            session.scalars(select(DreadScore).where(DreadScore.finding_id.in_(finding_ids))).all()
+            session.scalars(
+                select(DreadScore).where(DreadScore.finding_id.in_(finding_ids))
+            ).all()
         )
         if finding_ids
         else []
     )
     scan_runs = (
         list(
-            session.scalars(select(ScanRun).where(ScanRun.assessment_id.in_(assessment_ids))).all()
+            session.scalars(
+                select(ScanRun).where(ScanRun.assessment_id.in_(assessment_ids))
+            ).all()
         )
         if assessment_ids
         else []
@@ -581,7 +598,8 @@ def analyze_synthetic_records(session: Session) -> SyntheticDataAnalysis:
         if candidate.connector_accounts:
             blockers.append("unexpected_connector_accounts")
         if len(candidate.assessments) != 1 or not all(
-            _assessment_matches_smoke(assessment, token) for assessment in candidate.assessments
+            _assessment_matches_smoke(assessment, token)
+            for assessment in candidate.assessments
         ):
             blockers.append("assessment_fingerprint_mismatch")
         if len(candidate.assets) != 2 or {
@@ -655,7 +673,9 @@ def manifest_uuid_sets(analysis: SyntheticDataAnalysis) -> dict[str, list[UUID]]
         "dread_scores": [
             item.id for candidate in analysis.candidates for item in candidate.dread_scores
         ],
-        "scan_runs": [item.id for candidate in analysis.candidates for item in candidate.scan_runs],
+        "scan_runs": [
+            item.id for candidate in analysis.candidates for item in candidate.scan_runs
+        ],
         "customer_memberships": [
             item.id for candidate in analysis.candidates for item in candidate.memberships
         ],

@@ -48,7 +48,9 @@ def test_postgres_concurrent_alias_previews_issue_only_one_active_claim() -> Non
                 update = GoogleWorkspaceUserUpdateService(
                     db, factory, lookup, FakeDomains(), FakeRoles(lookup)
                 )
-                service = GoogleWorkspaceUserAliasService(db, factory, update, FakeDomains())
+                service = GoogleWorkspaceUserAliasService(
+                    db, factory, update, FakeDomains()
+                )
                 barrier.wait(timeout=10)
                 try:
                     result = service.preview_add(

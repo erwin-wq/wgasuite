@@ -250,7 +250,10 @@ class WorkspaceTenantDiagnostics:
                 "Diagnostics require an active Workspace tenant connection.",
                 409,
             )
-        if connector.identity_verification_status != "verified" or not connector.google_customer_id:
+        if (
+            connector.identity_verification_status != "verified"
+            or not connector.google_customer_id
+        ):
             raise DiagnosticError(
                 "tenant_identity_unverified",
                 "Verify the immutable Google customer identity before running diagnostics.",

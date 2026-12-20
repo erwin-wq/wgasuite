@@ -248,7 +248,9 @@ def test_connector_id_change_after_preview_is_rejected_without_write(
 
 
 @FLOWS
-def test_different_bearer_session_is_rejected_without_write(db_session: Session, flow: str) -> None:
+def test_different_bearer_session_is_rejected_without_write(
+    db_session: Session, flow: str
+) -> None:
     harness = HARNESSES[flow](db_session)
     preview = harness.preview(SESSION)
     _assert_refused(db_session, harness, preview.confirmation_token, OTHER_SESSION)

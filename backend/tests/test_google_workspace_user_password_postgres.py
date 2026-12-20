@@ -26,11 +26,7 @@ def password_service(db, responses):
     roles = FakeRoles(lookup)
     factory = FakeFactory(responses)
     update = GoogleWorkspaceUserUpdateService(
-        db,
-        factory,
-        lookup,
-        SimpleNamespace(),
-        roles,  # type: ignore[arg-type]
+        db, factory, lookup, SimpleNamespace(), roles  # type: ignore[arg-type]
     )
     service = GoogleWorkspaceUserPasswordService(
         db,

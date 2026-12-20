@@ -123,7 +123,9 @@ def unit(
 
 
 ROOT = unit("id:root", "Example Workspace", "/")
-ENGINEERING = unit("id:engineering", "Engineering", "/Engineering", "id:root", "/", "Builders")
+ENGINEERING = unit(
+    "id:engineering", "Engineering", "/Engineering", "id:root", "/", "Builders"
+)
 PLATFORM = unit(
     "id:platform",
     "Platform",
@@ -184,7 +186,9 @@ def test_list_uses_verified_customer_full_hierarchy_readonly_scope_and_no_retrie
 
 
 def test_empty_and_root_only_hierarchies_are_supported(db_session: Session) -> None:
-    empty, _, _, organization_id, actor = orgunit_service(db_session, {"organizationUnits": []})
+    empty, _, _, organization_id, actor = orgunit_service(
+        db_session, {"organizationUnits": []}
+    )
     assert empty.list_hierarchy(actor=actor, organization_id=organization_id) == (
         OrganizationalUnitHierarchy(roots=(), total=0)
     )
@@ -250,7 +254,9 @@ def test_detail_uses_identifier_verified_customer_and_exact_match(db_session: Se
     assert factory.client.orgunits_resource.calls[0]["kwargs"]["customerId"] == (
         "google-customer-1"
     )
-    assert factory.client.orgunits_resource.calls[0]["kwargs"]["orgUnitPath"] == ("id:engineering")
+    assert factory.client.orgunits_resource.calls[0]["kwargs"]["orgUnitPath"] == (
+        "id:engineering"
+    )
     assert factory.client.orgunits_resource.requests[0].execute_kwargs == {"num_retries": 0}
 
 

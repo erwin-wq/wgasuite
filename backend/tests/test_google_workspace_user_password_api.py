@@ -44,7 +44,9 @@ ACK = {"typed_acknowledgement": "ACKNOWLEDGE UNKNOWN"}
 
 
 class Api:
-    def __init__(self, client: TestClient, headers: dict[str, str], organization_id: UUID) -> None:
+    def __init__(
+        self, client: TestClient, headers: dict[str, str], organization_id: UUID
+    ) -> None:
         self.client = client
         self.headers = headers
         self.base = BASE.format(organization_id=organization_id)
@@ -58,11 +60,7 @@ class Api:
 
     def build(self, db: Session) -> GoogleWorkspaceUserPasswordService:
         updates = GoogleWorkspaceUserUpdateService(
-            db,
-            self.factory,
-            self.lookup,
-            SimpleNamespace(),
-            self.roles,  # type: ignore[arg-type]
+            db, self.factory, self.lookup, SimpleNamespace(), self.roles  # type: ignore[arg-type]
         )
         return GoogleWorkspaceUserPasswordService(db, updates, self.settings)  # type: ignore[arg-type]
 
@@ -117,7 +115,9 @@ class Api:
 
 
 @pytest.fixture
-def api(client: TestClient, auth_headers: dict[str, str], db_session: Session) -> Iterator[Api]:
+def api(
+    client: TestClient, auth_headers: dict[str, str], db_session: Session
+) -> Iterator[Api]:
     connector, _ = create_connector(db_session)
     harness = Api(client, auth_headers, connector.organization_id)
     with patch(
@@ -255,7 +255,9 @@ def test_reset_route_succeeds_and_audits_without_password(api: Api, db_session: 
     assert_no_secrets(db_session, NEW_PASSWORD, preview["confirmation_token"])
 
 
-def test_reset_route_rate_limit_is_429_and_audited_failure(api: Api, db_session: Session) -> None:
+def test_reset_route_rate_limit_is_429_and_audited_failure(
+    api: Api, db_session: Session
+) -> None:
     preview = api.preview()
     api.factory.clients = FakeFactory(
         [GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_RATE_LIMITED)]
@@ -300,7 +302,9 @@ def test_reset_route_wrong_typed_confirmation_is_409_without_write(
     response = api.reset(preview, typed_confirmation="RESET someone-else@example.test")
 
     assert response.status_code == 409
-    assert response.json()["detail"]["code"] == ("google_user_password_typed_confirmation_invalid")
+    assert response.json()["detail"]["code"] == (
+        "google_user_password_typed_confirmation_invalid"
+    )
     assert response.headers["cache-control"] == NO_STORE
     assert api.factory.calls == []
     [event] = audit_events(db_session, "reset")
@@ -516,12 +520,9 @@ def test_password_route_error_responses_are_never_cacheable(
 def test_unhandled_server_errors_are_never_cacheable(
     api: Api, testing_session_local: Any, auth_headers: dict[str, str]
 ) -> None:
-    with (
-        TestClient(app, raise_server_exceptions=False) as raw_client,
-        patch(
-            "app.api.v1.router.GoogleWorkspaceUserPasswordService.from_settings",
-            side_effect=RuntimeError("simulated defect"),
-        ),
+    with TestClient(app, raise_server_exceptions=False) as raw_client, patch(
+        "app.api.v1.router.GoogleWorkspaceUserPasswordService.from_settings",
+        side_effect=RuntimeError("simulated defect"),
     ):
         response = raw_client.post(
             f"{api.base}/reauthenticate",

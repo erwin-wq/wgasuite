@@ -35,11 +35,7 @@ def undelete_service(db: Session, responses: list[Any]) -> tuple[Any, GroupAware
     lookup = FakeLookup()
     factory = GroupAwareFactory(responses)
     updates = GoogleWorkspaceUserUpdateService(
-        db,
-        factory,
-        lookup,
-        SimpleNamespace(),
-        FakeRoles(lookup),  # type: ignore[arg-type]
+        db, factory, lookup, SimpleNamespace(), FakeRoles(lookup)  # type: ignore[arg-type]
     )
     service = GoogleWorkspaceUserUndeleteService(
         db,

@@ -188,7 +188,9 @@ class GoogleWorkspaceErrorCode(StrEnum):
     )
     GOOGLE_USER_UNDELETE_DELETE_UNRESOLVED = "google_user_undelete_delete_unresolved"
     GOOGLE_DELETED_USER_LOOKUP_INCOMPLETE = "google_deleted_user_lookup_incomplete"
-    GOOGLE_USER_MUTATION_RESOLUTION_NOT_AVAILABLE = "google_user_mutation_resolution_not_available"
+    GOOGLE_USER_MUTATION_RESOLUTION_NOT_AVAILABLE = (
+        "google_user_mutation_resolution_not_available"
+    )
     GOOGLE_USER_MUTATION_RESOLUTION_PLATFORM_ADMIN_REQUIRED = (
         "google_user_mutation_resolution_platform_admin_required"
     )
@@ -1039,7 +1041,8 @@ SAFE_ERROR_MESSAGES = {
         "WGASuite password reauthentication failed."
     ),
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_REAUTHENTICATION_REQUIRED: (
-        "Recent WGASuite reauthentication for deleting this exact organizational unit is required."
+        "Recent WGASuite reauthentication for deleting this exact organizational unit is "
+        "required."
     ),
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE: (
         "No unresolved organizational-unit delete is available for reconciliation."

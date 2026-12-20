@@ -354,7 +354,9 @@ class GoogleWorkspaceUserOrgUnitService:
             )
         )
         if confirmation is None:
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CONFIRMATION_INVALID)
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CONFIRMATION_INVALID
+            )
         if confirmation.status != "pending":
             raise UserOrgUnitTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CONFIRMATION_USED,
@@ -521,7 +523,9 @@ class GoogleWorkspaceUserOrgUnitService:
         )
         target = self._read_user(actor, organization_id, user_id)
         if target.customer_id != admin.customer_id:
-            raise UserOrgUnitTargetError(GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH, target.id)
+            raise UserOrgUnitTargetError(
+                GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH, target.id
+            )
         self._validate_eligibility(actor, connector, admin, target)
         destination = self.orgunits.get_organizational_unit(
             actor=actor, organization_id=organization_id, org_unit_id=destination_id
@@ -651,7 +655,9 @@ class GoogleWorkspaceUserOrgUnitService:
     @staticmethod
     def _required_path(user: GoogleWorkspaceUserLookupResult) -> str:
         if user.org_unit_path is None or not user.org_unit_path.startswith("/"):
-            raise UserOrgUnitTargetError(GoogleWorkspaceErrorCode.GOOGLE_API_ERROR, user.id)
+            raise UserOrgUnitTargetError(
+                GoogleWorkspaceErrorCode.GOOGLE_API_ERROR, user.id
+            )
         return user.org_unit_path
 
     @staticmethod

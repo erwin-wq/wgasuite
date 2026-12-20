@@ -63,7 +63,9 @@ class GoogleWorkspaceGroupMembershipConfirmation(UUIDPrimaryKeyMixin, Base):
     # bound values compared at execution, not foreign keys, so tenant removal and connection
     # replacement keep their existing cascade inventory.
     customer_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
-    connector_config_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
+    connector_config_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), nullable=True
+    )
     connector_config_revision: Mapped[int | None] = mapped_column(Integer, nullable=True)
     google_customer_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     expected_role: Mapped[str | None] = mapped_column(String(16), nullable=True)

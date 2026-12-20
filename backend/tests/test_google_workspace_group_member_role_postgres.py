@@ -106,7 +106,8 @@ def test_postgres_concurrent_role_previews_leave_exactly_one_valid_confirmation(
         with session_local() as db:
             rows = db.scalars(
                 select(GoogleWorkspaceGroupMembershipConfirmation).where(
-                    GoogleWorkspaceGroupMembershipConfirmation.organization_id == organization_id
+                    GoogleWorkspaceGroupMembershipConfirmation.organization_id
+                    == organization_id
                 )
             ).all()
         assert len(rows) == 1
@@ -366,7 +367,9 @@ class _ReconfigureDuringListing(FakeDirectoryClient):
             other.execute(
                 update(ConnectorConfig)
                 .where(ConnectorConfig.organization_id == self.organization_id)
-                .values(connection_config_revision=ConnectorConfig.connection_config_revision + 1)
+                .values(
+                    connection_config_revision=ConnectorConfig.connection_config_revision + 1
+                )
             )
             other.commit()
         return super().members()
@@ -423,7 +426,8 @@ def test_postgres_add_rejects_reconfiguration_committed_by_another_connection() 
         with session_local() as db:
             row = db.scalar(
                 select(GoogleWorkspaceGroupMembershipConfirmation).where(
-                    GoogleWorkspaceGroupMembershipConfirmation.organization_id == organization_id
+                    GoogleWorkspaceGroupMembershipConfirmation.organization_id
+                    == organization_id
                 )
             )
         assert row is not None

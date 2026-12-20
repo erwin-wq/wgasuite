@@ -231,7 +231,9 @@ def test_lists_only_verified_direct_current_tenant_memberships(db_session: Sessi
 
 
 @pytest.mark.parametrize("role", ["MEMBER", "MANAGER", "OWNER"])
-def test_verifies_each_supported_direct_membership_role(db_session: Session, role: str) -> None:
+def test_verifies_each_supported_direct_membership_role(
+    db_session: Session, role: str
+) -> None:
     candidate = group("group-1", "team@primary.example")
     client = FakeDirectoryClient(
         {"groups": [candidate]},
@@ -316,7 +318,9 @@ def test_invalid_or_expired_page_token_is_sanitized(db_session: Session) -> None
     service, _, _, organization_id, actor = service_with_client(db_session, client)
 
     with pytest.raises(GoogleWorkspaceError) as error:
-        list_memberships(service, actor, organization_id, page_token="private-opaque-token")
+        list_memberships(
+            service, actor, organization_id, page_token="private-opaque-token"
+        )
 
     assert error.value.code == GoogleWorkspaceErrorCode.GOOGLE_PAGE_TOKEN_INVALID
     assert "private" not in str(error.value)
@@ -332,7 +336,9 @@ def test_ownership_failure_is_not_mislabeled_as_invalid_page_token(
     service, _, _, organization_id, actor = service_with_client(db_session, client)
 
     with pytest.raises(GoogleWorkspaceError) as error:
-        list_memberships(service, actor, organization_id, page_token="valid-opaque-token")
+        list_memberships(
+            service, actor, organization_id, page_token="valid-opaque-token"
+        )
 
     assert error.value.code == GoogleWorkspaceErrorCode.GOOGLE_API_ERROR
     assert "private" not in str(error.value)
@@ -409,7 +415,8 @@ def test_endpoint_returns_minimal_memberships_and_secret_free_audit(
         return_value=service,
     ):
         response = client.post(
-            f"/api/v1/organizations/{organization['id']}/google-workspace/users/group-memberships",
+            f"/api/v1/organizations/{organization['id']}/google-workspace/"
+            "users/group-memberships",
             json={"email": "alias@secondary.example", "page_size": 10},
             headers=auth_headers,
         )
@@ -454,9 +461,12 @@ def test_endpoint_rejects_invalid_input_before_service_creation(
     client: TestClient, auth_headers: dict[str, str], payload: dict[str, object]
 ) -> None:
     organization = create_organization(client, auth_headers, None, "Invalid Membership Org")
-    with patch("app.api.v1.router.GoogleWorkspaceUserGroupMemberships.from_settings") as factory:
+    with patch(
+        "app.api.v1.router.GoogleWorkspaceUserGroupMemberships.from_settings"
+    ) as factory:
         response = client.post(
-            f"/api/v1/organizations/{organization['id']}/google-workspace/users/group-memberships",
+            f"/api/v1/organizations/{organization['id']}/google-workspace/"
+            "users/group-memberships",
             json=payload,
             headers=auth_headers,
         )
@@ -479,7 +489,9 @@ def test_cross_tenant_access_is_denied_before_credentials(
     add_membership(db_session, actor, own_customer["id"], "customer_admin")
     headers = login_headers(client, actor.email)
 
-    with patch("app.api.v1.router.GoogleWorkspaceUserGroupMemberships.from_settings") as factory:
+    with patch(
+        "app.api.v1.router.GoogleWorkspaceUserGroupMemberships.from_settings"
+    ) as factory:
         response = client.post(
             f"/api/v1/organizations/{other_organization['id']}/google-workspace/"
             "users/group-memberships",

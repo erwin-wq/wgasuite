@@ -106,7 +106,9 @@ def _non_sensitive_reference(value: Any, field: str, *, max_length: int = 160) -
         or len(value) > max_length
         or not value.isprintable()
     ):
-        raise CleanupExecutionError(f"{field} must be a short, printable, non-sensitive reference.")
+        raise CleanupExecutionError(
+            f"{field} must be a short, printable, non-sensitive reference."
+        )
     return value
 
 
@@ -143,15 +145,13 @@ def validate_approval(
     *,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    if (
-        approval.get("schema_version") != APPROVAL_SCHEMA_VERSION
-        or approval.get("mode") != "synthetic_cleanup_human_approval"
-    ):
+    if approval.get("schema_version") != APPROVAL_SCHEMA_VERSION or approval.get(
+        "mode"
+    ) != "synthetic_cleanup_human_approval":
         raise CleanupExecutionError("Unsupported cleanup approval artifact.")
-    if (
-        approval.get("plan_digest") != manifest["plan_digest"]
-        or approval.get("manifest_sha256") != manifest_sha256.lower()
-    ):
+    if approval.get("plan_digest") != manifest["plan_digest"] or approval.get(
+        "manifest_sha256"
+    ) != manifest_sha256.lower():
         raise CleanupExecutionError("Human approval is not bound to this exact manifest.")
     expected_customers = manifest_customer_ids(manifest)
     expected_organizations = manifest_organization_ids(manifest)
@@ -159,11 +159,12 @@ def validate_approval(
         expected_customers
     ):
         raise CleanupExecutionError("Human approval does not repeat the exact customer UUIDs.")
-    if (
-        _uuid_strings(approval.get("approved_organization_ids"), "approved_organization_ids")
-        != expected_organizations
-    ):
-        raise CleanupExecutionError("Human approval does not repeat the exact organization UUIDs.")
+    if _uuid_strings(
+        approval.get("approved_organization_ids"), "approved_organization_ids"
+    ) != expected_organizations:
+        raise CleanupExecutionError(
+            "Human approval does not repeat the exact organization UUIDs."
+        )
     approved_by = approval.get("approved_by")
     if not isinstance(approved_by, str) or not approved_by.strip():
         raise CleanupExecutionError("Human approval must identify its approver.")
@@ -210,7 +211,9 @@ def _validate_backup_entry(
     verified_at = _timestamp(entry.get(verification_field), f"{field}.{verification_field}")
     if verified_at < created_at or verified_at > now + timedelta(minutes=1):
         raise CleanupExecutionError(f"{field} backup verification timestamp is invalid.")
-    _non_sensitive_reference(entry.get("verification_reference"), f"{field}.verification_reference")
+    _non_sensitive_reference(
+        entry.get("verification_reference"), f"{field}.verification_reference"
+    )
 
 
 def validate_backup_attestation(
@@ -219,21 +222,18 @@ def validate_backup_attestation(
     *,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    if (
-        attestation.get("schema_version") != BACKUP_ATTESTATION_SCHEMA_VERSION
-        or attestation.get("mode") != "synthetic_cleanup_backup_attestation"
-    ):
+    if attestation.get("schema_version") != BACKUP_ATTESTATION_SCHEMA_VERSION or attestation.get(
+        "mode"
+    ) != "synthetic_cleanup_backup_attestation":
         raise CleanupExecutionError("Unsupported backup attestation artifact.")
-    if (
-        attestation.get("plan_digest") != manifest["plan_digest"]
-        or attestation.get("database_context_sha256") != manifest["plan"]["database_context_sha256"]
-    ):
+    if attestation.get("plan_digest") != manifest["plan_digest"] or attestation.get(
+        "database_context_sha256"
+    ) != manifest["plan"]["database_context_sha256"]:
         raise CleanupExecutionError("Backup attestation is not bound to this cleanup plan.")
     _non_sensitive_reference(attestation.get("backup_set_id"), "backup_set_id")
-    if (
-        not isinstance(attestation.get("attested_by"), str)
-        or not attestation["attested_by"].strip()
-    ):
+    if not isinstance(attestation.get("attested_by"), str) or not attestation[
+        "attested_by"
+    ].strip():
         raise CleanupExecutionError("Backup attestation requires attested_by.")
     current_time = (now or datetime.now(UTC)).astimezone(UTC)
     attested_at = _timestamp(attestation.get("attested_at"), "attested_at")
@@ -253,10 +253,9 @@ def validate_backup_attestation(
         require_restore=False,
     )
     cascade_validation = attestation.get("cascade_validation")
-    if (
-        not isinstance(cascade_validation, dict)
-        or cascade_validation.get("status") != "passed_and_rolled_back"
-    ):
+    if not isinstance(cascade_validation, dict) or cascade_validation.get(
+        "status"
+    ) != "passed_and_rolled_back":
         raise CleanupExecutionError(
             "Backup attestation requires passed rollback-only cascade validation."
         )
@@ -285,7 +284,9 @@ def _assert_distinct_artifacts(paths: list[Path]) -> None:
         file_identities = [(path.stat().st_dev, path.stat().st_ino) for path in resolved]
     except OSError as exc:
         raise CleanupExecutionError("A required private artifact is unavailable.") from exc
-    if len(set(resolved)) != len(resolved) or len(set(file_identities)) != len(file_identities):
+    if len(set(resolved)) != len(resolved) or len(set(file_identities)) != len(
+        file_identities
+    ):
         raise CleanupExecutionError(
             "Manifest, approval, and backup artifacts must be distinct files."
         )
@@ -316,7 +317,9 @@ def _count_ids(session: Session, model: Any, identifiers: list[str]) -> int:
     if not identifiers:
         return 0
     return int(
-        session.scalar(select(func.count()).select_from(model).where(model.id.in_(identifiers)))
+        session.scalar(
+            select(func.count()).select_from(model).where(model.id.in_(identifiers))
+        )
         or 0
     )
 
@@ -518,7 +521,8 @@ def reconcile_cleanup(manifest: dict[str, Any]) -> dict[str, Any]:
             event.customer_id is None for event in audits
         )
         audits_original = audit_content_matches and all(
-            str(event.customer_id) == audit_expectations[str(event.id)]["original_customer_id"]
+            str(event.customer_id)
+            == audit_expectations[str(event.id)]["original_customer_id"]
             for event in audits
         )
         if context_matches and marker_exists and not any(remaining.values()) and audits_detached:
@@ -576,12 +580,18 @@ def main() -> None:
         print(json.dumps(reconcile_cleanup(manifest), indent=2, sort_keys=True))
         return
 
-    _assert_distinct_artifacts([args.manifest, args.approval, args.backup_attestation])
+    _assert_distinct_artifacts(
+        [args.manifest, args.approval, args.backup_attestation]
+    )
     require_exact_confirmation(manifest, args.confirmation)
-    _require_exact_cli_selections(manifest, args.approve_customer, args.approve_organization)
+    _require_exact_cli_selections(
+        manifest, args.approve_customer, args.approve_organization
+    )
     approval = _load_private_json(args.approval, args.approval_sha256)
     validate_approval(approval, manifest, args.manifest_sha256)
-    backup_attestation = _load_private_json(args.backup_attestation, args.backup_attestation_sha256)
+    backup_attestation = _load_private_json(
+        args.backup_attestation, args.backup_attestation_sha256
+    )
     validate_backup_attestation(backup_attestation, manifest)
     result = execute_cleanup(
         manifest,

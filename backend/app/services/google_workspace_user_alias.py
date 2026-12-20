@@ -288,7 +288,9 @@ class GoogleWorkspaceUserAliasService:
         )
         self._consume(confirmation, confirmation_token)
         try:
-            write_response = self._write(actor, organization_id, target.id, normalized, operation)
+            write_response = self._write(
+                actor, organization_id, target.id, normalized, operation
+            )
         except GoogleWorkspaceError as error:
             self._status(
                 confirmation.id, "unknown" if is_ambiguous_mutation_error(error) else "failed"
@@ -305,7 +307,8 @@ class GoogleWorkspaceUserAliasService:
                 not isinstance(write_response, dict)
                 or write_response.get("id") != target.id
                 or not isinstance(write_response.get("primaryEmail"), str)
-                or write_response["primaryEmail"].casefold() != target.primary_email.casefold()
+                or write_response["primaryEmail"].casefold()
+                != target.primary_email.casefold()
                 or not isinstance(write_response.get("alias"), str)
                 or write_response["alias"].casefold() != normalized
             ):
@@ -460,7 +463,9 @@ class GoogleWorkspaceUserAliasService:
                     or not isinstance(value.get("primaryEmail"), str)
                     or value["primaryEmail"].casefold() != target.primary_email.casefold()
                 ):
-                    raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH)
+                    raise GoogleWorkspaceError(
+                        GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH
+                    )
                 alias = self._normalize_alias(value.get("alias"))
                 aliases.add(alias)
             target_aliases = {value.casefold() for value in target.aliases}
@@ -642,7 +647,9 @@ class GoogleWorkspaceUserAliasService:
             self._status(confirmation.id, "rejected")
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_STATE_CHANGED)
 
-    def _consume(self, confirmation: GoogleWorkspaceUserUpdateConfirmation, token: str) -> None:
+    def _consume(
+        self, confirmation: GoogleWorkspaceUserUpdateConfirmation, token: str
+    ) -> None:
         if not consume_confirmation(
             self.db,
             GoogleWorkspaceUserUpdateConfirmation,

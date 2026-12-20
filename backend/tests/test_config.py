@@ -37,7 +37,9 @@ def test_settings_accept_explicit_database_url_override() -> None:
     )
 
     assert settings.sqlalchemy_database_url == "sqlite+pysqlite:///:memory:"
-    assert settings.google_workspace_credentials_directory == Path("/run/secrets/wgasuite/google")
+    assert settings.google_workspace_credentials_directory == Path(
+        "/run/secrets/wgasuite/google"
+    )
     assert settings.google_workspace_managed_credentials_directory == Path(
         "/var/lib/wgasuite/google-credentials"
     )

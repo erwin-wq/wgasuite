@@ -399,7 +399,8 @@ class GoogleWorkspaceGroupMemberRoleService:
             raise
         if owner_change and (
             typed_confirmation is None
-            or typed_confirmation.strip().casefold() != resolved.member.primary_email.casefold()
+            or typed_confirmation.strip().casefold()
+            != resolved.member.primary_email.casefold()
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GROUP_ROLE_TYPED_CONFIRMATION_INVALID
@@ -440,7 +441,8 @@ class GoogleWorkspaceGroupMemberRoleService:
             role=role,
             outcome="updated",
             message=(
-                f"{resolved.member.primary_email} is now {role} of {resolved.group.primary_email}."
+                f"{resolved.member.primary_email} is now {role} of "
+                f"{resolved.group.primary_email}."
             ),
         )
 
@@ -543,7 +545,9 @@ class GoogleWorkspaceGroupMemberRoleService:
                             attempts,
                         )
                 return self._reconciliation_result(confirmation, "verified", role, attempts)
-        return self._reconciliation_result(confirmation, "unknown", observed, attempts)
+        return self._reconciliation_result(
+            confirmation, "unknown", observed, attempts
+        )
 
     # ------------------------------------------------------------------ helpers
 
@@ -737,7 +741,8 @@ class GoogleWorkspaceGroupMemberRoleService:
             grant_ok = (
                 grant is not None
                 and grant.session_binding_digest == session_binding
-                and grant.connector_config_revision == resolved.connector.connection_config_revision
+                and grant.connector_config_revision
+                == resolved.connector.connection_config_revision
             )
         fingerprint = (
             self._state_fingerprint(resolved, current_role, owner_change)

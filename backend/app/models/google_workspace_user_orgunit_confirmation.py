@@ -42,7 +42,11 @@ class GoogleWorkspaceUserOrgUnitConfirmation(UUIDPrimaryKeyMixin, Base):
     destination_org_unit_id: Mapped[str] = mapped_column(String(256))
     destination_path: Mapped[str] = mapped_column(String(1024))
     token_digest: Mapped[str] = mapped_column(String(64), unique=True)
-    status: Mapped[str] = mapped_column(String(24), default="pending", server_default="pending")
+    status: Mapped[str] = mapped_column(
+        String(24), default="pending", server_default="pending"
+    )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )

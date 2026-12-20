@@ -41,7 +41,9 @@ from tests.test_customer_data_scoping import (
 )
 from tests.test_google_workspace_connection import create_connector
 
-TARGET = OrganizationalUnit("id:target", "WGASuite QA", "Original", "/WGASuite-QA", "id:root", "/")
+TARGET = OrganizationalUnit(
+    "id:target", "WGASuite QA", "Original", "/WGASuite-QA", "id:root", "/"
+)
 
 
 class FakeLookup:
@@ -141,11 +143,7 @@ def service(
     orgunits = FakeOrgunits(target)
     factory = FakeFactory(FakeClient(write_response if write_response is not None else response()))
     result = GoogleWorkspaceOrgUnitDescriptionService(
-        db,
-        factory,
-        FakeLookup(),
-        orgunits,
-        FakeAdminRoles(),  # type: ignore[arg-type]
+        db, factory, FakeLookup(), orgunits, FakeAdminRoles()  # type: ignore[arg-type]
     )
     return result, factory, orgunits, connector, actor
 
@@ -184,7 +182,8 @@ def test_update_uses_immutable_id_minimal_body_and_exactly_one_nonretried_patch(
                 "orgUnitPath": TARGET.id,
                 "body": {"description": "Updated"},
                 "fields": (
-                    "orgUnitId,name,description,orgUnitPath,parentOrgUnitId,parentOrgUnitPath"
+                    "orgUnitId,name,description,orgUnitPath,"
+                    "parentOrgUnitId,parentOrgUnitPath"
                 ),
             },
             "execute_kwargs": {"num_retries": 0},
@@ -232,7 +231,9 @@ def test_public_preview_request_still_requires_a_string_description(
 
 
 @pytest.mark.parametrize("value", ["Original", " Original "])
-def test_noop_description_is_rejected_before_confirmation(db_session: Session, value: str) -> None:
+def test_noop_description_is_rejected_before_confirmation(
+    db_session: Session, value: str
+) -> None:
     description, factory, _, connector, actor = service(db_session)
     with pytest.raises(GoogleWorkspaceError) as error:
         description.preview_update(
@@ -248,7 +249,9 @@ def test_noop_description_is_rejected_before_confirmation(db_session: Session, v
 
 
 @pytest.mark.parametrize("value", ["bad\x00value", "x" * 4097])
-def test_invalid_description_is_rejected_before_google(db_session: Session, value: str) -> None:
+def test_invalid_description_is_rejected_before_google(
+    db_session: Session, value: str
+) -> None:
     description, factory, _, connector, actor = service(db_session)
     with pytest.raises(GoogleWorkspaceError) as error:
         description.preview_update(
@@ -291,7 +294,10 @@ def test_root_and_workspace_guests_subtree_are_protected(
             org_unit_id=target.id,
             description="Updated",
         )
-    assert error.value.code == GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_TARGET_PROTECTED
+    assert (
+        error.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_TARGET_PROTECTED
+    )
 
 
 def test_workspace_guests_name_false_positive_is_editable(db_session: Session) -> None:
@@ -523,7 +529,9 @@ def test_unapplied_update_response_stays_unknown_without_second_write(
 
 def test_ambiguous_timeout_reconciles_read_only(db_session: Session) -> None:
     timeout = GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_TIMEOUT, retryable=True)
-    description, factory, orgunits, connector, actor = service(db_session, write_response=timeout)
+    description, factory, orgunits, connector, actor = service(
+        db_session, write_response=timeout
+    )
     preview = description.preview_update(
         actor=actor,
         session_binding=SESSION,

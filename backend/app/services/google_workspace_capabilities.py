@@ -225,7 +225,9 @@ def workspace_capability_manifest() -> dict[str, object]:
             for scope in capability.read_scopes
         }
     )
-    optional = sorted({scope for capability in CAPABILITIES for scope in capability.write_scopes})
+    optional = sorted(
+        {scope for capability in CAPABILITIES for scope in capability.write_scopes}
+    )
     return {
         "capabilities": [capability.as_public_dict() for capability in CAPABILITIES],
         "required_read_scopes": required,

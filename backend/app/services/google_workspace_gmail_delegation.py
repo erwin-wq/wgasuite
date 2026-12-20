@@ -270,7 +270,9 @@ class GoogleWorkspaceGmailDelegationService:
 
         now = datetime.now(UTC)
         if confirmation_is_expired(confirmation.expires_at, now=now):
-            reject_pending_confirmation(self.db, type(confirmation), confirmation.id, "expired")
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "expired"
+            )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_EXPIRED)
 
         owner, delegate = self._resolve_change_identities(
@@ -286,16 +288,22 @@ class GoogleWorkspaceGmailDelegationService:
             or owner.primary_email.casefold() != confirmation.owner_primary_email.casefold()
             or delegate.primary_email.casefold() != confirmation.delegate_primary_email.casefold()
         ):
-            reject_pending_confirmation(self.db, type(confirmation), confirmation.id, "rejected")
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "rejected"
+            )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_INVALID)
 
         current = self._list_for_owner(actor, organization_id, owner).delegates
         existing = self._find_delegate(current, delegate.primary_email)
         if operation == "create" and existing is not None:
-            reject_pending_confirmation(self.db, type(confirmation), confirmation.id, "rejected")
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "rejected"
+            )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_DELEGATE_ALREADY_EXISTS)
         if operation == "remove" and existing is None:
-            reject_pending_confirmation(self.db, type(confirmation), confirmation.id, "rejected")
+            reject_pending_confirmation(
+                self.db, type(confirmation), confirmation.id, "rejected"
+            )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_DELEGATE_NOT_FOUND)
 
         if not consume_confirmation(
@@ -330,7 +338,9 @@ class GoogleWorkspaceGmailDelegationService:
             raise mapped from None
 
         self._set_confirmation_status(confirmation.id, "succeeded")
-        outcome: Literal["created", "removed"] = "created" if operation == "create" else "removed"
+        outcome: Literal["created", "removed"] = (
+            "created" if operation == "create" else "removed"
+        )
         message = (
             "Mailbox delegate added. Google may take approximately one minute to make "
             "access usable."
@@ -401,7 +411,9 @@ class GoogleWorkspaceGmailDelegationService:
         if owner.id == delegate.id:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_SELF_DELEGATION)
         if operation == "create" and (
-            delegate.suspended or delegate.archived is True or delegate.is_mailbox_setup is not True
+            delegate.suspended
+            or delegate.archived is True
+            or delegate.is_mailbox_setup is not True
         ):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_USER_INELIGIBLE)
         return owner, delegate
@@ -435,7 +447,11 @@ class GoogleWorkspaceGmailDelegationService:
                 **client_options,
             )
             response = (
-                client.users().settings().delegates().list(userId="me").execute(num_retries=0)
+                client.users()
+                .settings()
+                .delegates()
+                .list(userId="me")
+                .execute(num_retries=0)
             )
             return GmailDelegateListResult(
                 owner_primary_email=owner.primary_email,
@@ -508,7 +524,9 @@ class GoogleWorkspaceGmailDelegationService:
         return delegates
 
     @staticmethod
-    def _find_delegate(delegates: list[GmailDelegate], delegate_email: str) -> GmailDelegate | None:
+    def _find_delegate(
+        delegates: list[GmailDelegate], delegate_email: str
+    ) -> GmailDelegate | None:
         expected = delegate_email.casefold()
         return next(
             (delegate for delegate in delegates if delegate.primary_email.casefold() == expected),
@@ -535,7 +553,9 @@ class GoogleWorkspaceGmailDelegationService:
     def _confirmation_blocks_new_preview(
         confirmation: GoogleWorkspaceDelegateConfirmation,
     ) -> bool:
-        return confirmation_blocks_new_preview(confirmation.status, confirmation.expires_at)
+        return confirmation_blocks_new_preview(
+            confirmation.status, confirmation.expires_at
+        )
 
     @staticmethod
     def _map_gmail_error(

@@ -148,7 +148,9 @@ class GoogleWorkspaceUserLookup:
             raise
         except HttpError as error:
             if error.resp.status == 404:
-                raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND) from None
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND
+                ) from None
             raise map_google_api_error(error) from None
         except Exception as error:
             raise map_google_api_error(error) from None
@@ -202,7 +204,9 @@ class GoogleWorkspaceUserLookup:
             raise
         except HttpError as error:
             if error.resp.status == 404:
-                raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND) from None
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND
+                ) from None
             raise map_google_api_error(error) from None
         except Exception as error:
             raise map_google_api_error(error) from None
@@ -219,7 +223,9 @@ class GoogleWorkspaceUserLookup:
                         )
 
     @staticmethod
-    def _to_result(response: Any, searched_email: str | None) -> GoogleWorkspaceUserLookupResult:
+    def _to_result(
+        response: Any, searched_email: str | None
+    ) -> GoogleWorkspaceUserLookupResult:
         if not isinstance(response, dict):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_API_ERROR)
 
@@ -308,7 +314,9 @@ class GoogleWorkspaceUserLookup:
     def _profile(response: dict[str, Any]) -> GoogleWorkspaceUserProfile:
         name = response.get("name")
         name = name if isinstance(name, dict) else {}
-        organization = GoogleWorkspaceUserLookup._primary_record(response.get("organizations"))
+        organization = GoogleWorkspaceUserLookup._primary_record(
+            response.get("organizations")
+        )
         manager = GoogleWorkspaceUserLookup._typed_value(
             response.get("relations"), "manager", "value"
         )
@@ -325,12 +333,18 @@ class GoogleWorkspaceUserLookup:
             department=GoogleWorkspaceUserLookup._text_value(organization.get("department")),
             job_title=GoogleWorkspaceUserLookup._text_value(organization.get("title")),
             manager=GoogleWorkspaceUserLookup._text_value(manager),
-            organization_name=GoogleWorkspaceUserLookup._text_value(organization.get("name")),
+            organization_name=GoogleWorkspaceUserLookup._text_value(
+                organization.get("name")
+            ),
             organization_location=GoogleWorkspaceUserLookup._text_value(
                 organization.get("location")
             ),
-            work_phones=GoogleWorkspaceUserLookup._work_contacts(response.get("phones"), "value"),
-            work_emails=GoogleWorkspaceUserLookup._work_contacts(response.get("emails"), "address"),
+            work_phones=GoogleWorkspaceUserLookup._work_contacts(
+                response.get("phones"), "value"
+            ),
+            work_emails=GoogleWorkspaceUserLookup._work_contacts(
+                response.get("emails"), "address"
+            ),
             # Recovery values are intentionally neither requested nor returned. Customer-admin
             # access alone is not a reviewed authorization policy for account-recovery data.
             recovery_email=GoogleWorkspaceUserProfileValue(status="withheld"),
@@ -352,7 +366,9 @@ class GoogleWorkspaceUserLookup:
             return {}
         records = [item for item in value if isinstance(item, dict)]
         fallback = records[0] if records else {}
-        return next((item for item in records if item.get("primary") is True), fallback)
+        return next(
+            (item for item in records if item.get("primary") is True), fallback
+        )
 
     @staticmethod
     def _typed_value(value: Any, expected_type: str, field: str) -> Any:

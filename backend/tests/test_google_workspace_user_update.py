@@ -195,11 +195,7 @@ def setup_service(db: Session, responses: list[Any]) -> Setup:
     factory = FakeFactory([FakeClient(value) for value in responses])
     return Setup(
         GoogleWorkspaceUserUpdateService(
-            db,
-            factory,
-            lookup,
-            FakeDomains(),
-            roles,  # type: ignore[arg-type]
+            db, factory, lookup, FakeDomains(), roles  # type: ignore[arg-type]
         ),
         factory,
         lookup,
@@ -262,7 +258,9 @@ def test_profile_execution_sends_complete_merged_arrays_once_without_retry(
     assert write_call["method"] == "update"
     assert write_call["kwargs"]["userKey"] == "user-1"
     assert write_call["kwargs"]["body"]["organizations"][0]["costCenter"] == "hidden"
-    assert write_call["kwargs"]["body"]["phones"][1]["value"] == ("fictional-private-phone-marker")
+    assert write_call["kwargs"]["body"]["phones"][1]["value"] == (
+        "fictional-private-phone-marker"
+    )
     assert write_call["execute_kwargs"] == {"num_retries": 0}
     assert setup.factory.clients == []
 
@@ -367,7 +365,8 @@ def test_rename_requires_exact_typed_confirmation(db_session: Session) -> None:
             typed_confirmation="wrong@example.test",
         )
     assert (
-        error.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_TYPED_CONFIRMATION_INVALID
+        error.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_TYPED_CONFIRMATION_INVALID
     )
     assert setup.factory.calls == []
 
@@ -386,7 +385,9 @@ def test_unrelated_customer_cannot_construct_google_client(db_session: Session) 
     assert setup.factory.calls == []
 
 
-def test_unknown_profile_fields_are_rejected_by_schema(client: Any, db_session: Session) -> None:
+def test_unknown_profile_fields_are_rejected_by_schema(
+    client: Any, db_session: Session
+) -> None:
     connector, actor = create_connector(db_session)
     from tests.test_customer_data_scoping import login_headers
 

@@ -84,7 +84,9 @@ def _minimal_manifest(now: datetime) -> dict:
         ],
         "audit_policy": "preserve",
     }
-    plan["database_context_sha256"] = sha256_bytes(canonical_json_bytes(plan["database_context"]))
+    plan["database_context_sha256"] = sha256_bytes(
+        canonical_json_bytes(plan["database_context"])
+    )
     digest = sha256_bytes(canonical_json_bytes(plan))
     return {
         "schema_version": 2,
@@ -122,13 +124,15 @@ def test_approval_requires_exact_ids_and_fresh_separate_review():
     manifest = _minimal_manifest(now)
     approval = _approval(manifest, "b" * 64, now)
 
-    assert (
-        validate_approval(approval, manifest, "b" * 64, now=now + timedelta(minutes=2)) == approval
-    )
+    assert validate_approval(
+        approval, manifest, "b" * 64, now=now + timedelta(minutes=2)
+    ) == approval
 
     approval["approved_customer_ids"] = [str(uuid4())]
     with pytest.raises(CleanupExecutionError, match="exact customer UUIDs"):
-        validate_approval(approval, manifest, "b" * 64, now=now + timedelta(minutes=2))
+        validate_approval(
+            approval, manifest, "b" * 64, now=now + timedelta(minutes=2)
+        )
 
 
 def test_approval_and_cli_selections_are_order_sensitive_exact_repetitions():
@@ -213,21 +217,24 @@ def test_backup_attestation_requires_hashes_and_both_recovery_verifications(
             "verification_reference": "isolated rollback-only cascade validation",
         },
     }
-    attestation["cascade_validation"]["records_temporarily_removed"] = manifest["plan"][
-        "impact_counts"
-    ].get("records_expected_to_be_deleted")
-    attestation["cascade_validation"]["audit_events_preserved_and_detached"] = manifest["plan"][
-        "impact_counts"
-    ].get("audit_events_expected_to_be_preserved_and_detached")
-
-    assert (
-        validate_backup_attestation(attestation, manifest, now=now + timedelta(minutes=2))
-        == attestation
+    attestation["cascade_validation"]["records_temporarily_removed"] = manifest[
+        "plan"
+    ]["impact_counts"].get("records_expected_to_be_deleted")
+    attestation["cascade_validation"][
+        "audit_events_preserved_and_detached"
+    ] = manifest["plan"]["impact_counts"].get(
+        "audit_events_expected_to_be_preserved_and_detached"
     )
+
+    assert validate_backup_attestation(
+        attestation, manifest, now=now + timedelta(minutes=2)
+    ) == attestation
 
     del attestation["credential_backup"]["recovery_verified_at"]
     with pytest.raises(CleanupExecutionError, match="recovery_verified_at"):
-        validate_backup_attestation(attestation, manifest, now=now + timedelta(minutes=2))
+        validate_backup_attestation(
+            attestation, manifest, now=now + timedelta(minutes=2)
+        )
 
 
 def test_review_manifest_rejects_tampering_expiry_and_open_permissions(tmp_path: Path):

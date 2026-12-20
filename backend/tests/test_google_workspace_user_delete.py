@@ -229,11 +229,7 @@ def setup_service(db: Session, responses: list[Any]) -> Setup:
     roles = FakeRoles(lookup)
     factory = FakeFactory(responses)
     updates = GoogleWorkspaceUserUpdateService(
-        db,
-        factory,
-        lookup,
-        SimpleNamespace(),
-        roles,  # type: ignore[arg-type]
+        db, factory, lookup, SimpleNamespace(), roles  # type: ignore[arg-type]
     )
     deleted = GoogleWorkspaceDeletedUsers(db, factory, lookup)  # type: ignore[arg-type]
     service = GoogleWorkspaceUserDeleteService(
@@ -483,7 +479,9 @@ def test_missing_delete_privilege_blocks_before_grant(db_session: Session) -> No
 def test_org_unit_scoped_delete_privilege_is_not_sufficient(db_session: Session) -> None:
     setup = setup_service(db_session, [])
     setup.roles.admin_assignments = (
-        role_assignment(setup.lookup.admin, ("USERS_DELETE", "USERS_RETRIEVE"), scope="ORG_UNIT"),
+        role_assignment(
+            setup.lookup.admin, ("USERS_DELETE", "USERS_RETRIEVE"), scope="ORG_UNIT"
+        ),
     )
 
     with pytest.raises(GoogleWorkspaceError) as raised:
@@ -494,7 +492,9 @@ def test_org_unit_scoped_delete_privilege_is_not_sufficient(db_session: Session)
 
 def test_super_admin_role_satisfies_delete_privileges(db_session: Session) -> None:
     setup = setup_service(db_session, [])
-    setup.roles.admin_assignments = (role_assignment(setup.lookup.admin, (), super_admin=True),)
+    setup.roles.admin_assignments = (
+        role_assignment(setup.lookup.admin, (), super_admin=True),
+    )
 
     assert authorize(setup).typed_confirmation == f"DELETE {TARGET_EMAIL}"
 
@@ -576,13 +576,9 @@ def test_bound_state_change_rejects_before_google_write(db_session: Session, cha
 
     assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_STATE_CHANGED
     assert setup.factory.calls == []
-    assert (
-        db_session.query(GoogleWorkspaceUserUpdateConfirmation)
-        .filter_by(operation="user_delete")
-        .one()
-        .status
-        == "rejected"
-    )
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).filter_by(
+        operation="user_delete"
+    ).one().status == "rejected"
 
 
 def test_expired_confirmation_cannot_execute(db_session: Session) -> None:
@@ -770,14 +766,17 @@ def test_ambiguous_delete_with_user_still_active_closes_as_failed_without_retry(
             data_impact_acknowledged=True,
         )
     assert (
-        again.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_RECONCILIATION_NOT_AVAILABLE
+        again.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_RECONCILIATION_NOT_AVAILABLE
     )
 
 
 def test_ambiguous_delete_with_user_gone_from_both_listings_is_reconciled(
     db_session: Session,
 ) -> None:
-    setup = setup_service(db_session, [TimeoutError("timeout"), {"users": []}, {"users": []}])
+    setup = setup_service(
+        db_session, [TimeoutError("timeout"), {"users": []}, {"users": []}]
+    )
     preview = authorize(setup)
     with pytest.raises(UserDeleteAmbiguousError):
         execute(setup, preview)
@@ -1043,7 +1042,8 @@ def test_delete_request_validation_never_reflects_password(
     marker = "fictional-delete-password-marker"
 
     response = client.post(
-        f"/api/v1/organizations/{organization['id']}/google-workspace/users/delete/reauthenticate",
+        f"/api/v1/organizations/{organization['id']}"
+        "/google-workspace/users/delete/reauthenticate",
         json={"target_google_id": "u", "password": {"nested": marker}},
         headers=auth_headers,
     )

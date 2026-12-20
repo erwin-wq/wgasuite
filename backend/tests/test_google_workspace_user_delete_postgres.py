@@ -28,11 +28,7 @@ def delete_service(db: Session, responses: list[Any]) -> tuple[Any, FakeFactory]
     roles = FakeRoles(lookup)
     factory = FakeFactory(responses)
     updates = GoogleWorkspaceUserUpdateService(
-        db,
-        factory,
-        lookup,
-        SimpleNamespace(),
-        roles,  # type: ignore[arg-type]
+        db, factory, lookup, SimpleNamespace(), roles  # type: ignore[arg-type]
     )
     service = GoogleWorkspaceUserDeleteService(
         db,

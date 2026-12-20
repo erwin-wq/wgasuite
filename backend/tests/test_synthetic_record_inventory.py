@@ -315,7 +315,9 @@ def test_analysis_rejects_cross_tenant_finding_relationship(db_session: Session)
     assert analysis.blocker_counts["cross_tenant_finding_asset_relationship"] == 1
 
 
-@pytest.mark.parametrize("confirmation_kind", ["delegate", "group", "user_status", "user_orgunit"])
+@pytest.mark.parametrize(
+    "confirmation_kind", ["delegate", "group", "user_status", "user_orgunit"]
+)
 def test_analysis_rejects_google_mutation_confirmation_records(
     db_session: Session,
     confirmation_kind: str,
@@ -386,11 +388,17 @@ def test_plan_digest_is_stable_and_database_context_bound(db_session: Session):
     analysis = analyze_synthetic_records(db_session)
     generated_at = datetime(2026, 10, 18, tzinfo=UTC)
 
-    first = build_review_manifest(analysis, TEST_DATABASE_CONTEXT, generated_at=generated_at)
-    second = build_review_manifest(analysis, TEST_DATABASE_CONTEXT, generated_at=generated_at)
+    first = build_review_manifest(
+        analysis, TEST_DATABASE_CONTEXT, generated_at=generated_at
+    )
+    second = build_review_manifest(
+        analysis, TEST_DATABASE_CONTEXT, generated_at=generated_at
+    )
     changed_context = dict(TEST_DATABASE_CONTEXT)
     changed_context["database_oid"] = "99999"
-    different_database = build_review_manifest(analysis, changed_context, generated_at=generated_at)
+    different_database = build_review_manifest(
+        analysis, changed_context, generated_at=generated_at
+    )
 
     assert first["plan_digest"] == second["plan_digest"]
     assert first["plan_digest"] != different_database["plan_digest"]
@@ -418,10 +426,11 @@ def test_private_manifest_is_exact_restricted_and_keeps_audits_outside_delete_se
     assert manifest["required_confirmation"].endswith(manifest["plan_digest"])
     candidate = manifest["plan"]["candidate_sets"][0]
     assert len(candidate["records_expected_to_be_deleted"]["findings"]) == 8
-    assert (
-        len(candidate["records_expected_to_be_preserved"]["audit_events_detached_from_customer"])
-        == 1
-    )
+    assert len(
+        candidate["records_expected_to_be_preserved"][
+            "audit_events_detached_from_customer"
+        ]
+    ) == 1
     assert "audit_events" not in candidate["records_expected_to_be_deleted"]
     assert load_review_manifest(manifest_path, checksum) == manifest
 

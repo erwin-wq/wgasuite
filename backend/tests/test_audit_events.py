@@ -222,7 +222,9 @@ def test_customer_admin_can_read_own_customer_audit_events(
 
     assert response.status_code == 200
     assert response.json()
-    assert all(event["customer_id"] == workspace["customer"]["id"] for event in response.json())
+    assert all(
+        event["customer_id"] == workspace["customer"]["id"] for event in response.json()
+    )
     assert any(event["action"] == "customer.viewed" for event in response.json())
 
 

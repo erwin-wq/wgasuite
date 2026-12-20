@@ -448,10 +448,9 @@ class GoogleWorkspaceUserUndeleteService:
         self._validate_bound_state(confirmation, resolved, session_binding)
         unit = resolved.org_unit
         assert unit is not None
-        if (
-            typed_confirmation.strip().casefold()
-            != self.typed_confirmation(resolved.deleted.primary_email).casefold()
-        ):
+        if typed_confirmation.strip().casefold() != self.typed_confirmation(
+            resolved.deleted.primary_email
+        ).casefold():
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TYPED_CONFIRMATION_INVALID
             )
@@ -634,7 +633,9 @@ class GoogleWorkspaceUserUndeleteService:
             or deleted.restore_window_ends_at is None
             or deleted.within_estimated_restore_window is not True
         ):
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_WINDOW_EXPIRED)
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_WINDOW_EXPIRED
+            )
         self._ensure_address_unused(actor, organization_id, deleted.primary_email)
         unit: OrganizationalUnit | None = None
         if org_unit_id is not None:
@@ -677,7 +678,9 @@ class GoogleWorkspaceUserUndeleteService:
         # An active user (or alias) already answers to the deleted account's last address.
         raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_ADDRESS_CONFLICT)
 
-    def _ensure_no_group_uses_address(self, actor: User, organization_id: UUID, email: str) -> None:
+    def _ensure_no_group_uses_address(
+        self, actor: User, organization_id: UUID, email: str
+    ) -> None:
         """A Google group or group alias on the last address also blocks the restore.
 
         Mirrors the DIR-002.1 group-alias collision check: one read-only ``groups.get`` with the
@@ -811,7 +814,9 @@ class GoogleWorkspaceUserUndeleteService:
             or grant.session_binding_digest != session_binding
         ):
             self._status(confirmation.id, "rejected")
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_STATE_CHANGED)
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_STATE_CHANGED
+            )
 
     def _write(self, actor: User, organization_id: UUID, user_id: str, org_unit_path: str) -> None:
         client: Any | None = None
@@ -821,9 +826,9 @@ class GoogleWorkspaceUserUndeleteService:
                 organization_id=organization_id,
                 scopes=(DIRECTORY_USER_WRITE_SCOPE,),
             )
-            client.users().undelete(userKey=user_id, body={"orgUnitPath": org_unit_path}).execute(
-                num_retries=0
-            )
+            client.users().undelete(
+                userKey=user_id, body={"orgUnitPath": org_unit_path}
+            ).execute(num_retries=0)
         except HttpError as error:
             if error.resp.status == 404:
                 raise GoogleWorkspaceError(
@@ -902,7 +907,9 @@ class GoogleWorkspaceUserUndeleteService:
             or not isinstance(org_unit_id, str)
             or not ORGUNIT_ID_PATTERN.fullmatch(org_unit_id)
         ):
-            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_INPUT_INVALID)
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_INPUT_INVALID
+            )
 
     def _status(self, confirmation_id: UUID, status: str) -> None:
         set_confirmation_status(

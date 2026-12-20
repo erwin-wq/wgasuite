@@ -515,7 +515,8 @@ def test_remove_requires_purpose_bound_reauthentication(db_session: Session) -> 
             **values,
         )
     assert (
-        wrong_password.value.code == GoogleWorkspaceErrorCode.LICENSE_CHANGE_REAUTHENTICATION_FAILED
+        wrong_password.value.code
+        == GoogleWorkspaceErrorCode.LICENSE_CHANGE_REAUTHENTICATION_FAILED
     )
 
     # A grant for another SKU, another session or the reassign purpose is never accepted.
@@ -888,7 +889,9 @@ def test_kernel_rejection_only_applies_to_pending_rows(db_session: Session, stat
     applied = reject_pending_confirmation(
         db_session, GoogleWorkspaceLicenseChangeConfirmation, row.id, "rejected"
     )
-    set_confirmation_status(db_session, GoogleWorkspaceLicenseChangeConfirmation, row.id, "expired")
+    set_confirmation_status(
+        db_session, GoogleWorkspaceLicenseChangeConfirmation, row.id, "expired"
+    )
 
     assert applied is False
     db_session.expire_all()

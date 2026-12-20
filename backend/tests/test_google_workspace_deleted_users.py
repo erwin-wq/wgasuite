@@ -166,7 +166,9 @@ def test_inventory_is_one_read_only_bounded_list_with_restore_window_estimate(
 
 def test_inventory_rejects_cross_customer_record(db_session: Session) -> None:
     connector, actor = create_connector(db_session)
-    inventory, factory = service(db_session, [{"users": [deleted_record(customerId="C-other")]}])
+    inventory, factory = service(
+        db_session, [{"users": [deleted_record(customerId="C-other")]}]
+    )
 
     with pytest.raises(GoogleWorkspaceError) as raised:
         inventory.list_deleted_users(
@@ -445,7 +447,8 @@ def test_deleted_inventory_is_tenant_isolated(
         "app.api.v1.user_lifecycle.GoogleWorkspaceDeletedUsers.from_settings"
     ) as from_settings:
         response = client.post(
-            f"/api/v1/organizations/{other_organization['id']}/google-workspace/users/deleted/list",
+            f"/api/v1/organizations/{other_organization['id']}"
+            "/google-workspace/users/deleted/list",
             json={},
             headers=login_headers(client, admin.email),
         )
