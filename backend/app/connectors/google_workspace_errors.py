@@ -325,6 +325,24 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GROUP_CHANGE_REAUTHENTICATION_REQUIRED = "group_change_reauthentication_required"
     GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE = "group_change_reconciliation_not_available"
     GROUP_CHANGE_RESOLUTION_TOO_EARLY = "group_change_resolution_too_early"
+    USER_SECURITY_WRITE_INPUT_INVALID = "user_security_write_input_invalid"
+    USER_SECURITY_WRITE_ITEM_NOT_FOUND = "user_security_write_item_not_found"
+    USER_SECURITY_WRITE_TARGET_PROTECTED = "user_security_write_target_protected"
+    USER_SECURITY_WRITE_PRIVILEGE_REQUIRED = "user_security_write_privilege_required"
+    USER_SECURITY_WRITE_REJECTED = "user_security_write_rejected"
+    USER_SECURITY_WRITE_UNRESOLVED = "user_security_write_unresolved"
+    USER_SECURITY_WRITE_STATE_CHANGED = "user_security_write_state_changed"
+    USER_SECURITY_WRITE_CONFIRMATION_INVALID = "user_security_write_confirmation_invalid"
+    USER_SECURITY_WRITE_CONFIRMATION_EXPIRED = "user_security_write_confirmation_expired"
+    USER_SECURITY_WRITE_CONFIRMATION_USED = "user_security_write_confirmation_used"
+    USER_SECURITY_WRITE_TYPED_CONFIRMATION_INVALID = (
+        "user_security_write_typed_confirmation_invalid"
+    )
+    USER_SECURITY_WRITE_REAUTHENTICATION_FAILED = "user_security_write_reauthentication_failed"
+    USER_SECURITY_WRITE_REAUTHENTICATION_REQUIRED = "user_security_write_reauthentication_required"
+    USER_SECURITY_WRITE_RECONCILIATION_NOT_AVAILABLE = (
+        "user_security_write_reconciliation_not_available"
+    )
     GOOGLE_SUBJECT_NOT_FOUND = "google_subject_not_found"
     GOOGLE_SUBJECT_MISMATCH = "google_subject_mismatch"
     ORGANIZATION_ACCESS_DENIED = "organization_access_denied"
@@ -1170,6 +1188,55 @@ SAFE_ERROR_MESSAGES = {
     GoogleWorkspaceErrorCode.GROUP_CHANGE_RESOLUTION_TOO_EARLY: (
         "Google can take several minutes to show a new group. Wait at least 10 minutes after "
         "the creation was submitted before closing it as not applied, then try again."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_INPUT_INVALID: (
+        "The connected app or app password identifier is invalid."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_ITEM_NOT_FOUND: (
+        "Google no longer returns this connected app or app password for the user. Nothing "
+        "was sent to Google; refresh the security panel."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_TARGET_PROTECTED: (
+        "This user holds an administrator role. Revoking connected apps or deleting app "
+        "passwords of an administrator account requires the WGASuite platform administrator "
+        "role."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_PRIVILEGE_REQUIRED: (
+        "Revoking connected apps or deleting app passwords requires the delegated "
+        "administrator to hold a customer-wide super administrator role."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_REJECTED: (
+        "Google refused the request. Nothing was retried; review the user's security settings "
+        "in the Admin console."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_UNRESOLVED: (
+        "An earlier change to this connected app or app password has an unresolved outcome. "
+        "Reconcile or resolve it first."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_STATE_CHANGED: (
+        "The user, the connected app or app password, the tenant connection or the session "
+        "changed after the preview. Nothing was sent to Google; review the change again."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_CONFIRMATION_INVALID: (
+        "The user security confirmation is invalid."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_CONFIRMATION_EXPIRED: (
+        "The user security confirmation expired. Review the change again."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_CONFIRMATION_USED: (
+        "The user security confirmation was already used."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_TYPED_CONFIRMATION_INVALID: (
+        "The typed confirmation does not match the required text."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_REAUTHENTICATION_FAILED: (
+        "WGASuite password reauthentication failed."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_REAUTHENTICATION_REQUIRED: (
+        "Recent WGASuite reauthentication for this exact user and change is required."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_RECONCILIATION_NOT_AVAILABLE: (
+        "No unresolved user security change is available for reconciliation."
     ),
     GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED: (
         "The current actor cannot operate this organization's connector."

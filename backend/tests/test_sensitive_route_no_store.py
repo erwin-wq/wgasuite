@@ -22,6 +22,7 @@ from app.api.v1.license_changes import license_changes_router
 from app.api.v1.orgunit_delete import orgunit_delete_router
 from app.api.v1.router import api_router
 from app.api.v1.user_lifecycle import user_lifecycle_router
+from app.api.v1.user_security_writes import user_security_writes_router
 
 SENSITIVE_SUFFIXES = frozenset(
     {"preview", "execute", "reauthenticate", "reconcile", "resolve", "resolve-unknown"}
@@ -45,6 +46,7 @@ def _write_routes() -> list[APIRoute]:
             *license_changes_router.routes,
             *group_changes_router.routes,
             *orgunit_delete_router.routes,
+            *user_security_writes_router.routes,
         ]
         if isinstance(route, APIRoute) and route.methods & WRITE_METHODS
     ]
@@ -142,6 +144,11 @@ def test_sensitive_route_discovery_covers_known_families() -> None:
         f"{prefix}/orgunits/delete/execute",
         f"{prefix}/orgunits/delete/reconcile",
         f"{prefix}/orgunits/delete/resolve-unknown",
+        f"{prefix}/users/security/reauthenticate",
+        f"{prefix}/users/security/preview",
+        f"{prefix}/users/security/execute",
+        f"{prefix}/users/security/reconcile",
+        f"{prefix}/users/security/resolve-unknown",
         "/workspace-tenants/removal-plans/{plan_id}/execute",
     ):
         assert expected in paths

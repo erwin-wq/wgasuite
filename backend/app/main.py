@@ -14,6 +14,7 @@ from app.api.v1.orgunit_occupancy import orgunit_occupancy_router
 from app.api.v1.router import api_router
 from app.api.v1.user_lifecycle import user_lifecycle_router
 from app.api.v1.user_security import user_security_router
+from app.api.v1.user_security_writes import user_security_writes_router
 from app.core.config import get_settings
 
 # Error responses can carry tenant identifiers, correlation IDs or reauthentication state.
@@ -86,6 +87,7 @@ def create_app() -> FastAPI:
     app.include_router(orgunit_occupancy_router, prefix="/api/v1")
     app.include_router(orgunit_delete_router, prefix="/api/v1")
     app.include_router(user_security_router, prefix="/api/v1")
+    app.include_router(user_security_writes_router, prefix="/api/v1")
     return app
 
 
