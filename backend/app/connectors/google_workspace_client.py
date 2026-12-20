@@ -497,6 +497,64 @@ class GoogleWorkspaceClientFactory:
             )
             raise map_google_api_error(error) from None
 
+    def for_user_security_reads(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        scopes: Sequence[str],
+        request_timeout_seconds: float | None = None,
+    ) -> Any:
+        """Build a fresh Directory client for user-security list calls only (DIR-001.4).
+
+        ``admin.directory.user.security`` has no read-only variant, so the returned client could
+        technically revoke tokens, delete app passwords or generate/invalidate backup codes.
+        Callers only issue ``tokens.list``, ``asps.list`` and ``verificationCodes.list``.
+        Customer-administrator access is required (the same role as the user profile), checked
+        before any credential lookup. A future write path needs its own factory method and the
+        mutation-safety kernel.
+        """
+
+        _, connector_config = self._require_tenant_context(
+            actor=actor,
+            organization_id=organization_id,
+            require_admin=True,
+        )
+        credentials, normalized_scopes = self.credential_factory.create_for_user_security(
+            connector_config, scopes
+        )
+        timeout_seconds = self.request_timeout_seconds
+        if request_timeout_seconds is not None:
+            timeout_seconds = max(0.1, min(request_timeout_seconds, timeout_seconds))
+        logger.info(
+            "Creating Directory user-security read client organization_id=%s connector_id=%s "
+            "scopes=%s",
+            organization_id,
+            connector_config.id,
+            list(normalized_scopes),
+        )
+        try:
+            authorized_http = AuthorizedHttp(
+                credentials,
+                http=httplib2.Http(timeout=timeout_seconds),
+            )
+            return self.client_builder(
+                "admin",
+                "directory_v1",
+                http=authorized_http,
+                cache_discovery=False,
+            )
+        except GoogleWorkspaceError:
+            raise
+        except Exception as error:
+            logger.warning(
+                "Directory user-security client creation failed organization_id=%s "
+                "connector_id=%s",
+                organization_id,
+                connector_config.id,
+            )
+            raise map_google_api_error(error) from None
+
     def for_licensing_writes(
         self,
         *,
