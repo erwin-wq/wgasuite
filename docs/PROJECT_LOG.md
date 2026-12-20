@@ -5,6 +5,31 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-20 — DIR-002.3 guarded delete of one Google group
+
+- Added a guarded single-group delete (`groups.delete` by immutable ID) on the DIR-002.2
+  group-change confirmation table (operation `group_delete`, revision `0036_group_delete` only
+  widens two check constraints). Same customer-administrator role as the other group writes;
+  the write reuses `admin.directory.group`, evidence reads use the group read-only and role
+  management read-only scopes. No scope was added or broadened.
+- Evidence is read at check, at preview and again under the `group:<id>` lock right before the
+  write, and is part of the fingerprint: identity and etag, exact paginated direct members
+  (budget 2,000; owners/managers/nested groups counted), aliases (deleted with the group), the
+  DIR-004.6 administrator role assignments held by the group, and parent groups (shown, not
+  blocking). Product rule: a group that holds any administrator role assignment is refused
+  (deleting it would silently revoke admin rights), as are dynamic/special groups, groups with an
+  unresolved WGASuite group change, and any unverifiable evidence.
+- Execution needs a purpose-scoped password reauthentication grant, the typed
+  `DELETE GROUP <address>` and a single-use digest confirmation; one no-retry write. Unknown
+  outcomes reuse the shared reconcile/resolve-unknown endpoints: 404 = deleted; a still-present
+  group stays unknown for 10 minutes (Google eventual consistency) and only then counts as not
+  applied. An executing/unknown deletion keeps the group's address claimed for other workflows
+  until the deletion is observed.
+- Decision: group deletion is presented as not restorable through WGASuite; any Google Admin
+  restore window is not relied on. UI: a "Delete group" danger section after "Edit details" with
+  an evidence list, disabled delete when refused, reauthentication, typed confirmation and the
+  shared unknown-resolution panel. Mock-tested only; no live group delete was performed.
+
 ## 2026-12-20 — DIR-002.2 guarded single-group create and name/description update
 
 - Added guarded creation of one group (`groups.insert`: email, name, description) and guarded

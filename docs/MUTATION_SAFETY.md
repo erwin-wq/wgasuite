@@ -3,7 +3,7 @@
 WGASuite exposes deliberately narrow Google Workspace mutation families: Gmail mailbox delegate
 create/remove, direct Google Group member add/remove and role change, eligible Directory user
 suspend/reactivate, standard-user creation, guarded user-alias add/remove, guarded group-alias
-add/remove, guarded single-group create and name/description update, user Organizational Unit movement, and selected
+add/remove, guarded single-group create, name/description update and delete, user Organizational Unit movement, and selected
 Organizational Unit changes. They retain separate API scopes and operation-specific eligibility
 rules, but share a small safety kernel in `google_workspace_mutation_safety.py`.
 
@@ -117,6 +117,19 @@ Alembic migration is required.
   `groups.patch` with the `admin.directory.group` scope and retries disabled. Reconciliation is
   read-only (create: by address; update: by immutable ID); a conflicting observation stays
   `unknown` until a customer administrator closes it via resolve-unknown.
+
+- Group delete (DIR-002.3) uses the same table with operation `group_delete` and target
+  `group:<id>` (shared with update, so both serialize per group). The preview needs a
+  reauthentication grant bound to the group ID; execution needs the typed acknowledgement
+  `DELETE GROUP <address>`. Evidence (identity/etag, exact direct members within a page budget,
+  aliases, administrator role assignments held by the group, parent groups, special-group and
+  in-flight guards) is read at preview and again under the group lock immediately before the
+  write and is part of the fingerprint; any role assignment or unverifiable evidence refuses.
+  Exactly one `groups.delete(groupKey=<id>)` with retries disabled. Reconciliation observes by
+  immutable ID: absent = deleted; present stays `unknown` within a 10-minute minimum age (Google
+  can still show a just-deleted group) and is concluded as not applied only afterwards. An
+  executing or unknown deletion keeps the group's primary address claimed for all other
+  address-creating workflows. WGASuite cannot restore a deleted group.
 
 - Organizational Unit writes (DIR-003.5 retrofit): OU creation, OU description update and the
   single-user OU move bind their confirmation at preview to the connector ID, its
