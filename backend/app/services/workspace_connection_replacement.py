@@ -1017,7 +1017,6 @@ class WorkspaceConnectionReplacementService:
             GoogleWorkspaceGroupMembershipConfirmation,
             GoogleWorkspaceGroupAliasConfirmation,
             GoogleWorkspaceGroupChangeConfirmation,
-    GoogleWorkspaceGroupChangeConfirmation,
             GoogleWorkspaceLicenseChangeConfirmation,
             GoogleWorkspaceUserStatusConfirmation,
             GoogleWorkspaceUserOrgUnitConfirmation,

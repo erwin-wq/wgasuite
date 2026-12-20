@@ -31,7 +31,7 @@ import secrets
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, NoReturn
 from uuid import UUID
 
@@ -82,7 +82,6 @@ from app.services.google_workspace_mutation_safety import (
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
-    reject_pending_confirmation,
     transition_confirmation_status,
 )
 from app.services.google_workspace_user_lifecycle import (
@@ -127,7 +126,10 @@ CREATE_INELIGIBLE_CODES = frozenset(
         GoogleWorkspaceErrorCode.GROUP_CHANGE_DELETED_CONFLICT,
     }
 )
-Observation = Literal["applied", "not_applied", "conflicting"]
+# ``absent`` is only produced for a create whose address shows no group yet. Google can take
+# minutes to show a new group, so absence alone never concludes a create as failed.
+Observation = Literal["applied", "not_applied", "conflicting", "absent"]
+CREATE_ABSENT_RESOLUTION_MIN_AGE = timedelta(minutes=10)
 
 
 @dataclass(frozen=True)
@@ -300,24 +302,54 @@ def update_target_key(group_google_id: str) -> str:
     return f"group:{group_google_id}"
 
 
-def content_digest(name: str, description: str | None) -> str:
-    return canonical_digest({"name": name, "description": description or None})
+HISTORY_STATUSES = frozenset({"succeeded", "reconciled"})
+
+
+def history_target_key(target_key: str, confirmation_id: UUID) -> str:
+    """Unique key for a retained succeeded/reconciled row (at most 298 characters)."""
+
+    return f"{target_key}#{confirmation_id}"
+
+
+def _comparable_name(value: str | None) -> str:
+    return (value or "").strip()
+
+
+def _comparable_description(value: str | None) -> str | None:
+    # Same normalisation as ``normalize_group_description``: trim and CRLF -> LF. An empty
+    # description and a missing one are the same state.
+    return (value or "").strip().replace("\r\n", "\n") or None
+
+
+def content_digest(name: str | None, description: str | None) -> str:
+    """Digest of a group's name/description after the input normalisation.
+
+    Both the approved values (already normalised by input validation) and every value Google
+    returns go through the same trim/CRLF normalisation, so harmless whitespace normalisation by
+    Google does not turn a verified success into an unknown outcome or a mismatch.
+    """
+
+    return canonical_digest(
+        {"name": _comparable_name(name), "description": _comparable_description(description)}
+    )
 
 
 def group_eligible_domains(inventory: Any) -> list[str]:
-    """Verified primary/secondary domains and verified aliases of verified parent domains."""
+    """Verified primary/secondary domains only.
 
-    verified = {
-        domain.name.casefold()
-        for domain in inventory.domains
-        if domain.kind in {"primary", "secondary"} and domain.verified is True
-    }
-    aliases = {
-        alias.name.casefold()
-        for alias in inventory.aliases
-        if alias.verified is True and alias.parent_domain.casefold() in verified
-    }
-    return sorted(verified | aliases)
+    Domain aliases are deliberately excluded: Google documents that every user and group
+    automatically receives an address on each domain alias, and the Admin console only offers
+    primary and secondary domains for a new group's primary address. WGASuite does not create
+    group primary addresses on alias domains until that is proven against a live tenant.
+    """
+
+    return sorted(
+        {
+            domain.name.casefold()
+            for domain in inventory.domains
+            if domain.kind in {"primary", "secondary"} and domain.verified is True
+        }
+    )
 
 
 class GoogleWorkspaceGroupChangeService:
@@ -461,7 +493,7 @@ class GoogleWorkspaceGroupChangeService:
                 "aliases are added."
             ),
             checks=[
-                "The domain is a verified domain or domain alias of this tenant.",
+                "The domain is a verified primary or secondary domain of this tenant.",
                 "No user, user alias, group or group alias uses the address.",
                 "No recently deleted user reserves the address.",
                 "No pending or unresolved WGASuite change claims the address.",
@@ -489,11 +521,12 @@ class GoogleWorkspaceGroupChangeService:
             "group_create",
             self._create_digest(intent),
         )
+        token_digest = confirmation_token_digest(confirmation_token)
         # Local bindings (tenant, connector id/revision, session, reauthentication grant) are
         # re-validated from the database before any Google client is constructed.
         connector = tenant_connector(self.db, organization_id)
         self._validate_local_bindings(
-            confirmation, organization, connector, session_binding, intent=intent
+            confirmation, organization, connector, session_binding, token_digest, intent=intent
         )
         if typed_confirmation.strip().casefold() != (
             self.create_typed_confirmation(intent.email).casefold()
@@ -503,7 +536,7 @@ class GoogleWorkspaceGroupChangeService:
             )
         _, connector, customer_id = self._context(actor, organization_id)
         if customer_id != confirmation.google_customer_id:
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, token_digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CHANGE_STATE_CHANGED)
         try:
             self._validate_domain(actor, organization_id, intent.email)
@@ -512,13 +545,13 @@ class GoogleWorkspaceGroupChangeService:
             # Only a proven eligibility change consumes the approval. Transient read failures
             # leave it pending so the operator can retry within its lifetime.
             if error.code in CREATE_INELIGIBLE_CODES:
-                self._reject_pending(confirmation.id)
+                self._reject_pending(confirmation.id, token_digest)
             raise
         acquire_mutation_claim_lock(self.db, organization_id, f"address:{intent.email}")
         # Repeat the local binding check under the claim lock, in the consuming transaction.
         self.db.refresh(connector)
         self._validate_local_bindings(
-            confirmation, organization, connector, session_binding, intent=intent
+            confirmation, organization, connector, session_binding, token_digest, intent=intent
         )
         self._consume(confirmation, confirmation_token)
         try:
@@ -620,9 +653,17 @@ class GoogleWorkspaceGroupChangeService:
             "group_update",
             self._update_digest(intent, impact_acknowledged),
         )
+        token_digest = confirmation_token_digest(confirmation_token)
         connector = tenant_connector(self.db, organization_id)
-        self._validate_local_bindings(confirmation, organization, connector, session_binding)
+        self._validate_local_bindings(
+            confirmation, organization, connector, session_binding, token_digest
+        )
         _, connector, customer_id = self._context(actor, organization_id)
+        # Take the group claim first, then re-read the group (etag, name, description) under it
+        # immediately before the write. Any mismatch with the previewed fingerprint refuses the
+        # change. The residual window between this read and groups.patch (Directory patch is
+        # not etag-conditional) is documented in DIR-0022_RECOVERY.md.
+        acquire_mutation_claim_lock(self.db, organization_id, f"group:{intent.group_google_id}")
         try:
             group, etag = self._read_group(
                 actor, organization_id, customer_id, intent.group_google_id
@@ -633,19 +674,20 @@ class GoogleWorkspaceGroupChangeService:
                 GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH,
                 GoogleWorkspaceErrorCode.GOOGLE_GROUP_LOOKUP_MISMATCH,
             }:
-                self._reject_pending(confirmation.id)
+                self._reject_pending(confirmation.id, token_digest)
             raise
         if (
             customer_id != confirmation.google_customer_id
             or group.id != confirmation.group_google_id
             or self._group_fingerprint(group, etag) != confirmation.state_fingerprint
         ):
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, token_digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CHANGE_STATE_CHANGED)
         after_name, after_description, changed = self._diff(group, intent)
-        acquire_mutation_claim_lock(self.db, organization_id, f"group:{group.id}")
         self.db.refresh(connector)
-        self._validate_local_bindings(confirmation, organization, connector, session_binding)
+        self._validate_local_bindings(
+            confirmation, organization, connector, session_binding, token_digest
+        )
         self._consume(confirmation, confirmation_token)
         body: dict[str, str] = {}
         if "name" in changed:
@@ -709,13 +751,17 @@ class GoogleWorkspaceGroupChangeService:
                 )
             except GoogleWorkspaceError as error:
                 if error.retryable or is_ambiguous_mutation_error(error):
+                    # A failed read must not let an earlier, older observation decide.
+                    observed = None
                     continue
                 raise
             if observed[0] == "applied":
                 break
         # A conflicting observation (the address or group shows neither the approved nor the
-        # previous values) needs a person: the bounded reconciliation leaves it unknown.
-        if observed is not None and observed[0] == "conflicting":
+        # previous values) needs a person, and an absent group after a create may simply not be
+        # visible yet: the bounded reconciliation leaves both unknown, so the address claim
+        # stays active. Only resolve-unknown can close an absent create, after a minimum age.
+        if observed is not None and observed[0] in {"conflicting", "absent"}:
             observed = None
         return self._conclude(confirmation, actor, observed, attempts, previous)
 
@@ -755,6 +801,19 @@ class GoogleWorkspaceGroupChangeService:
         self._require_same_connector(confirmation, organization_id)
         previous = "unknown" if confirmation.status == "unknown" else "executing"
         observed = self._observe(actor, organization_id, confirmation)
+        if observed[0] == "absent":
+            # Google can take minutes to show a new group; an absent create may only be closed
+            # as not applied once enough time has passed since the write was submitted.
+            consumed_at = confirmation.consumed_at
+            if (
+                consumed_at is None
+                or aware_utc(datetime.now(UTC)) - aware_utc(consumed_at)
+                < CREATE_ABSENT_RESOLUTION_MIN_AGE
+            ):
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GROUP_CHANGE_RESOLUTION_TOO_EARLY
+                )
+            observed = ("not_applied", None)
         return self._conclude(confirmation, actor, observed, 1, previous)
 
     @staticmethod
@@ -777,7 +836,7 @@ class GoogleWorkspaceGroupChangeService:
                 actor, organization_id, customer_id, confirmation.group_email_key, timeout=timeout
             )
             if group is None:
-                return "not_applied", None
+                return "absent", None
             if group.primary_email.casefold() != confirmation.group_email_key:
                 return "conflicting", group.id
             if content_digest(group.name, group.description) == confirmation.target_state_digest:
@@ -816,14 +875,22 @@ class GoogleWorkspaceGroupChangeService:
             "resolved_by_original_actor": confirmation.actor_user_id == actor.id,
         }
         if observed is None:
+            message = (
+                "The approved group state was not verified. The outcome remains unknown; "
+                "WGASuite does not retry the change. A customer administrator can resolve it "
+                "by its reference after reviewing the group."
+            )
+            if confirmation.operation == "group_create":
+                message = (
+                    "The approved group was not verified; Google can take several minutes to show "
+                    "a new group. The outcome remains unknown and the address stays reserved. "
+                    "Reconcile again later, or resolve it by its reference at least 10 minutes "
+                    "after submission. WGASuite does not retry the creation."
+                )
             return GroupChangeReconciliationResult(
                 status="unknown",
                 group_google_id=confirmation.group_google_id,
-                message=(
-                    "The approved group state was not verified. The outcome remains unknown; "
-                    "WGASuite does not retry the change. A customer administrator can resolve it "
-                    "by its reference after reviewing the group."
-                ),
+                message=message,
                 **base,
             )
         observation, group_google_id = observed
@@ -1196,6 +1263,14 @@ class GoogleWorkspaceGroupChangeService:
             "consumed_at": None,
         }
         try:
+            if existing is not None and existing.status in HISTORY_STATUSES:
+                # A succeeded or reconciled row is evidence of a change that reached Google. It is
+                # never overwritten: it moves to a unique history key and a new row takes the
+                # target. Only pending/failed/rejected/expired rows (no write evidence) are
+                # reused in place. Executing and unknown rows are refused by the callers.
+                existing.target_key = history_target_key(target_key, existing.id)
+                self.db.flush()
+                existing = None
             if existing is None:
                 existing = GoogleWorkspaceGroupChangeConfirmation(
                     organization_id=organization.id, target_key=target_key, **values
@@ -1236,9 +1311,7 @@ class GoogleWorkspaceGroupChangeService:
         if confirmation.status != "pending":
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CHANGE_CONFIRMATION_USED)
         if confirmation_is_expired(confirmation.expires_at):
-            reject_pending_confirmation(
-                self.db, GoogleWorkspaceGroupChangeConfirmation, confirmation.id, "expired"
-            )
+            self._reject_pending(confirmation.id, confirmation_token_digest(token), "expired")
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CHANGE_CONFIRMATION_EXPIRED)
         return confirmation
 
@@ -1248,6 +1321,7 @@ class GoogleWorkspaceGroupChangeService:
         organization: Organization,
         connector: ConnectorConfig,
         session_binding: str,
+        token_digest: str,
         *,
         intent: GroupCreateIntent | None = None,
     ) -> None:
@@ -1281,7 +1355,7 @@ class GoogleWorkspaceGroupChangeService:
             or not secrets.compare_digest(confirmation.session_binding_digest, session_binding)
             or not grant_ok
         ):
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, token_digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CHANGE_STATE_CHANGED)
 
     def _consume(self, confirmation: GoogleWorkspaceGroupChangeConfirmation, token: str) -> None:
@@ -1293,10 +1367,31 @@ class GoogleWorkspaceGroupChangeService:
         ):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CHANGE_CONFIRMATION_USED)
 
-    def _reject_pending(self, confirmation_id: UUID) -> None:
-        reject_pending_confirmation(
-            self.db, GoogleWorkspaceGroupChangeConfirmation, confirmation_id, "rejected"
+    def _reject_pending(
+        self,
+        confirmation_id: UUID,
+        token_digest: str,
+        status: Literal["rejected", "expired"] = "rejected",
+    ) -> None:
+        """Reject the caller's own still-pending confirmation.
+
+        Rows are reused per target, so the update also matches the caller's token digest: a
+        failing execute with an old token can never reject another administrator's newer
+        pending preview on the same row.
+        """
+
+        model = GoogleWorkspaceGroupChangeConfirmation
+        self.db.execute(
+            update(model)
+            .where(
+                model.id == confirmation_id,
+                model.token_digest == token_digest,
+                model.status == "pending",
+            )
+            .values(status=status)
+            .execution_options(synchronize_session=False)
         )
+        self.db.commit()
 
     def _finish_execution(
         self, confirmation_id: UUID, status: str, *, group_google_id: str | None = None

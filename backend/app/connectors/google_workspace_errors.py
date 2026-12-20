@@ -303,6 +303,7 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GROUP_CHANGE_REAUTHENTICATION_FAILED = "group_change_reauthentication_failed"
     GROUP_CHANGE_REAUTHENTICATION_REQUIRED = "group_change_reauthentication_required"
     GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE = "group_change_reconciliation_not_available"
+    GROUP_CHANGE_RESOLUTION_TOO_EARLY = "group_change_resolution_too_early"
     GOOGLE_SUBJECT_NOT_FOUND = "google_subject_not_found"
     GOOGLE_SUBJECT_MISMATCH = "google_subject_mismatch"
     ORGANIZATION_ACCESS_DENIED = "organization_access_denied"
@@ -1042,7 +1043,7 @@ SAFE_ERROR_MESSAGES = {
         "most 4,096 characters without control characters."
     ),
     GoogleWorkspaceErrorCode.GROUP_CHANGE_DOMAIN_INVALID: (
-        "Choose a verified domain or domain alias of this Workspace tenant."
+        "Choose a verified primary or secondary domain of this Workspace tenant."
     ),
     GoogleWorkspaceErrorCode.GROUP_CHANGE_ADDRESS_CONFLICT: (
         "A user, group, alias or pending Workspace change already uses that address."
@@ -1085,6 +1086,10 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE: (
         "No unresolved group change is available for reconciliation."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_RESOLUTION_TOO_EARLY: (
+        "Google can take several minutes to show a new group. Wait at least 10 minutes after "
+        "the creation was submitted before closing it as not applied, then try again."
     ),
     GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED: (
         "The current actor cannot operate this organization's connector."

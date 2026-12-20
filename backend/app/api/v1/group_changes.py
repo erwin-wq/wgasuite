@@ -86,6 +86,7 @@ REJECTION_CODES = frozenset(
         GoogleWorkspaceErrorCode.GROUP_CHANGE_CONFIRMATION_USED,
         GoogleWorkspaceErrorCode.GROUP_CHANGE_TYPED_CONFIRMATION_INVALID,
         GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE,
+        GoogleWorkspaceErrorCode.GROUP_CHANGE_RESOLUTION_TOO_EARLY,
     }
 )
 

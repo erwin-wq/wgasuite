@@ -493,7 +493,6 @@ class WorkspaceTenantLifecycleService:
             GoogleWorkspaceGroupMembershipConfirmation,
             GoogleWorkspaceGroupAliasConfirmation,
             GoogleWorkspaceGroupChangeConfirmation,
-    GoogleWorkspaceGroupChangeConfirmation,
             GoogleWorkspaceLicenseChangeConfirmation,
             GoogleWorkspaceUserStatusConfirmation,
             GoogleWorkspaceUserOrgUnitConfirmation,

@@ -42,7 +42,10 @@ from app.services.google_workspace_group_changes import (
     group_eligible_domains,
 )
 from app.services.google_workspace_groups import GoogleWorkspaceGroupsService
-from app.services.google_workspace_mutation_safety import BoundedReconciliationWindow
+from app.services.google_workspace_mutation_safety import (
+    BoundedReconciliationWindow,
+    confirmation_token_digest,
+)
 from tests.conftest import DEMO_PASSWORD
 from tests.group_alias_claims import group_alias_claim
 from tests.test_customer_data_scoping import add_membership, add_user, login_headers
@@ -253,9 +256,9 @@ def code_of(caught: pytest.ExceptionInfo[GoogleWorkspaceError]) -> GoogleWorkspa
 # Domains and input ---------------------------------------------------------------------------
 
 
-def test_eligible_domains_are_verified_domains_and_verified_aliases_only() -> None:
+def test_eligible_domains_are_verified_primary_and_secondary_domains_only() -> None:
+    # Verified domain aliases are excluded on purpose (see DIR-0022_RECOVERY.md).
     assert group_eligible_domains(FakeDomains().list_inventory()) == [
-        "alias.test",
         "example.test",
         "second.test",
     ]
@@ -266,7 +269,7 @@ def test_eligible_domains_endpoint_service_makes_no_google_request(db_session: S
     result = setup.service.eligible_domains(
         actor=setup.actor, organization_id=setup.organization_id
     )
-    assert result.eligible_domains == ["alias.test", "example.test", "second.test"]
+    assert result.eligible_domains == ["example.test", "second.test"]
     assert setup.factory.calls == []
 
 
@@ -308,19 +311,16 @@ def test_name_limit_and_multiline_description_are_accepted(db_session: Session) 
     assert preview.description == "Line one\nLine two\twith tab"
 
 
-@pytest.mark.parametrize("email", ["x@unverified.test", "x@pending-alias.test", "x@foreign.test"])
+@pytest.mark.parametrize(
+    "email",
+    ["x@unverified.test", "x@pending-alias.test", "x@foreign.test", "Team@Alias.Test"],
+)
 def test_create_refuses_unverified_or_foreign_domains(db_session: Session, email: str) -> None:
     setup = setup_service(db_session)
     with pytest.raises(GoogleWorkspaceError) as caught:
         preview_create(setup, create_values(email=email))
     assert code_of(caught) == GoogleWorkspaceErrorCode.GROUP_CHANGE_DOMAIN_INVALID
     assert setup.factory.calls == []
-
-
-def test_create_on_verified_domain_alias_is_allowed(db_session: Session) -> None:
-    setup = setup_service(db_session, ADDRESS_FREE)
-    preview = preview_create(setup, create_values(email="Team@Alias.Test"))
-    assert preview.email == "team@alias.test"
 
 
 # Reauthentication ------------------------------------------------------------------------------
@@ -690,9 +690,13 @@ def ambiguous_create(setup: Setup, failure: Any = None) -> Any:
 TIMEOUT = GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_TIMEOUT, retryable=True)
 
 
-def test_ambiguous_insert_reconciles_absent_as_not_applied(db_session: Session) -> None:
+def test_absent_group_after_ambiguous_insert_stays_unknown_and_keeps_the_claim(
+    db_session: Session,
+) -> None:
+    # Google can take minutes to show a new group: absence never concludes a create.
     setup = setup_service(
-        db_session, [*ADDRESS_FREE, *ADDRESS_FREE, TIMEOUT, not_found(), not_found()]
+        db_session,
+        [*ADDRESS_FREE, *ADDRESS_FREE, TIMEOUT, not_found(), not_found(), not_found()],
     )
     preview = ambiguous_create(setup)
     result = setup.service.reconcile(
@@ -700,9 +704,64 @@ def test_ambiguous_insert_reconciles_absent_as_not_applied(db_session: Session) 
         organization_id=setup.organization_id,
         confirmation_token=preview.confirmation_token,
     )
-    assert result.status == "observed_not_applied"
-    assert confirmation(db_session).status == "failed"
+    assert result.status == "unknown"
+    assert "several minutes" in result.message
+    assert confirmation(db_session).status == "unknown"
+    assert group_creation_claim_exists(
+        db_session, organization_id=setup.organization_id, address=NEW_EMAIL
+    )
+
+    # Resolve-unknown refuses to close an absent create too early.
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        setup.service.resolve_unknown(
+            actor=setup.actor,
+            organization_id=setup.organization_id,
+            correlation_id=confirmation(db_session).id,
+            typed_acknowledgement="RESOLVE UNKNOWN",
+        )
+    assert code_of(caught) == GoogleWorkspaceErrorCode.GROUP_CHANGE_RESOLUTION_TOO_EARLY
+    assert confirmation(db_session).status == "unknown"
     assert len(writes(setup.factory)) == 1
+
+
+def test_absent_create_can_be_resolved_as_not_applied_after_the_minimum_age(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session, [*ADDRESS_FREE, *ADDRESS_FREE, TIMEOUT, not_found()])
+    ambiguous_create(setup)
+    row = confirmation(db_session)
+    row.consumed_at = datetime.now(UTC) - timedelta(minutes=11)
+    db_session.commit()
+    resolved = setup.service.resolve_unknown(
+        actor=setup.actor,
+        organization_id=setup.organization_id,
+        correlation_id=row.id,
+        typed_acknowledgement="RESOLVE UNKNOWN",
+    )
+    assert resolved.status == "observed_not_applied"
+    assert confirmation(db_session).status == "failed"
+    assert not group_creation_claim_exists(
+        db_session, organization_id=setup.organization_id, address=NEW_EMAIL
+    )
+    assert len(writes(setup.factory)) == 1
+
+
+def test_failed_reconcile_read_discards_an_earlier_observation(db_session: Session) -> None:
+    # Attempt 1 sees the previous state; attempt 2 fails. The stale first read must not conclude
+    # the update as not applied.
+    setup = setup_service(
+        db_session, [*read_existing(), *read_existing(), TIMEOUT, *read_existing(), TIMEOUT]
+    )
+    preview = preview_update(setup)
+    with pytest.raises(GroupChangeAmbiguousError):
+        execute_update(setup, preview)
+    result = setup.service.reconcile(
+        actor=setup.actor,
+        organization_id=setup.organization_id,
+        confirmation_token=preview.confirmation_token,
+    )
+    assert result.status == "unknown"
+    assert confirmation(db_session).status == "unknown"
 
 
 def test_ambiguous_insert_reconciles_matching_group_as_applied(db_session: Session) -> None:
@@ -1028,7 +1087,7 @@ def test_api_create_flow_is_no_store_and_audits_without_names_or_secrets(
     for response in (domains, reauth, preview, executed):
         assert response.status_code == 200, response.text
         assert response.headers["cache-control"] == "no-store, max-age=0"
-    assert domains.json() == {"eligible_domains": ["alias.test", "example.test", "second.test"]}
+    assert domains.json() == {"eligible_domains": ["example.test", "second.test"]}
     assert executed.json()["outcome"] == "created"
     assert len(writes(factory)) == 1
     events = db_session.scalars(
@@ -1190,3 +1249,127 @@ def test_tenant_removal_and_replacement_know_the_group_change_table() -> None:
             "google_workspace_group_change_confirmations"
             in workspace_tenant_removal.KNOWN_REMOVAL_FK_TABLES[parent]
         )
+
+
+# Review hardening ------------------------------------------------------------------------------
+
+
+def test_failing_execute_never_rejects_a_newer_preview_on_the_reused_row(
+    db_session: Session,
+) -> None:
+    # Another administrator re-previews the same group (the row is reused with a new token)
+    # while an older execute is running; the older execute's rejection must not touch it.
+    setup = setup_service(db_session, [*read_existing(), *read_existing(etag='"etag-changed"')])
+    preview = preview_update(setup)
+    original_read = setup.service._read_group
+
+    def read_then_repreview(*args: Any, **kwargs: Any) -> Any:
+        result = original_read(*args, **kwargs)
+        row = confirmation(db_session)
+        row.token_digest = confirmation_token_digest("newer-preview-token")
+        db_session.commit()
+        return result
+
+    with patch.object(setup.service, "_read_group", side_effect=read_then_repreview):
+        with pytest.raises(GoogleWorkspaceError) as caught:
+            execute_update(setup, preview)
+    assert code_of(caught) == GoogleWorkspaceErrorCode.GROUP_CHANGE_STATE_CHANGED
+    row = confirmation(db_session)
+    assert row.status == "pending"
+    assert row.token_digest == confirmation_token_digest("newer-preview-token")
+    assert writes(setup.factory) == []
+
+
+def test_reject_pending_requires_the_callers_token(db_session: Session) -> None:
+    setup = setup_service(db_session, read_existing())
+    preview = preview_update(setup)
+    row_id = confirmation(db_session).id
+    setup.service._reject_pending(row_id, confirmation_token_digest("someone-else"))
+    assert confirmation(db_session).status == "pending"
+    setup.service._reject_pending(row_id, confirmation_token_digest(preview.confirmation_token))
+    assert confirmation(db_session).status == "rejected"
+
+
+def test_succeeded_rows_are_kept_as_history_when_the_target_is_reused(
+    db_session: Session,
+) -> None:
+    setup = setup_service(
+        db_session,
+        [
+            *read_existing(),
+            *read_existing(),
+            existing_group(name="Team renamed", etag='"etag-2"'),
+            *read_existing(name="Team renamed", etag='"etag-2"'),
+        ],
+    )
+    first = preview_update(setup)
+    execute_update(setup, first)
+    second = preview_update(setup, update_values(name="Team renamed again"))
+    rows = db_session.scalars(select(GoogleWorkspaceGroupChangeConfirmation)).all()
+    assert len(rows) == 2
+    history = next(row for row in rows if row.status == "succeeded")
+    current = next(row for row in rows if row.status == "pending")
+    assert history.target_key == f"group:{EXISTING_ID}#{history.id}"
+    assert current.target_key == f"group:{EXISTING_ID}"
+    assert current.token_digest == confirmation_token_digest(second.confirmation_token)
+    assert history.requested_changes_digest != current.requested_changes_digest
+
+
+def test_succeeded_create_is_kept_when_the_address_is_free_again(db_session: Session) -> None:
+    setup = setup_service(
+        db_session, [*ADDRESS_FREE, *ADDRESS_FREE, created_group(), *ADDRESS_FREE]
+    )
+    execute_create(setup, preview_create(setup))
+    # The group was later deleted in Google Admin; a new creation keeps the old evidence row.
+    preview_create(setup)
+    rows = db_session.scalars(select(GoogleWorkspaceGroupChangeConfirmation)).all()
+    assert sorted(row.status for row in rows) == ["pending", "succeeded"]
+    history = next(row for row in rows if row.status == "succeeded")
+    assert history.target_key == f"email:{NEW_EMAIL}#{history.id}"
+    assert history.group_google_id == GROUP_ID
+
+
+def test_harmless_whitespace_normalisation_by_google_is_still_verified(
+    db_session: Session,
+) -> None:
+    setup = setup_service(
+        db_session,
+        [
+            *ADDRESS_FREE,
+            *ADDRESS_FREE,
+            created_group(name=f" {NEW_NAME} ", description=f"{NEW_DESCRIPTION}\r\n"),
+        ],
+    )
+    result = execute_create(setup, preview_create(setup))
+    assert result.outcome == "created"
+    assert confirmation(db_session).status == "succeeded"
+
+
+def test_update_rereads_the_group_under_the_claim_lock_before_patching(
+    db_session: Session,
+) -> None:
+    setup = setup_service(
+        db_session,
+        [*read_existing(), *read_existing(), existing_group(name="Team renamed", etag='"e2"')],
+    )
+    preview = preview_update(setup)
+    events: list[str] = []
+    original_read = setup.service._read_group
+
+    def record_read(*args: Any, **kwargs: Any) -> Any:
+        events.append("read")
+        return original_read(*args, **kwargs)
+
+    def record_lock(_db: Any, _organization_id: Any, claim: str) -> None:
+        events.append(f"lock:{claim}")
+
+    with (
+        patch.object(setup.service, "_read_group", side_effect=record_read),
+        patch(
+            "app.services.google_workspace_group_changes.acquire_mutation_claim_lock",
+            side_effect=record_lock,
+        ),
+    ):
+        execute_update(setup, preview)
+    assert events == [f"lock:group:{EXISTING_ID}", "read"]
+    assert [call["method"] for call in writes(setup.factory)] == ["groups.patch"]
