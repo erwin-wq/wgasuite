@@ -638,7 +638,7 @@ export async function installApiHarness(
       });
     }
     if (path.endsWith("/google-workspace/groups/changes/domains") && method === "GET") {
-      return respond({ eligible_domains: ["alias.northstar.example.invalid", "northstar.example.invalid"] });
+      return respond({ eligible_domains: ["northstar.example.invalid", "research.example.invalid"] });
     }
     if (path.endsWith("/google-workspace/groups/create/reauthenticate") && method === "POST") {
       const payload = request.postDataJSON() ?? {};
@@ -663,7 +663,7 @@ export async function installApiHarness(
         expires_at: "2099-11-21T08:05:00Z",
         effect: "Google creates one new, empty group with this address, name and description.",
         checks: [
-          "The domain is a verified domain or domain alias of this tenant.",
+          "The domain is a verified primary or secondary domain of this tenant.",
           "No user, user alias, group or group alias uses the address."
         ]
       });

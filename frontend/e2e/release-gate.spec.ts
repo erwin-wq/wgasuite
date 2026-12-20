@@ -975,9 +975,9 @@ test("group creation is accessible, reauthenticated and typed-confirmed before o
   await page.goto("/directory/groups");
   await page.getByRole("button", { name: "Create group" }).click();
   const dialog = page.getByRole("dialog", { name: "Create group" });
-  await expect(dialog.getByLabel(/Verified domain or domain alias/)).toBeEnabled();
+  await expect(dialog.getByLabel(/Verified domain/)).toBeEnabled();
   await dialog.getByLabel(/Group address/).fill("projects");
-  await dialog.getByLabel(/Verified domain or domain alias/).selectOption("alias.northstar.example.invalid");
+  await dialog.getByLabel(/Verified domain/).selectOption("research.example.invalid");
   await dialog.getByLabel(/Group name/).fill("Projects");
   await dialog.getByLabel(/Description/).fill("Fictional project group");
   await dialog.getByLabel(/Your WGASuite password/).fill("fictional-password");
@@ -987,7 +987,7 @@ test("group creation is accessible, reauthenticated and typed-confirmed before o
     .analyze();
   expect(accessibility.violations).toEqual([]);
   await dialog.getByRole("button", { name: "Review creation" }).click();
-  await expect(dialog.getByText("projects@alias.northstar.example.invalid", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("projects@research.example.invalid", { exact: true })).toBeVisible();
   const confirm = dialog.getByRole("button", { name: "Create one group" });
   await expect(confirm).toBeDisabled();
   accessibility = await new AxeBuilder({ page })
@@ -995,7 +995,7 @@ test("group creation is accessible, reauthenticated and typed-confirmed before o
     .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
     .analyze();
   expect(accessibility.violations).toEqual([]);
-  await dialog.getByLabel(/Type CREATE GROUP/).fill("CREATE GROUP projects@alias.northstar.example.invalid");
+  await dialog.getByLabel(/Type CREATE GROUP/).fill("CREATE GROUP projects@research.example.invalid");
   await confirm.dblclick();
   await expect(page.getByText("The group was created. It has no members yet.")).toBeVisible();
   expect(api.calls.filter(({ path }) => path.endsWith("/google-workspace/groups/create/execute")).length).toBe(1);

@@ -20,6 +20,7 @@ import type {
 } from "../../types";
 import { GroupCreate } from "./GroupCreate";
 import { GroupDetailsEdit } from "./GroupDetailsEdit";
+import { groupChangeError } from "./groupChangeErrors";
 
 vi.mock("../../api/client", async (loadOriginal) => {
   const original = await loadOriginal<typeof import("../../api/client")>();
@@ -50,10 +51,10 @@ const group: GoogleWorkspaceGroup = {
 
 const createPreview: GoogleWorkspaceGroupCreatePreview = {
   operation: "group_create",
-  email: "projects@alias.test",
+  email: "projects@example.test",
   name: "Projects",
   description: "Synthetic group",
-  typed_confirmation: "CREATE GROUP projects@alias.test",
+  typed_confirmation: "CREATE GROUP projects@example.test",
   confirmation_token: "fictional-group-create-token",
   expires_at: "2099-01-01T00:00:00Z",
   effect: "Google creates one new, empty group.",
@@ -82,7 +83,7 @@ function unknownResult(
     operation,
     status,
     group_google_id: null,
-    primary_email: "projects@alias.test",
+    primary_email: "projects@example.test",
     attempts: 2,
     correlation_id: "11111111-2222-4333-8444-555555555555",
     previous_status: "unknown",
@@ -93,10 +94,10 @@ function unknownResult(
 
 async function fillCreateForm() {
   vi.mocked(getGoogleWorkspaceGroupChangeDomains).mockResolvedValue({
-    eligible_domains: ["alias.test", "example.test"]
+    eligible_domains: ["example.test", "second.test"]
   });
   fireEvent.click(screen.getByRole("button", { name: "Create group" }));
-  await waitFor(() => expect(screen.getByLabelText(/Verified domain or domain alias/)).toBeEnabled());
+  await waitFor(() => expect(screen.getByLabelText(/Verified domain/)).toBeEnabled());
   fireEvent.change(screen.getByLabelText(/Group address/), { target: { value: "Projects" } });
   fireEvent.change(screen.getByLabelText(/Group name/), { target: { value: " Projects " } });
   fireEvent.change(screen.getByLabelText(/Description/), { target: { value: "Synthetic group" } });
@@ -120,7 +121,7 @@ describe("GroupCreate", () => {
     vi.mocked(executeGoogleWorkspaceGroupCreate).mockResolvedValue({
       operation: "group_create",
       group_google_id: "group-new",
-      primary_email: "projects@alias.test",
+      primary_email: "projects@example.test",
       name: "Projects",
       description: "Synthetic group",
       outcome: "created",
@@ -133,37 +134,37 @@ describe("GroupCreate", () => {
 
     expect(await screen.findByText(/Google creates one new, empty group/)).toBeVisible();
     expect(reauthenticateGoogleWorkspaceGroupCreate).toHaveBeenCalledWith("org-1", {
-      email: "projects@alias.test",
+      email: "projects@example.test",
       name: "Projects",
       description: "Synthetic group",
       password: "fictional-password"
     });
     expect(previewGoogleWorkspaceGroupCreate).toHaveBeenCalledWith("org-1", {
-      email: "projects@alias.test",
+      email: "projects@example.test",
       name: "Projects",
       description: "Synthetic group",
       reauthentication_token: "fictional-reauth-token"
     });
     const confirm = screen.getByRole("button", { name: "Create one group" });
     expect(confirm).toBeDisabled();
-    const typed = screen.getByLabelText(/Type CREATE GROUP projects@alias\.test/);
-    fireEvent.change(typed, { target: { value: "projects@alias.test" } });
+    const typed = screen.getByLabelText(/Type CREATE GROUP projects@example\.test/);
+    fireEvent.change(typed, { target: { value: "projects@example.test" } });
     expect(confirm).toBeDisabled();
-    fireEvent.change(typed, { target: { value: "CREATE GROUP projects@alias.test" } });
+    fireEvent.change(typed, { target: { value: "CREATE GROUP projects@example.test" } });
     fireEvent.click(confirm);
     fireEvent.click(confirm);
 
     expect(await screen.findByText("The group was created.")).toBeVisible();
     expect(executeGoogleWorkspaceGroupCreate).toHaveBeenCalledTimes(1);
     expect(executeGoogleWorkspaceGroupCreate).toHaveBeenCalledWith("org-1", {
-      email: "projects@alias.test",
+      email: "projects@example.test",
       name: "Projects",
       description: "Synthetic group",
       confirmation_token: "fictional-group-create-token",
-      typed_confirmation: "CREATE GROUP projects@alias.test"
+      typed_confirmation: "CREATE GROUP projects@example.test"
     });
-    fireEvent.click(screen.getByRole("button", { name: "Open projects@alias.test" }));
-    expect(onOpenGroup).toHaveBeenCalledWith("projects@alias.test");
+    fireEvent.click(screen.getByRole("button", { name: "Open projects@example.test" }));
+    expect(onOpenGroup).toHaveBeenCalledWith("projects@example.test");
   });
 
   it("rejects an invalid local part before any request", async () => {
@@ -207,7 +208,7 @@ describe("GroupCreate", () => {
     await fillCreateForm();
     fireEvent.click(screen.getByRole("button", { name: "Review creation" }));
     fireEvent.change(await screen.findByLabelText(/Type CREATE GROUP/), {
-      target: { value: "CREATE GROUP projects@alias.test" }
+      target: { value: "CREATE GROUP projects@example.test" }
     });
     fireEvent.click(screen.getByRole("button", { name: "Create one group" }));
 
@@ -322,5 +323,13 @@ describe("GroupDetailsEdit", () => {
     render(<GroupDetailsEdit organizationId="org-1" group={group} canMutate={false} onUpdated={vi.fn()} />);
     expect(screen.queryByRole("button", { name: "Edit details" })).not.toBeInTheDocument();
     expect(screen.getByText(/Only customer administrators can change group details/)).toBeVisible();
+  });
+});
+
+describe("groupChangeError", () => {
+  it("explains that an absent new group cannot be closed too early", () => {
+    const message = groupChangeError(new ApiError("Too early.", 409, "group_change_resolution_too_early"));
+    expect(message).toMatch(/at least 10 minutes/);
+    expect(message).toMatch(/address stays reserved/);
   });
 });

@@ -24,6 +24,9 @@ export function groupChangeError(error: unknown): string {
   if (error.code === "group_change_unresolved" || error.code === "group_change_confirmation_used") {
     return `${error.message} If an earlier change was reported as unknown, resolve it with its reference first.`;
   }
+  if (error.code === "group_change_resolution_too_early") {
+    return "Google can take several minutes to show a new group. Wait at least 10 minutes after the creation was submitted, then resolve it again. The address stays reserved until then.";
+  }
   if (error.code === "missing_scope_or_permission") {
     return "Authorize the Directory group scope and verify the delegated administrator's Groups privilege.";
   }

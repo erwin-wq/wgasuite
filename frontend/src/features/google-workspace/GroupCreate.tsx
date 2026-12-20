@@ -301,7 +301,7 @@ export function GroupCreate({ organizationId, canMutate, onOpenGroup }: GroupCre
                 error={localPart.trim() && !localValid ? "Use letters, digits, dashes, underscores, apostrophes and single periods." : undefined}
               />
               <Select
-                label="Verified domain or domain alias"
+                label="Verified domain"
                 required
                 value={domain}
                 disabled={domainsLoading}
