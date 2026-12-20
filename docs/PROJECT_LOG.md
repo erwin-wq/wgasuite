@@ -5,6 +5,27 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-20 — DIR-001.4 read-only user security panel
+
+- Added an on-demand **Security** section to the exact user detail: 2-Step Verification
+  enrollment/enforcement, connected OAuth apps (name, client ID, type, expandable scopes), app
+  passwords (name, created, last used) and the number of available backup verification codes.
+  New endpoint `POST .../google-workspace/users/security` (customer administrator, same as the
+  user profile; `no-store`).
+- 2SV comes from the existing read-only `users.get` (field allowlist extended with
+  `isEnrolledIn2Sv,isEnforcedIn2Sv`), which also verifies immutable ID and customer. Tokens, ASPs
+  and backup codes need `admin.directory.user.security`; Google has no read-only variant, so it is
+  isolated in its own scope set and a customer-admin-gated `for_user_security_reads` factory, and
+  only `tokens.list`, `asps.list` and `verificationCodes.list` are called (one Directory batch,
+  `num_retries=0`, explicit field masks). Dynamic and static tests guard against any write method.
+- Decision: backup codes are secrets. They are requested with `fields=items(kind)` so Google does
+  not send the values, and only counted; values are never returned, logged or audited (tested).
+- Each section fails independently: a missing DWD grant, permission error, rate limit or malformed
+  response shows "unavailable" with a reason instead of failing the panel. Audit metadata carries
+  counts and section states only. Mock-tested (backend, vitest, Playwright/axe); no live read yet.
+- Out of scope (follow-ups): revoke token, delete ASP, generate/invalidate backup codes, sign-out
+  and turning off 2SV.
+
 ## 2026-12-19 — LIC-001.2 guarded single-user license assign, reassign and remove
 
 - Added guarded assign (`licenseAssignments.insert`), reassign within one product (`patch` with the
