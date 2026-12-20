@@ -1000,6 +1000,56 @@ export interface GoogleWorkspaceUserLicenseInventory {
   read_only: true;
 }
 
+export type GoogleWorkspaceUserSecuritySectionStatus = "ok" | "unavailable";
+export type GoogleWorkspaceUserSecurityUnavailableReason =
+  | "scope_missing"
+  | "forbidden"
+  | "rate_limited"
+  | "temporarily_unavailable"
+  | "invalid_response"
+  | "error";
+
+export interface GoogleWorkspaceUserSecuritySection {
+  status: GoogleWorkspaceUserSecuritySectionStatus;
+  reason: GoogleWorkspaceUserSecurityUnavailableReason | null;
+}
+
+export interface GoogleWorkspaceOAuthToken {
+  client_id: string;
+  display_text: string | null;
+  anonymous: boolean;
+  native_app: boolean;
+  scopes: string[];
+}
+
+export interface GoogleWorkspaceAppPassword {
+  code_id: number;
+  name: string | null;
+  creation_time: string | null;
+  last_time_used: string | null;
+}
+
+/** DIR-001.4 read-only security overview. Backup code values are never part of it. */
+export interface GoogleWorkspaceUserSecurity {
+  user: { id: string; primary_email: string; display_name: string | null };
+  two_step_verification: GoogleWorkspaceUserSecuritySection & {
+    enrolled: boolean | null;
+    enforced: boolean | null;
+  };
+  oauth_tokens: GoogleWorkspaceUserSecuritySection & {
+    items: GoogleWorkspaceOAuthToken[];
+    truncated: boolean;
+  };
+  app_passwords: GoogleWorkspaceUserSecuritySection & {
+    items: GoogleWorkspaceAppPassword[];
+    truncated: boolean;
+  };
+  backup_codes: GoogleWorkspaceUserSecuritySection & { available_count: number | null };
+  required_scope: string;
+  google_request_count: number;
+  read_only: true;
+}
+
 export interface GoogleWorkspaceDomainDetail {
   domain: GoogleWorkspaceDomain;
   aliases: GoogleWorkspaceDomainAlias[];

@@ -24,7 +24,7 @@ USER_LOOKUP_FIELDS = (
     "id,primaryEmail,customerId,name(fullName,givenName,familyName,displayName),"
     "aliases,nonEditableAliases,suspended,archived,"
     "orgUnitPath,isMailboxSetup,isAdmin,isDelegatedAdmin,isGuestUser,creationTime,lastLoginTime,"
-    "suspensionReason,deletionTime,changePasswordAtNextLogin,"
+    "suspensionReason,deletionTime,changePasswordAtNextLogin,isEnrolledIn2Sv,isEnforcedIn2Sv,"
     "organizations(primary,name,department,title,location),"
     "relations(type,value),phones(type,value,primary),emails(type,address,primary)"
 )
@@ -91,6 +91,11 @@ class GoogleWorkspaceUserLookupResult:
     suspension_reason: str | None = None
     deletion_time: datetime | None = None
     is_guest_user: bool | None = None
+    # 2-Step Verification state (DIR-001.4 security panel). Google omits false-valued booleans
+    # from partial responses, so an absent value of these explicitly requested fields is false;
+    # an explicit malformed value stays unknown (None).
+    is_enrolled_in_2sv: bool | None = None
+    is_enforced_in_2sv: bool | None = None
     # Internal mutation services construct this shared identity result without profile data.
     # The exact-lookup service always supplies it and the public response schema requires it.
     profile: GoogleWorkspaceUserProfile | None = None
@@ -261,6 +266,8 @@ class GoogleWorkspaceUserLookup:
         is_admin = response.get("isAdmin")
         is_delegated_admin = response.get("isDelegatedAdmin")
         is_guest_user = response.get("isGuestUser", False)
+        enrolled_2sv = response.get("isEnrolledIn2Sv", False)
+        enforced_2sv = response.get("isEnforcedIn2Sv", False)
         profile = GoogleWorkspaceUserLookup._profile(response)
         return GoogleWorkspaceUserLookupResult(
             id=google_user_id,
@@ -283,6 +290,8 @@ class GoogleWorkspaceUserLookup:
             # default false; an explicit malformed/null value remains unknown and fails closed
             # in mutation eligibility checks.
             is_guest_user=(is_guest_user if isinstance(is_guest_user, bool) else None),
+            is_enrolled_in_2sv=enrolled_2sv if isinstance(enrolled_2sv, bool) else None,
+            is_enforced_in_2sv=enforced_2sv if isinstance(enforced_2sv, bool) else None,
             creation_time=GoogleWorkspaceUserLookup._optional_datetime(
                 response.get("creationTime")
             ),
