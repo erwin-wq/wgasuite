@@ -58,7 +58,12 @@ from app.models import (
 )
 from app.services.google_workspace_licensing import (
     CATALOGUE_BY_PRODUCT_ID,
+    UNCHECKED_OUTCOME,
+    GoogleWorkspaceLicensing,
+    LicenseGetOutcome,
+    LicenseLookupBudget,
     LicenseProduct,
+    run_license_get_batches,
 )
 from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
@@ -935,22 +940,46 @@ class GoogleWorkspaceLicenseChangeService:
     def _read_product_state(
         self, actor: User, organization_id: UUID, product: LicenseProduct, primary_email: str
     ) -> tuple[str, ...]:
-        """Return the catalogued SKUs of one product the user holds; fail closed when partial."""
+        """Return the catalogued SKUs of one product the user holds; fail closed when partial.
+
+        All catalogued SKUs of the product are read with the LIC-001.1 batch helper (one
+        License Manager batch round trip instead of one ``get`` per SKU) and classified
+        identically: 404 or a 400 on a later SKU is "not held"; a 400/403 on the first SKU means
+        the tenant lacks the product; a 403, rate limit, 5xx or timeout on a later SKU, a budget
+        or deadline overrun, or a missing batch item is incomplete evidence. Writes never proceed
+        on incomplete evidence: preview and execute refuse with ``license_state_incomplete``.
+        """
 
         client: Any | None = None
         held: list[str] = []
-        deadline = self.monotonic() + STATE_READ_MAX_SECONDS
+        outcomes: dict[tuple[int, int], LicenseGetOutcome] = {}
+        keys = [(0, index) for index in range(len(product.skus))]
+        budget = LicenseLookupBudget(
+            deadline=self.monotonic() + STATE_READ_MAX_SECONDS, remaining_requests=len(keys)
+        )
         try:
             client = self._read_client(actor, organization_id, STATE_READ_TIMEOUT_SECONDS)
-            for index, sku in enumerate(product.skus):
-                if self.monotonic() >= deadline:
-                    raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_STATE_INCOMPLETE)
-                if self._holds(
-                    client, product, sku.sku_id, primary_email, first_sku=index == 0
-                ):
-                    held.append(sku.sku_id)
+            run_license_get_batches(
+                client, (product,), keys, primary_email, budget, outcomes, monotonic=self.monotonic
+            )
+        except GoogleWorkspaceError as error:
+            raise _licensing_error(error) from None
+        except Exception as error:
+            raise _licensing_error(map_google_api_error(error)) from None
         finally:
             _close(client, organization_id)
+        if outcomes.get((0, 0), UNCHECKED_OUTCOME).state == "unavailable":
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_PRODUCT_NOT_AVAILABLE)
+        for key, sku in zip(keys, product.skus, strict=True):
+            outcome = outcomes.get(key, UNCHECKED_OUTCOME)
+            if outcome.state in {"unchecked", "unavailable"}:
+                # Never read missing evidence as "not held".
+                raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_STATE_INCOMPLETE)
+            if outcome.state == "assigned":
+                GoogleWorkspaceLicensing._verify_assignment(
+                    outcome.response, product, sku, primary_email
+                )
+                held.append(sku.sku_id)
         return tuple(sorted(held))
 
     def _holds(
