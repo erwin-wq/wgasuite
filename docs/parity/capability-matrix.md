@@ -16,8 +16,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Status | Count |
 |---|---:|
-| implemented | 22 |
-| missing | 658 |
+| implemented | 24 |
+| missing | 656 |
 | partial | 5 |
 | verified | 24 |
 
@@ -25,8 +25,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Parity | Count |
 |---|---:|
-| missing | 658 |
-| partial | 51 |
+| missing | 656 |
+| partial | 53 |
 
 ### Access classification
 
@@ -427,7 +427,7 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | `directory.aliases.list` | directory | `list` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.aliases.remove` | directory | `remove` | destructive | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.aliases.update` | directory | `update` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
-| `directory.asps.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.asps.delete` | directory | `delete` | destructive | direct | implemented | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.asps.get` | directory | `get` | read | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.asps.list` | directory | `list` | read | unknown | implemented | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.businessprofileaccounts.list` | directory | `list` | read | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |
@@ -530,7 +530,7 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | `directory.suspended.check` | directory | `check` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.tokens.get` | directory | `get` | read | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.tokens.list` | directory | `list` | read | unknown | implemented | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
-| `directory.tokens.remove` | directory | `remove` | destructive | direct | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.tokens.remove` | directory | `remove` | destructive | direct | implemented | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.usercountsbyorgunit.list` | directory | `list` | read | composed | implemented | partial | [DIR-003](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820346308737) |
 | `directory.userinvitation.cancel` | directory | `cancel` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.userinvitation.get` | directory | `get` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |

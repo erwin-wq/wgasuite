@@ -5,6 +5,32 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-20 — DIR-001.5 guarded revoke of one connected app and delete of one app password
+
+- Added two guarded single-item user-security writes for one verified user (immutable ID):
+  revoke one connected OAuth app (`tokens.delete(userKey, clientId)`) and delete one app-specific
+  password (`asps.delete(userKey, codeId)`). One no-retry delete per digest-only, single-use,
+  five-minute confirmation; new table and Alembic revision `0036_user_security_writes`, one row
+  per (user, operation, item).
+- Same isolated `admin.directory.user.security` scope as the DIR-001.4 panel, but writes go only
+  through a separate, customer-admin-gated `for_user_security_writes` factory; the read factory is
+  unchanged and still backs the list calls. No scope was added or broadened.
+- Preview needs a user- and operation-bound reauthentication grant and fingerprints the user
+  identity, admin flags and the item (client ID + scope digest; code ID + name + creation time).
+  Execute requires typed `REVOKE APP <clientId>` / `DELETE APP PASSWORD <codeId>` and re-reads the
+  item under the `user:<id>` advisory lock immediately before the write. Unknown outcomes are
+  reconciled read-only (absent = observed, present = not applied) or closed via resolve-unknown.
+- Decisions: customer administrator, as for the sibling password and status writes; administrator
+  targets (super admin, delegated admin or any role assignment) additionally need the platform
+  administrator role; the delegated subject, self, service account, guests, archived and deleted
+  users are always refused; the delegated subject must be a customer-scoped super admin. Revoking
+  is documented and shown in the UI as **not** blocking the app (re-authorization and
+  domain-wide-delegation apps are unaffected; app access control is a separate Admin console
+  setting).
+- Mock-tested only (backend, PostgreSQL constraints/concurrency, vitest, Playwright/axe); no live
+  write was performed. Live acceptance plan on a synthetic user with a synthetic app password in
+  `docs/DIR-0015_RECOVERY.md`.
+
 ## 2026-12-20 — DIR-002.2 guarded single-group create and name/description update
 
 - Added guarded creation of one group (`groups.insert`: email, name, description) and guarded

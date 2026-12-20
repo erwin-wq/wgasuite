@@ -192,5 +192,20 @@ Alembic migration is required.
   `google_orgunit_delete_rejected` failures; reconciliation and resolve-unknown observe only
   presence or absence of the OU.
 
+- User-security writes (DIR-001.5) live in their own table
+  (`google_workspace_user_security_confirmations`, revision `0036`), one row per (user, operation,
+  item), and send exactly one `tokens.delete(userKey, clientId)` or `asps.delete(userKey, codeId)`
+  through the customer-admin-gated `for_user_security_writes` factory (same isolated
+  `admin.directory.user.security` scope as the DIR-001.4 reads; the read factory is unchanged and
+  only backs the list calls). The state fingerprint covers the user identity and admin flags plus
+  the item (client ID + scope digest, or code ID + name + creation time); the item is re-read under
+  the `user:<id>` advisory lock immediately before the write. Requires a customer-scoped super-admin
+  delegated subject, a user- and operation-bound reauthentication grant and a typed
+  `REVOKE APP <clientId>` / `DELETE APP PASSWORD <codeId>`. Administrator targets need the platform
+  administrator role; the delegated subject, self, service account, guests, archived and deleted
+  users are always refused. 404 is a definitive `user_security_write_item_not_found`, 400/409/412
+  `user_security_write_rejected`; reconciliation and resolve-unknown observe only presence or
+  absence of the item.
+
 Automated regression tests use mocked Google clients. Running the test suite does not authorize or
 perform live Google Workspace writes.
