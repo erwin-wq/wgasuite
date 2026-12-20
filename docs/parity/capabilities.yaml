@@ -32975,7 +32975,7 @@
         "evidence_refs": [
           "wgasuite.dir0022.task"
         ],
-        "limitations": "Single guarded group create (email on a verified primary/secondary domain or verified domain alias, name, description) with reauthentication, typed confirmation and read-only reconciliation of unknown outcomes; Google applies default group settings; requires the admin.directory.group DWD grant; no bulk/CSV selectors or settings. Automated evidence uses mocked Google clients and does not establish live acceptance."
+        "limitations": "Single guarded group create (email on a verified primary/secondary domain, name, description) with reauthentication, typed confirmation and read-only reconciliation of unknown outcomes; Google applies default group settings; requires the admin.directory.group DWD grant; no bulk/CSV selectors or settings. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "DIR-002",

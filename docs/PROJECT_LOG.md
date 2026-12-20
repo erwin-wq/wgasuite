@@ -21,7 +21,11 @@ data model; WGASuite is the current product name.
   of scope.
 - Ambiguous outcomes stay `unknown` and are reconciled read-only (by address for create, by
   immutable ID for update) or closed by a customer administrator via resolve-unknown;
-  conflicting observations are left for manual follow-up.
+  conflicting observations are left for manual follow-up. Because Google can take minutes to show
+  a new group, an absent create stays unknown (address still claimed) and can only be closed as
+  not applied via resolve-unknown at least 10 minutes after submission.
+- Decision: group addresses are limited to verified primary/secondary domains; domain aliases
+  are excluded until a group primary address on an alias domain is proven supported.
 - Writes reuse `admin.directory.group` and the customer-administrator role of the existing group
   writes; no scope was added or broadened. Mock-tested only (backend, PostgreSQL
   constraints/concurrency, vitest, Playwright/axe); no live group write was performed.
