@@ -44,6 +44,9 @@ from app.services.google_workspace_mutation_safety import (
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
+    orgunit_claim,
+    orgunit_delete_is_active,
+    reject_pending_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_orgunits import (
@@ -214,6 +217,13 @@ class GoogleWorkspaceUserCreationService:
                 GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_DOMAIN_INVALID, email
             )
         self._ensure_address_available(actor, organization_id, google_customer_id, email)
+        # Cross-workflow OU claim (lock order: address < orgunit): no new user in an OU whose
+        # delete is pending or unresolved.
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(orgunit.id))
+        if orgunit_delete_is_active(
+            self.db, organization_id=organization_id, org_unit_id=orgunit.id
+        ):
+            raise UserCreationError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING, email)
 
         grant = issue_confirmation()
         values = {
@@ -331,6 +341,20 @@ class GoogleWorkspaceUserCreationService:
             )
             raise UserCreationError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_STATE_CHANGED,
+                confirmation.target_primary_email,
+            )
+        acquire_mutation_claim_lock(
+            self.db, organization_id, f"address:{confirmation.target_email_key}"
+        )
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(orgunit.id))
+        if orgunit_delete_is_active(
+            self.db, organization_id=organization_id, org_unit_id=orgunit.id
+        ):
+            reject_pending_confirmation(
+                self.db, GoogleWorkspaceUserCreationConfirmation, confirmation.id, "rejected"
+            )
+            raise UserCreationError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING,
                 confirmation.target_primary_email,
             )
         if not consume_confirmation(

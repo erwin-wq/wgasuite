@@ -68,6 +68,7 @@ from app.models import (
     GoogleWorkspaceOrgUnitCreationConfirmation,
     GoogleWorkspaceOrgUnitDeleteConfirmation,
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
+    GoogleWorkspaceUserCreationConfirmation,
     GoogleWorkspaceUserOrgUnitConfirmation,
     Organization,
     User,
@@ -87,6 +88,7 @@ from app.services.google_workspace_mutation_safety import (
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
+    orgunit_claim,
     reject_pending_confirmation,
     transition_confirmation_status,
 )
@@ -347,7 +349,7 @@ class GoogleWorkspaceOrgUnitDeleteService:
         # Evidence first: a refused preview must not burn the reauthentication grant.
         evidence = self._gather(actor, organization_id, customer_id, target)
         self._require_deletable(evidence)
-        acquire_mutation_claim_lock(self.db, organization_id, f"orgunit:{target.id}")
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(target.id))
         existing = self.db.scalar(
             select(GoogleWorkspaceOrgUnitDeleteConfirmation).where(
                 GoogleWorkspaceOrgUnitDeleteConfirmation.organization_id == organization_id,
@@ -469,7 +471,7 @@ class GoogleWorkspaceOrgUnitDeleteService:
         ):
             self._reject_pending(confirmation.id)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_STATE_CHANGED)
-        acquire_mutation_claim_lock(self.db, organization_id, f"orgunit:{target.id}")
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(target.id))
         if self._conflicting_orgunit_write_exists(organization_id, target.id):
             self._reject_pending(confirmation.id)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_IN_PROGRESS)
@@ -760,13 +762,19 @@ class GoogleWorkspaceOrgUnitDeleteService:
         raise OrgUnitDeleteBlockedError(code, evidence)
 
     def _conflicting_orgunit_write_exists(self, organization_id: UUID, org_unit_id: str) -> bool:
-        """Another OU write that would add to, describe or move into this OU is still active."""
+        """Another OU write that would add to, describe or move into this OU is still active.
+
+        User restores bind their destination OU only inside an intent digest, so they are not
+        listed here; the restore side refuses while this delete is active instead (both sides
+        serialize on ``orgunit_claim``) and Google refuses to delete a non-empty OU.
+        """
 
         wanted = normalize_orgunit_id(org_unit_id)
         for model, column in (
             (GoogleWorkspaceUserOrgUnitConfirmation, "destination_org_unit_id"),
             (GoogleWorkspaceOrgUnitCreationConfirmation, "parent_org_unit_id"),
             (GoogleWorkspaceOrgUnitDescriptionConfirmation, "target_org_unit_id"),
+            (GoogleWorkspaceUserCreationConfirmation, "org_unit_id"),
         ):
             rows = self.db.execute(
                 select(getattr(model, column), model.status, model.expires_at).where(

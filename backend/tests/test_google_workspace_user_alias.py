@@ -501,6 +501,8 @@ def test_pending_alias_claim_blocks_remove_profile_and_rename_for_same_user(
             alias="casey.alias@example.test",
         )
     assert remove_error.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_CONFIRMATION_USED
+    # Each API request ends its transaction (releasing its claim locks) before the next one.
+    db_session.rollback()
 
     with pytest.raises(GoogleWorkspaceError) as profile_error:
         setup.service.update_service.preview_profile(

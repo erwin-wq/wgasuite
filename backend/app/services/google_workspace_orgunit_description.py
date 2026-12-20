@@ -30,6 +30,7 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    acquire_mutation_claim_lock,
     bound_connector_is_current,
     confirmation_blocks_new_preview,
     confirmation_is_expired,
@@ -39,6 +40,9 @@ from app.services.google_workspace_mutation_safety import (
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
+    orgunit_claim,
+    orgunit_delete_is_active,
+    reject_pending_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_orgunits import (
@@ -171,6 +175,14 @@ class GoogleWorkspaceOrgUnitDescriptionService:
         if target.description == proposed:
             raise OrgUnitDescriptionError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_UNCHANGED, target.id
+            )
+        # Cross-workflow OU claim: no write to an OU whose delete is pending or unresolved.
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(target.id))
+        if orgunit_delete_is_active(
+            self.db, organization_id=organization_id, org_unit_id=target.id
+        ):
+            raise OrgUnitDescriptionError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING, target.id
             )
         grant = issue_confirmation()
         confirmation = self.db.scalar(
@@ -308,6 +320,16 @@ class GoogleWorkspaceOrgUnitDescriptionService:
             )
             raise OrgUnitDescriptionError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_STATE_CHANGED, target.id
+            )
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(target.id))
+        if orgunit_delete_is_active(
+            self.db, organization_id=organization_id, org_unit_id=target.id
+        ):
+            reject_pending_confirmation(
+                self.db, GoogleWorkspaceOrgUnitDescriptionConfirmation, confirmation.id, "rejected"
+            )
+            raise OrgUnitDescriptionError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING, target.id
             )
         if not consume_confirmation(
             self.db,

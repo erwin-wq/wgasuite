@@ -69,6 +69,8 @@ from app.services.google_workspace_mutation_safety import (
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
+    orgunit_claim,
+    orgunit_delete_is_active,
     set_confirmation_status,
 )
 from app.services.google_workspace_orgunits import (
@@ -283,6 +285,11 @@ class GoogleWorkspaceUserUndeleteService:
         acquire_mutation_claim_lock(
             self.db, organization_id, f"address:{deleted.primary_email.casefold()}"
         )
+        # Cross-workflow OU claim (lock order: user < address < orgunit): no restore into an OU
+        # whose delete is pending or unresolved.
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(unit.id))
+        if orgunit_delete_is_active(self.db, organization_id=organization_id, org_unit_id=unit.id):
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING)
         existing = self.db.scalar(
             select(GoogleWorkspaceUserUpdateConfirmation).where(
                 GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
@@ -454,6 +461,14 @@ class GoogleWorkspaceUserUndeleteService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TYPED_CONFIRMATION_INVALID
             )
+        acquire_mutation_claim_lock(self.db, organization_id, f"user:{resolved.deleted.id}")
+        acquire_mutation_claim_lock(
+            self.db, organization_id, f"address:{resolved.deleted.primary_email.casefold()}"
+        )
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(unit.id))
+        if orgunit_delete_is_active(self.db, organization_id=organization_id, org_unit_id=unit.id):
+            self._status(confirmation.id, "rejected")
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING)
         if not consume_confirmation(
             self.db,
             GoogleWorkspaceUserUpdateConfirmation,

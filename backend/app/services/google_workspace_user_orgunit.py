@@ -46,6 +46,9 @@ from app.services.google_workspace_mutation_safety import (
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
+    orgunit_claim,
+    orgunit_delete_is_active,
+    reject_pending_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_orgunit_occupancy import (
@@ -247,6 +250,15 @@ class GoogleWorkspaceUserOrgUnitService:
             raise UserOrgUnitTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CONFIRMATION_USED, target.id
             )
+        # Cross-workflow OU claim (lock order: user < orgunit): no move into an OU whose delete
+        # is pending or unresolved.
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(destination.id))
+        if orgunit_delete_is_active(
+            self.db, organization_id=organization_id, org_unit_id=destination.id
+        ):
+            raise UserOrgUnitTargetError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING, target.id
+            )
         source_path = self._required_path(target)
         if source_path == destination.path:
             raise UserOrgUnitTargetError(
@@ -407,6 +419,20 @@ class GoogleWorkspaceUserOrgUnitService:
             )
             raise UserOrgUnitTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_STATE_CHANGED,
+                confirmation.target_google_id,
+            )
+        # Re-check the destination OU claim in the consuming transaction (lock order: user <
+        # orgunit), so an OU delete cannot be previewed or executed in between.
+        acquire_mutation_claim_lock(self.db, organization_id, f"user:{target.id}")
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(destination.id))
+        if orgunit_delete_is_active(
+            self.db, organization_id=organization_id, org_unit_id=destination.id
+        ):
+            reject_pending_confirmation(
+                self.db, GoogleWorkspaceUserOrgUnitConfirmation, confirmation.id, "rejected"
+            )
+            raise UserOrgUnitTargetError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING,
                 confirmation.target_google_id,
             )
         if not consume_confirmation(

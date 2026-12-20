@@ -31,6 +31,7 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    acquire_mutation_claim_lock,
     bound_connector_is_current,
     confirmation_blocks_new_preview,
     confirmation_is_expired,
@@ -40,6 +41,9 @@ from app.services.google_workspace_mutation_safety import (
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
+    orgunit_claim,
+    orgunit_delete_is_active,
+    reject_pending_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_orgunits import (
@@ -176,6 +180,14 @@ class GoogleWorkspaceOrgUnitCreationService:
         )
         expected_path = self._expected_path(parent.path, normalized_name)
         self._ensure_available(hierarchy, parent.id, expected_path)
+        # Cross-workflow OU claim: no child under an OU whose delete is pending or unresolved.
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(parent.id))
+        if orgunit_delete_is_active(
+            self.db, organization_id=organization_id, org_unit_id=parent.id
+        ):
+            raise OrgUnitCreateError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING, expected_path
+            )
         grant = issue_confirmation()
         path_key = expected_path.casefold()
         confirmation = self.db.scalar(
@@ -306,6 +318,16 @@ class GoogleWorkspaceOrgUnitCreationService:
             raise OrgUnitCreateError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CREATE_STATE_CHANGED,
                 confirmation.expected_path,
+            )
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(parent.id))
+        if orgunit_delete_is_active(
+            self.db, organization_id=organization_id, org_unit_id=parent.id
+        ):
+            reject_pending_confirmation(
+                self.db, GoogleWorkspaceOrgUnitCreationConfirmation, confirmation.id, "rejected"
+            )
+            raise OrgUnitCreateError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING, confirmation.expected_path
             )
         if not consume_confirmation(
             self.db,

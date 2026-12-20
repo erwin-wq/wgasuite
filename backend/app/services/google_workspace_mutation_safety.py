@@ -271,15 +271,121 @@ def is_ambiguous_mutation_error(error: GoogleWorkspaceError) -> bool:
     return error.code in AMBIGUOUS_MUTATION_CODES
 
 
-def acquire_mutation_claim_lock(db: Session, organization_id: UUID, claim: str) -> None:
-    """Serialize one operation claim on PostgreSQL until the current transaction commits."""
+# Global acquisition order of the per-tenant advisory claim locks. Within one transaction a
+# workflow may only take locks in this order (and, within one kind, in ascending key order),
+# so two workflows that need overlapping locks can never wait on each other in a cycle. The
+# order follows what existing workflows already did: a user or group lock is taken before the
+# address it touches (rename, aliases, restore), the membership lock before the group-owner lock
+# (role changes), and the Organizational Unit lock last, because the destination OU of a user
+# creation, restore or move is only known after the user/address claim is checked.
+MUTATION_CLAIM_LOCK_ORDER: tuple[str, ...] = (
+    "user",
+    "group",
+    "group-member",
+    "group-owners",
+    "address",
+    "orgunit",
+)
+_LOCK_RANK = {kind: rank for rank, kind in enumerate(MUTATION_CLAIM_LOCK_ORDER)}
+_HELD_LOCKS_INFO_KEY = "wgasuite_mutation_claim_locks"
 
+
+class MutationClaimLockOrderError(RuntimeError):
+    """A workflow tried to take claim locks out of the global order (a deadlock risk)."""
+
+
+def _claim_sort_key(claim: str) -> tuple[int, str]:
+    normalized = claim.strip().casefold()
+    kind, separator, _ = normalized.partition(":")
+    if not separator or kind not in _LOCK_RANK:
+        raise MutationClaimLockOrderError(f"unknown mutation claim lock kind: {kind!r}")
+    return _LOCK_RANK[kind], normalized
+
+
+def _check_and_record_lock_order(db: Session, sort_key: tuple[int, str]) -> None:
+    """Fail closed (before locking) when a lock would be taken out of the global order.
+
+    The highest lock taken so far is remembered per root transaction in ``Session.info``;
+    advisory transaction locks are released at commit/rollback, so a new transaction starts
+    from an empty set. This runs on every dialect so the SQLite test-suite enforces the order.
+    """
+
+    get_transaction = getattr(db, "get_transaction", None)
+    info = getattr(db, "info", None)
+    if not callable(get_transaction) or not isinstance(info, dict):
+        return
+    transaction = get_transaction()
+    if transaction is None:
+        db.connection()  # autobegin, so the record below is bound to this transaction
+        transaction = get_transaction()
+    held = info.get(_HELD_LOCKS_INFO_KEY)
+    if held is not None and held[0] is transaction and sort_key < held[1]:
+        raise MutationClaimLockOrderError(
+            f"claim lock {sort_key[1]!r} requested after {held[1][1]!r}; "
+            f"locks must follow {MUTATION_CLAIM_LOCK_ORDER}"
+        )
+    if held is None or held[0] is not transaction or sort_key > held[1]:
+        info[_HELD_LOCKS_INFO_KEY] = (transaction, sort_key)
+
+
+def acquire_mutation_claim_lock(db: Session, organization_id: UUID, claim: str) -> None:
+    """Serialize one operation claim on PostgreSQL until the current transaction commits.
+
+    Claims are ``<kind>:<key>``; kinds must be acquired in ``MUTATION_CLAIM_LOCK_ORDER``.
+    """
+
+    sort_key = _claim_sort_key(claim)
+    _check_and_record_lock_order(db, sort_key)
     if db.get_bind().dialect.name != "postgresql":
         return
-    normalized_claim = claim.strip().casefold()
+    normalized_claim = sort_key[1]
     digest = hashlib.sha256(f"{organization_id}:{normalized_claim}".encode()).digest()
     lock_key = int.from_bytes(digest[:8], byteorder="big", signed=True)
     db.execute(text("SELECT pg_advisory_xact_lock(:lock_key)"), {"lock_key": lock_key})
+
+
+def orgunit_claim(org_unit_id: str) -> str:
+    """The shared advisory claim for one Organizational Unit, by immutable ID."""
+
+    normalized = org_unit_id.strip()
+    if normalized.startswith("id:"):
+        normalized = normalized[3:]
+    return f"orgunit:{normalized}"
+
+
+ACTIVE_ORGUNIT_DELETE_STATUSES = ("pending", "executing", "unknown")
+
+
+def orgunit_delete_is_active(
+    db: Session,
+    *,
+    organization_id: UUID,
+    org_unit_id: str,
+    now: datetime | None = None,
+) -> bool:
+    """Whether an OU delete confirmation for this OU is pending, executing or unresolved.
+
+    Call after ``acquire_mutation_claim_lock(db, organization_id, orgunit_claim(...))`` so the
+    answer cannot change before the caller's own confirmation write or consumption commits. An
+    expired pending delete can no longer be consumed and does not block.
+    """
+
+    from app.models import GoogleWorkspaceOrgUnitDeleteConfirmation  # lazy: keep the kernel light
+
+    model = GoogleWorkspaceOrgUnitDeleteConfirmation
+    wanted = orgunit_claim(org_unit_id).partition(":")[2]
+    rows = db.execute(
+        select(model.target_org_unit_id, model.status, model.expires_at).where(
+            model.organization_id == organization_id,
+            model.status.in_(ACTIVE_ORGUNIT_DELETE_STATUSES),
+        )
+    ).all()
+    for target_id, status, expires_at in rows:
+        if orgunit_claim(target_id).partition(":")[2] != wanted:
+            continue
+        if status != "pending" or not confirmation_is_expired(expires_at, now=now):
+            return True
+    return False
 
 
 def conflicting_user_mutation_exists(
