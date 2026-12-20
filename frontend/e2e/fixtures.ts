@@ -869,6 +869,36 @@ export async function installApiHarness(
         read_only: true
       });
     }
+    if (path.endsWith("/google-workspace/users/security") && method === "POST") {
+      const userId = String(request.postDataJSON()?.user_id ?? "");
+      if (userId !== directoryUser.id) rejectedWrites.push(`UNEXPECTED_SECURITY_TARGET ${path}`);
+      return respond({
+        user: { id: directoryUser.id, primary_email: directoryUser.primary_email, display_name: directoryUser.full_name },
+        two_step_verification: { status: "ok", reason: null, enrolled: true, enforced: false },
+        oauth_tokens: {
+          status: "ok",
+          reason: null,
+          truncated: false,
+          items: [{
+            client_id: "100000000000-fictional.apps.googleusercontent.com",
+            display_text: "Fictional Calendar Sync",
+            anonymous: false,
+            native_app: false,
+            scopes: ["https://www.googleapis.com/auth/calendar.readonly", "openid", "email"]
+          }]
+        },
+        app_passwords: {
+          status: "unavailable",
+          reason: "scope_missing",
+          items: [],
+          truncated: false
+        },
+        backup_codes: { status: "ok", reason: null, available_count: 8 },
+        required_scope: "https://www.googleapis.com/auth/admin.directory.user.security",
+        google_request_count: 3,
+        read_only: true
+      });
+    }
     if (path.endsWith("/google-workspace/orgunits/list")) return respond(hierarchy);
     if (path.endsWith("/google-workspace/orgunits/occupancy") && method === "POST") {
       const orgUnitId = String(request.postDataJSON()?.org_unit_id ?? "");
