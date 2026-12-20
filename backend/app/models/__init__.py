@@ -23,6 +23,9 @@ from app.models.google_workspace_license_change_confirmation import (
 from app.models.google_workspace_orgunit_creation_confirmation import (
     GoogleWorkspaceOrgUnitCreationConfirmation,
 )
+from app.models.google_workspace_orgunit_delete_confirmation import (
+    GoogleWorkspaceOrgUnitDeleteConfirmation,
+)
 from app.models.google_workspace_orgunit_description_confirmation import (
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
 )
@@ -75,6 +78,7 @@ __all__ = [
     "GoogleWorkspaceGroupMembershipConfirmation",
     "GoogleWorkspaceLicenseChangeConfirmation",
     "GoogleWorkspaceOrgUnitCreationConfirmation",
+    "GoogleWorkspaceOrgUnitDeleteConfirmation",
     "GoogleWorkspaceOrgUnitDescriptionConfirmation",
     "GoogleWorkspaceUserStatusConfirmation",
     "GoogleWorkspaceUserUpdateConfirmation",

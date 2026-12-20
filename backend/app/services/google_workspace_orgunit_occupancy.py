@@ -234,6 +234,38 @@ class GoogleWorkspaceOrgUnitOccupancy:
             admin_coverage=coverage,
         )
 
+    def count_users(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        customer_id: str,
+        path: str,
+        request_timeout_seconds: float | None = None,
+    ) -> OrgUnitOccupancyUsers:
+        """Exact, paginated user count for one OU path of an already verified customer.
+
+        Public entry for the DIR-003.7 delete emptiness check; same bounded, no-retry
+        ``users.list`` reads as the occupancy view. Over budget the result is ``incomplete``.
+        """
+
+        return self._count_users(
+            actor=actor,
+            organization_id=organization_id,
+            customer_id=customer_id,
+            path=path,
+            request_timeout_seconds=request_timeout_seconds,
+        )
+
+    @classmethod
+    def locate(
+        cls, roots: tuple[OrganizationalUnitTreeNode, ...], org_unit_id: str
+    ) -> tuple[OrganizationalUnitTreeNode, tuple[OrganizationalUnitTreeNode, ...]]:
+        """Return the hierarchy node for an OU ID and its chain (root … node)."""
+
+        node, chain, _ = cls._locate(roots, org_unit_id)
+        return node, chain
+
     def read_move_admin_coverage(
         self,
         *,

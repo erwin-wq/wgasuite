@@ -552,6 +552,112 @@ class GoogleWorkspaceClientFactory:
             )
             raise map_google_api_error(error) from None
 
+    def for_orgunit_delete_checks(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        scopes: Sequence[str],
+        request_timeout_seconds: float | None = None,
+    ) -> Any:
+        """Build a fresh, customer-admin-gated, read-only ChromeOS device client.
+
+        DIR-003.7: the only factory method that may back ``chromeosdevices.list``. It exists to
+        prove that an Organizational Unit holds no ChromeOS devices before a guarded OU delete;
+        it accepts only the read-only device scope set.
+        """
+
+        _, connector_config = self._require_tenant_context(
+            actor=actor,
+            organization_id=organization_id,
+            require_admin=True,
+        )
+        credentials, normalized_scopes = (
+            self.credential_factory.create_for_chromeos_device_reads(connector_config, scopes)
+        )
+        return self._directory_client(
+            credentials,
+            normalized_scopes,
+            organization_id=organization_id,
+            connector_id=connector_config.id,
+            label="OU delete check (ChromeOS devices)",
+            request_timeout_seconds=request_timeout_seconds,
+        )
+
+    def for_orgunit_delete(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        scopes: Sequence[str],
+        request_timeout_seconds: float | None = None,
+    ) -> Any:
+        """Build a fresh, customer-admin-gated Directory OU client for one guarded delete.
+
+        DIR-003.7: the only factory method that may back ``orgunits.delete``. Unlike
+        ``for_directory_orgunits`` it requires customer-administrator access before any
+        credential lookup; callers must go through ``google_workspace_orgunit_delete``.
+        """
+
+        _, connector_config = self._require_tenant_context(
+            actor=actor,
+            organization_id=organization_id,
+            require_admin=True,
+        )
+        credentials, normalized_scopes = self.credential_factory.create_for_directory_orgunits(
+            connector_config, scopes
+        )
+        return self._directory_client(
+            credentials,
+            normalized_scopes,
+            organization_id=organization_id,
+            connector_id=connector_config.id,
+            label="OU delete write",
+            request_timeout_seconds=request_timeout_seconds,
+        )
+
+    def _directory_client(
+        self,
+        credentials: Any,
+        normalized_scopes: Sequence[str],
+        *,
+        organization_id: UUID,
+        connector_id: UUID,
+        label: str,
+        request_timeout_seconds: float | None,
+    ) -> Any:
+        timeout_seconds = self.request_timeout_seconds
+        if request_timeout_seconds is not None:
+            timeout_seconds = max(0.1, min(request_timeout_seconds, timeout_seconds))
+        logger.info(
+            "Creating Directory %s client organization_id=%s connector_id=%s scopes=%s",
+            label,
+            organization_id,
+            connector_id,
+            list(normalized_scopes),
+        )
+        try:
+            authorized_http = AuthorizedHttp(
+                credentials,
+                http=httplib2.Http(timeout=timeout_seconds),
+            )
+            return self.client_builder(
+                "admin",
+                "directory_v1",
+                http=authorized_http,
+                cache_discovery=False,
+            )
+        except GoogleWorkspaceError:
+            raise
+        except Exception as error:
+            logger.warning(
+                "Directory %s client creation failed organization_id=%s connector_id=%s",
+                label,
+                organization_id,
+                connector_id,
+            )
+            raise map_google_api_error(error) from None
+
     def _require_tenant_context(
         self,
         *,

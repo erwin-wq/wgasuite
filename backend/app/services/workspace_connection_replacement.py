@@ -31,6 +31,7 @@ from app.models import (
     GoogleWorkspaceGroupMembershipConfirmation,
     GoogleWorkspaceLicenseChangeConfirmation,
     GoogleWorkspaceOrgUnitCreationConfirmation,
+    GoogleWorkspaceOrgUnitDeleteConfirmation,
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
     GoogleWorkspaceUserOrgUnitConfirmation,
     GoogleWorkspaceUserStatusConfirmation,
@@ -1019,6 +1020,7 @@ class WorkspaceConnectionReplacementService:
             GoogleWorkspaceUserStatusConfirmation,
             GoogleWorkspaceUserOrgUnitConfirmation,
             GoogleWorkspaceOrgUnitCreationConfirmation,
+            GoogleWorkspaceOrgUnitDeleteConfirmation,
             GoogleWorkspaceOrgUnitDescriptionConfirmation,
             GoogleWorkspaceUserUpdateConfirmation,
         )

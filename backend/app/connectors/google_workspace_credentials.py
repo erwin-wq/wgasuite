@@ -69,6 +69,13 @@ DIRECTORY_ROLE_MANAGEMENT_ALLOWED_SCOPE_SETS = {(DIRECTORY_ROLE_MANAGEMENT_READO
 # read methods licenseAssignments.get/listForProduct; writes need a separately reviewed path.
 LICENSING_SCOPE = "https://www.googleapis.com/auth/apps.licensing"
 LICENSING_ALLOWED_SCOPE_SETS = {(LICENSING_SCOPE,)}
+# DIR-003.7: read-only ChromeOS device scope, used only to prove that an Organizational Unit
+# holds no ChromeOS devices before a guarded OU delete. It is isolated in its own scope set and
+# factory method (``for_orgunit_delete_checks``); no device is read or written for any other use.
+CHROMEOS_DEVICE_READONLY_SCOPE = (
+    "https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly"
+)
+CHROMEOS_DEVICE_ALLOWED_SCOPE_SETS = {(CHROMEOS_DEVICE_READONLY_SCOPE,)}
 
 
 class CredentialProvider(Protocol):
@@ -312,6 +319,24 @@ class DelegatedCredentialFactory:
 
         normalized_scopes = normalize_scopes(scopes)
         if normalized_scopes not in LICENSING_ALLOWED_SCOPE_SETS:
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.MISSING_SCOPE_OR_PERMISSION)
+        if not is_valid_admin_subject(connector_config.admin_subject_email):
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.INVALID_ADMIN_SUBJECT)
+        return self._create_with_subject(
+            connector_config,
+            normalized_scopes,
+            connector_config.admin_subject_email,
+        )
+
+    def create_for_chromeos_device_reads(
+        self,
+        connector_config: ConnectorConfig,
+        scopes: Sequence[str],
+    ) -> tuple[Credentials, tuple[str, ...]]:
+        """Create a ChromeOS device client limited to the read-only device scope set."""
+
+        normalized_scopes = normalize_scopes(scopes)
+        if normalized_scopes not in CHROMEOS_DEVICE_ALLOWED_SCOPE_SETS:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.MISSING_SCOPE_OR_PERMISSION)
         if not is_valid_admin_subject(connector_config.admin_subject_email):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.INVALID_ADMIN_SUBJECT)
