@@ -139,9 +139,7 @@ def test_postgres_check_constraints_reject_invalid_rows(
     with pg() as db:
         values, grant = _base_row(db)
         mutate(values, grant)
-        db.add(
-            GoogleWorkspaceLicenseChangeConfirmation(token_digest=uuid4().hex * 2, **values)
-        )
+        db.add(GoogleWorkspaceLicenseChangeConfirmation(token_digest=uuid4().hex * 2, **values))
         with pytest.raises(IntegrityError):
             db.commit()
         db.rollback()

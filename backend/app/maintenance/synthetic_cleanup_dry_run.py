@@ -77,9 +77,7 @@ def _count_ids(session: Session, model: Any, identifiers: list[Any]) -> int:
     if not identifiers:
         return 0
     return int(
-        session.scalar(
-            select(func.count()).select_from(model).where(model.id.in_(identifiers))
-        )
+        session.scalar(select(func.count()).select_from(model).where(model.id.in_(identifiers)))
         or 0
     )
 
@@ -145,8 +143,7 @@ def validate_cascade_with_rollback(
         session.flush()
 
         remaining = {
-            name: _count_ids(session, model, identifiers[name])
-            for name, model in models.items()
+            name: _count_ids(session, model, identifiers[name]) for name, model in models.items()
         }
         audit_count = _count_ids(session, AuditEvent, identifiers["audit_events"])
         attached_audits = (

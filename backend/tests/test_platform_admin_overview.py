@@ -257,8 +257,7 @@ def test_overview_contains_totals_customers_connectors_scans_and_audit_events(
     assert scan_summary["findings_created"] == 7
 
     assert any(
-        event["action"] == "report.viewed"
-        and event["customer_id"] == workspace["customer"]["id"]
+        event["action"] == "report.viewed" and event["customer_id"] == workspace["customer"]["id"]
         for event in overview["recent_audit_events"]
     )
 

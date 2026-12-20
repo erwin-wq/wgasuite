@@ -15,9 +15,7 @@ def configure_development_admin(db: Session, email: str, password: str) -> User:
     configured_user = db.scalar(select(User).where(User.email == email))
     legacy_user = db.get(User, LEGACY_DEVELOPMENT_ADMIN_ID)
     if legacy_user is None:
-        legacy_user = db.scalar(
-            select(User).where(User.email == LEGACY_DEVELOPMENT_ADMIN_EMAIL)
-        )
+        legacy_user = db.scalar(select(User).where(User.email == LEGACY_DEVELOPMENT_ADMIN_EMAIL))
 
     if configured_user is not None:
         configured_user.full_name = "Development Admin"

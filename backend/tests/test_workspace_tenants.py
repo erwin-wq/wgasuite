@@ -42,9 +42,7 @@ def create_tenant(
         credential_ref="opaque-reference",
         lifecycle_state=lifecycle_state,
         connection_health=connection_health,
-        identity_verification_status=(
-            "verified" if google_customer_id else "legacy_unverified"
-        ),
+        identity_verification_status=("verified" if google_customer_id else "legacy_unverified"),
         google_customer_id=google_customer_id,
         identity_verified_at=datetime.now(UTC) if google_customer_id else None,
         last_successful_verification_at=datetime.now(UTC) if google_customer_id else None,

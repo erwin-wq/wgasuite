@@ -353,8 +353,7 @@ def test_preview_endpoint_returns_coverage_and_audits_counts(
         return_value=fake,
     ):
         response = client.post(
-            f"/api/v1/organizations/{organization['id']}"
-            "/google-workspace/users/orgunit/preview",
+            f"/api/v1/organizations/{organization['id']}/google-workspace/users/orgunit/preview",
             json={"user_id": "immutable-user-2", "destination_org_unit_id": "id:engineering"},
             headers=auth_headers,
         )
@@ -368,9 +367,7 @@ def test_preview_endpoint_returns_coverage_and_audits_counts(
     assert coverage["lost"] == []
     assert [item["assignment_id"] for item in coverage["unchanged"]] == ["a2"]
     assert coverage["customer_scope_assignment_count"] == 2
-    event = db_session.scalar(
-        select(AuditEvent).where(AuditEvent.object_id == "immutable-user-2")
-    )
+    event = db_session.scalar(select(AuditEvent).where(AuditEvent.object_id == "immutable-user-2"))
     assert event is not None
     metadata = event.metadata_json or {}
     assert metadata["admin_coverage_gained_count"] == 1

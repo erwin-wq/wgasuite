@@ -61,9 +61,7 @@ ASP_FIELDS = "items(codeId,name,creationTime,lastTimeUsed)"
 VERIFICATION_CODE_FIELDS = "items(kind)"
 
 # The only Google methods this module may call. Asserted by tests (dynamic and static guards).
-ALLOWED_GOOGLE_METHODS = frozenset(
-    {"tokens.list", "asps.list", "verificationCodes.list"}
-)
+ALLOWED_GOOGLE_METHODS = frozenset({"tokens.list", "asps.list", "verificationCodes.list"})
 
 SectionStatus = Literal["ok", "unavailable"]
 UnavailableReason = Literal[
@@ -242,9 +240,7 @@ class GoogleWorkspaceUserSecurity:
                 request_id="asps",
             )
             batch.add(
-                client.verificationCodes().list(
-                    userKey=user_id, fields=VERIFICATION_CODE_FIELDS
-                ),
+                client.verificationCodes().list(userKey=user_id, fields=VERIFICATION_CODE_FIELDS),
                 request_id="verification_codes",
             )
             batch.execute()
@@ -257,9 +253,7 @@ class GoogleWorkspaceUserSecurity:
 
     # --- section builders -----------------------------------------------------------------
 
-    def _token_section(
-        self, outcome: tuple[Any, Exception | None] | None
-    ) -> OAuthTokenSection:
+    def _token_section(self, outcome: tuple[Any, Exception | None] | None) -> OAuthTokenSection:
         response, reason = self._unwrap(outcome)
         if reason is not None:
             return OAuthTokenSection("unavailable", reason, (), False)
@@ -439,6 +433,4 @@ class GoogleWorkspaceUserSecurity:
             if callable(close):
                 close()
         except Exception:
-            logger.warning(
-                "User-security client close failed organization_id=%s", organization_id
-            )
+            logger.warning("User-security client close failed organization_id=%s", organization_id)

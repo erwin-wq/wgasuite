@@ -126,11 +126,18 @@ def setup_service(db: Session, responses: list[Any], *, aliases: list[str] | Non
     roles = FakeRoles(lookup)
     factory = FakeFactory(responses)
     update = GoogleWorkspaceUserUpdateService(
-        db, factory, lookup, FakeDomains(), roles  # type: ignore[arg-type]
+        db,
+        factory,
+        lookup,
+        FakeDomains(),
+        roles,  # type: ignore[arg-type]
     )
     return Setup(
         GoogleWorkspaceUserAliasService(
-            db, factory, update, FakeDomains()  # type: ignore[arg-type]
+            db,
+            factory,
+            update,
+            FakeDomains(),  # type: ignore[arg-type]
         ),
         factory,
         lookup,
@@ -164,9 +171,7 @@ def test_alias_inventory_distinguishes_primary_editable_and_non_editable(
 def test_alias_inventory_rejects_mismatched_alias_owner(db_session: Session) -> None:
     response = alias_list("casey.alias@example.test")
     response["aliases"][0]["id"] = "other-user"
-    setup = setup_service(
-        db_session, [response], aliases=["casey.alias@example.test"]
-    )
+    setup = setup_service(db_session, [response], aliases=["casey.alias@example.test"])
     with pytest.raises(GoogleWorkspaceError) as caught:
         setup.service.inventory(
             actor=setup.actor,
@@ -305,9 +310,7 @@ def test_alias_preview_rejects_ineligible_current_state(
     operation: str,
     expected: str,
 ) -> None:
-    setup = setup_service(
-        db_session, [alias_list(*target_aliases)], aliases=target_aliases
-    )
+    setup = setup_service(db_session, [alias_list(*target_aliases)], aliases=target_aliases)
     setup.lookup.target.non_editable_aliases.extend(non_editable)
     method = setup.service.preview_add if operation == "add" else setup.service.preview_remove
     with pytest.raises(GoogleWorkspaceError) as caught:
@@ -365,8 +368,7 @@ def test_alias_execution_rejects_replay_and_wrong_typed_confirmation(
             typed_confirmation="wrong@example.test",
         )
     assert (
-        caught.value.code
-        == GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_TYPED_CONFIRMATION_INVALID
+        caught.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_TYPED_CONFIRMATION_INVALID
     )
 
 
@@ -523,9 +525,7 @@ def test_pending_alias_claim_blocks_remove_profile_and_rename_for_same_user(
 
 
 @pytest.mark.parametrize("status", ["executing", "unknown"])
-def test_unresolved_alias_claim_blocks_new_alias_preview(
-    db_session: Session, status: str
-) -> None:
+def test_unresolved_alias_claim_blocks_new_alias_preview(db_session: Session, status: str) -> None:
     setup = setup_service(db_session, [alias_list(), {"users": []}])
     setup.service.preview_add(
         actor=setup.actor,

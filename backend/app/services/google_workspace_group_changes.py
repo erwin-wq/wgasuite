@@ -64,6 +64,7 @@ from app.models import (
 from app.services.google_workspace_address_claims import (
     close_directory_client,
     ensure_no_deleted_user_reserves_address,
+    group_deletion_claim_exists,
 )
 from app.services.google_workspace_domains import GoogleWorkspaceDomains
 from app.services.google_workspace_groups import (
@@ -98,8 +99,10 @@ from app.services.passwords import verify_password
 
 logger = logging.getLogger(__name__)
 
-GroupChangeOperation = Literal["group_create", "group_update"]
-OPERATIONS: frozenset[str] = frozenset({"group_create", "group_update"})
+GroupChangeOperation = Literal["group_create", "group_update", "group_delete"]
+OPERATIONS: frozenset[str] = frozenset({"group_create", "group_update", "group_delete"})
+# Operations that need a consumed, purpose-scoped password reauthentication grant.
+REAUTH_OPERATIONS: frozenset[str] = frozenset({"group_create", "group_delete"})
 # Google Admin limits: a group name holds at most 73 characters and a description at most 4,096.
 GROUP_NAME_MAX_LENGTH = 73
 GROUP_DESCRIPTION_MAX_LENGTH = 4096
@@ -114,6 +117,7 @@ GROUP_DOMAIN_PATTERN = re.compile(
 GROUP_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,255}$")
 GROUP_CHANGE_FIELDS = f"{GROUP_FIELDS},etag"
 CREATE_REAUTH_PURPOSE = "google_workspace_group_create"
+DELETE_REAUTH_PURPOSE = "google_workspace_group_delete"
 CREATE_TYPED_VERB = "CREATE GROUP"
 TYPED_ACKNOWLEDGEMENT = "RESOLVE UNKNOWN"
 STATE_READ_TIMEOUT_SECONDS = 10.0
@@ -128,8 +132,12 @@ CREATE_INELIGIBLE_CODES = frozenset(
 )
 # ``absent`` is only produced for a create whose address shows no group yet. Google can take
 # minutes to show a new group, so absence alone never concludes a create as failed.
-Observation = Literal["applied", "not_applied", "conflicting", "absent"]
+# ``present`` is only produced for a delete whose group is still readable. Google can keep
+# showing a just-deleted group for a short while, so presence concludes a delete as not applied
+# only once the write is older than the same minimum age.
+Observation = Literal["applied", "not_applied", "conflicting", "absent", "present"]
 CREATE_ABSENT_RESOLUTION_MIN_AGE = timedelta(minutes=10)
+DELETE_PRESENT_RESOLUTION_MIN_AGE = timedelta(minutes=10)
 
 
 @dataclass(frozen=True)
@@ -292,6 +300,13 @@ def create_reauthentication_purpose(intent: GroupCreateIntent) -> str:
         {"email": intent.email, "name": intent.name, "description": intent.description}
     )
     return f"{CREATE_REAUTH_PURPOSE}:{digest[:32]}"
+
+
+def delete_reauthentication_purpose(group_google_id: str) -> str:
+    """Bind the grant to the immutable ID of the one group that may be deleted."""
+
+    digest = canonical_digest({"operation": "group_delete", "group_google_id": group_google_id})
+    return f"{DELETE_REAUTH_PURPOSE}:{digest[:32]}"
 
 
 def create_target_key(email: str) -> str:
@@ -763,7 +778,26 @@ class GoogleWorkspaceGroupChangeService:
         # stays active. Only resolve-unknown can close an absent create, after a minimum age.
         if observed is not None and observed[0] in {"conflicting", "absent"}:
             observed = None
+        if observed is not None and observed[0] == "present":
+            # A deleted group can stay readable for a short while; only an old enough write
+            # whose group is still present is concluded as not applied.
+            observed = (
+                ("not_applied", observed[1]) if self._older_than_min_age(confirmation) else None
+            )
         return self._conclude(confirmation, actor, observed, attempts, previous)
+
+    @staticmethod
+    def _older_than_min_age(confirmation: GoogleWorkspaceGroupChangeConfirmation) -> bool:
+        consumed_at = confirmation.consumed_at
+        minimum = (
+            DELETE_PRESENT_RESOLUTION_MIN_AGE
+            if confirmation.operation == "group_delete"
+            else CREATE_ABSENT_RESOLUTION_MIN_AGE
+        )
+        return (
+            consumed_at is not None
+            and aware_utc(datetime.now(UTC)) - aware_utc(consumed_at) >= minimum
+        )
 
     def resolve_unknown(
         self,
@@ -801,19 +835,15 @@ class GoogleWorkspaceGroupChangeService:
         self._require_same_connector(confirmation, organization_id)
         previous = "unknown" if confirmation.status == "unknown" else "executing"
         observed = self._observe(actor, organization_id, confirmation)
-        if observed[0] == "absent":
-            # Google can take minutes to show a new group; an absent create may only be closed
-            # as not applied once enough time has passed since the write was submitted.
-            consumed_at = confirmation.consumed_at
-            if (
-                consumed_at is None
-                or aware_utc(datetime.now(UTC)) - aware_utc(consumed_at)
-                < CREATE_ABSENT_RESOLUTION_MIN_AGE
-            ):
+        if observed[0] in {"absent", "present"}:
+            # Google can take minutes to show a new group, and can keep showing a just-deleted
+            # one briefly. An absent create or a still-present delete may only be closed as not
+            # applied once enough time has passed since the write was submitted.
+            if not self._older_than_min_age(confirmation):
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GROUP_CHANGE_RESOLUTION_TOO_EARLY
                 )
-            observed = ("not_applied", None)
+            observed = ("not_applied", observed[1] if observed[0] == "present" else None)
         return self._conclude(confirmation, actor, observed, 1, previous)
 
     @staticmethod
@@ -843,6 +873,23 @@ class GoogleWorkspaceGroupChangeService:
                 return "applied", group.id
             return "conflicting", group.id
         assert confirmation.group_google_id is not None
+        if confirmation.operation == "group_delete":
+            # By immutable ID inside the verified customer: 404 means the group is gone. A group
+            # that is still readable may be Google's eventual consistency after a delete, so it
+            # is reported as ``present`` and never immediately as not applied.
+            try:
+                self._read_group(
+                    actor,
+                    organization_id,
+                    customer_id,
+                    confirmation.group_google_id,
+                    timeout=timeout,
+                )
+            except GoogleWorkspaceError as error:
+                if error.code == GoogleWorkspaceErrorCode.GOOGLE_GROUP_NOT_FOUND:
+                    return "applied", confirmation.group_google_id
+                raise
+            return "present", confirmation.group_google_id
         try:
             group, _ = self._read_group(
                 actor, organization_id, customer_id, confirmation.group_google_id, timeout=timeout
@@ -887,6 +934,14 @@ class GoogleWorkspaceGroupChangeService:
                     "Reconcile again later, or resolve it by its reference at least 10 minutes "
                     "after submission. WGASuite does not retry the creation."
                 )
+            elif confirmation.operation == "group_delete":
+                message = (
+                    "Google still shows the group, or it could not be read. Google can keep "
+                    "showing a just-deleted group for a few minutes, so the outcome remains "
+                    "unknown and the group and its address stay locked. Reconcile again later, or "
+                    "resolve it by its reference at least 10 minutes after submission. WGASuite "
+                    "does not retry the deletion."
+                )
             return GroupChangeReconciliationResult(
                 status="unknown",
                 group_google_id=confirmation.group_google_id,
@@ -899,6 +954,8 @@ class GoogleWorkspaceGroupChangeService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE
             )
+        if confirmation.operation == "group_delete":
+            return self._conclude_delete(observation, group_google_id, base)
         if observation == "applied":
             return GroupChangeReconciliationResult(
                 status="observed_applied_unattributed",
@@ -927,6 +984,32 @@ class GoogleWorkspaceGroupChangeService:
                 "Google shows a group state that matches neither the approved nor the previous "
                 "values. The change was closed as reviewed without attribution; check the group "
                 "in Google Admin."
+            ),
+            **base,
+        )
+
+    @staticmethod
+    def _conclude_delete(
+        observation: Observation, group_google_id: str | None, base: dict[str, Any]
+    ) -> GroupChangeReconciliationResult:
+        if observation == "applied":
+            return GroupChangeReconciliationResult(
+                status="observed_applied_unattributed",
+                group_google_id=group_google_id,
+                message=(
+                    "Google no longer shows the group, so it is recorded as deleted. The uncertain "
+                    "request cannot be conclusively attributed to WGASuite. The address is free "
+                    "again."
+                ),
+                **base,
+            )
+        return GroupChangeReconciliationResult(
+            status="observed_not_applied",
+            group_google_id=group_google_id,
+            message=(
+                "Google still shows the group more than 10 minutes after the request, so the "
+                "deletion is recorded as not applied. Nothing was retried; check the group "
+                "before starting a new deletion."
             ),
             **base,
         )
@@ -1208,7 +1291,10 @@ class GoogleWorkspaceGroupChangeService:
                 GoogleWorkspaceGroupAliasConfirmation.alias_key == email,
             )
         ).all()
-        return any(confirmation_claim_is_active(row.status, row.expires_at) for row in alias_rows)
+        if any(confirmation_claim_is_active(row.status, row.expires_at) for row in alias_rows):
+            return True
+        # An unresolved deletion of the group that held this address keeps it reserved.
+        return group_deletion_claim_exists(self.db, organization_id=organization_id, address=email)
 
     # Confirmation lifecycle -----------------------------------------------------------------
 
@@ -1326,7 +1412,12 @@ class GoogleWorkspaceGroupChangeService:
         intent: GroupCreateIntent | None = None,
     ) -> None:
         grant_ok = True
-        if confirmation.operation == "group_create":
+        if confirmation.operation in REAUTH_OPERATIONS:
+            expected_purpose: str | None = None
+            if confirmation.operation == "group_create" and intent is not None:
+                expected_purpose = create_reauthentication_purpose(intent)
+            elif confirmation.operation == "group_delete" and confirmation.group_google_id:
+                expected_purpose = delete_reauthentication_purpose(confirmation.group_google_id)
             grant = (
                 self.db.get(
                     WorkspaceTenantReauthenticationGrant, confirmation.reauthentication_grant_id
@@ -1335,12 +1426,12 @@ class GoogleWorkspaceGroupChangeService:
                 else None
             )
             grant_ok = (
-                intent is not None
+                expected_purpose is not None
                 and grant is not None
                 and grant.consumed_at is not None
                 and grant.actor_user_id == confirmation.actor_user_id
-                and grant.purpose == create_reauthentication_purpose(intent)
-                and grant.operation == "group_create"
+                and grant.purpose == expected_purpose
+                and grant.operation == confirmation.operation
                 and grant.target_google_id == confirmation.target_key
                 and grant.session_binding_digest is not None
                 and bool(session_binding)

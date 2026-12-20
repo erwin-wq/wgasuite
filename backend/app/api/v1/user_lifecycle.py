@@ -113,9 +113,7 @@ def list_google_workspace_deleted_users(
             metadata={"page_requested": bool(payload.page_token)},
         )
         raise HTTPException(
-            status_code=GOOGLE_USER_LOOKUP_HTTP_STATUS.get(
-                error.code, status.HTTP_502_BAD_GATEWAY
-            ),
+            status_code=GOOGLE_USER_LOOKUP_HTTP_STATUS.get(error.code, status.HTTP_502_BAD_GATEWAY),
             detail={"code": error.code.value, "message": str(error)},
         ) from None
     record_audit_event(
@@ -412,9 +410,7 @@ def delete_google_workspace_user(
                 }
             ),
         )
-        raise lifecycle_http_error(
-            error, DELETE_REJECTION_CODES, extra_detail=detail
-        ) from None
+        raise lifecycle_http_error(error, DELETE_REJECTION_CODES, extra_detail=detail) from None
     record_audit_event(
         db=db,
         actor=current_user,
@@ -702,9 +698,7 @@ def undelete_google_workspace_user(
                 }
             ),
         )
-        raise lifecycle_http_error(
-            error, UNDELETE_REJECTION_CODES, extra_detail=detail
-        ) from None
+        raise lifecycle_http_error(error, UNDELETE_REJECTION_CODES, extra_detail=detail) from None
     record_audit_event(
         db=db,
         actor=current_user,
@@ -844,7 +838,6 @@ def _confirmation_for_token(
     return db.scalar(
         select(GoogleWorkspaceUserUpdateConfirmation).where(
             GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
-            GoogleWorkspaceUserUpdateConfirmation.token_digest
-            == confirmation_token_digest(token),
+            GoogleWorkspaceUserUpdateConfirmation.token_digest == confirmation_token_digest(token),
         )
     )

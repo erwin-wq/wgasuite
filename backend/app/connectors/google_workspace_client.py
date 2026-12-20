@@ -548,8 +548,7 @@ class GoogleWorkspaceClientFactory:
             raise
         except Exception as error:
             logger.warning(
-                "Directory user-security client creation failed organization_id=%s "
-                "connector_id=%s",
+                "Directory user-security client creation failed organization_id=%s connector_id=%s",
                 organization_id,
                 connector_config.id,
             )
@@ -603,8 +602,7 @@ class GoogleWorkspaceClientFactory:
             raise
         except Exception as error:
             logger.warning(
-                "License Manager write client creation failed organization_id=%s "
-                "connector_id=%s",
+                "License Manager write client creation failed organization_id=%s connector_id=%s",
                 organization_id,
                 connector_config.id,
             )
@@ -630,8 +628,8 @@ class GoogleWorkspaceClientFactory:
             organization_id=organization_id,
             require_admin=True,
         )
-        credentials, normalized_scopes = (
-            self.credential_factory.create_for_chromeos_device_reads(connector_config, scopes)
+        credentials, normalized_scopes = self.credential_factory.create_for_chromeos_device_reads(
+            connector_config, scopes
         )
         return self._directory_client(
             credentials,

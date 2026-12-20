@@ -219,7 +219,11 @@ def setup_service(db: Session, responses: list[Any]) -> Setup:
     deleted = FakeDeletedUsers()
     orgunits = FakeOrgUnits()
     updates = GoogleWorkspaceUserUpdateService(
-        db, factory, lookup, SimpleNamespace(), roles  # type: ignore[arg-type]
+        db,
+        factory,
+        lookup,
+        SimpleNamespace(),
+        roles,  # type: ignore[arg-type]
     )
     service = GoogleWorkspaceUserUndeleteService(
         db,
@@ -851,9 +855,7 @@ def test_bound_state_change_rejects_before_google_write(db_session: Session, cha
         setup.orgunits.unit = unit(path="/Renamed")
     elif change == "window":
         assert setup.deleted.record is not None
-        setup.deleted.record = replace(
-            setup.deleted.record, within_estimated_restore_window=False
-        )
+        setup.deleted.record = replace(setup.deleted.record, within_estimated_restore_window=False)
 
     with pytest.raises(GoogleWorkspaceError) as raised:
         execute(setup, preview, session=session)

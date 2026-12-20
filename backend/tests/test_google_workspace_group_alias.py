@@ -1406,9 +1406,7 @@ def test_api_resolve_unknown_is_customer_admin_only_and_audited(
     with patch(
         "app.api.v1.router.GoogleWorkspaceGroupAliasService.from_settings", side_effect=build
     ):
-        missing_ack = client.post(
-            url, json={"correlation_id": str(row.id)}, headers=auth_headers
-        )
+        missing_ack = client.post(url, json={"correlation_id": str(row.id)}, headers=auth_headers)
         resolved = client.post(url, json=body, headers=auth_headers)
 
     assert missing_ack.status_code == 422
@@ -1494,7 +1492,7 @@ def test_add_preview_for_apostrophe_address_sends_escaped_deleted_user_query(
     preview = preview_add(setup, "O'Brien@example.test")
 
     assert preview.alias == "o'brien@example.test"
-    deleted_query = [
-        call for call in setup.factory.calls if call["method"] == "users.list"
-    ][0]["kwargs"]["query"]
+    deleted_query = [call for call in setup.factory.calls if call["method"] == "users.list"][0][
+        "kwargs"
+    ]["query"]
     assert deleted_query == "email='o\\'brien@example.test'"

@@ -27,9 +27,7 @@ AMBIGUOUS_MUTATION_CODES = frozenset(
         GoogleWorkspaceErrorCode.GOOGLE_SERVICE_UNAVAILABLE,
     }
 )
-BLOCKING_CONFIRMATION_STATUSES = frozenset(
-    {"executing", "succeeded", "unknown", "reconciled"}
-)
+BLOCKING_CONFIRMATION_STATUSES = frozenset({"executing", "succeeded", "unknown", "reconciled"})
 RECONCILIATION_MAX_WAIT_SECONDS = 20.0
 RECONCILIATION_REQUEST_TIMEOUT_SECONDS = 5.0
 RECONCILIATION_BACKOFF_SECONDS = (0.0, 0.5, 1.0, 2.0)

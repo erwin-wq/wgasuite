@@ -95,9 +95,7 @@ def ensure_private_directory(directory: Path) -> Path:
     directory = directory.resolve()
     mode = stat.S_IMODE(directory.stat().st_mode)
     if mode != 0o700:
-        raise CleanupPlanError(
-            f"Private manifest directory must have mode 0700; found {mode:04o}."
-        )
+        raise CleanupPlanError(f"Private manifest directory must have mode 0700; found {mode:04o}.")
     if directory.stat().st_uid != os.geteuid():
         raise CleanupPlanError("Private manifest directory must be owned by the executing user.")
     return directory
@@ -119,9 +117,10 @@ def get_database_context(session: Session) -> dict[str, str]:
     if session.bind is None or session.bind.dialect.name != "postgresql":
         raise CleanupPlanError("Synthetic cleanup plans require PostgreSQL database identity.")
     try:
-        row = session.execute(
-            text(
-                """
+        row = (
+            session.execute(
+                text(
+                    """
                 SELECT
                     current_database() AS database_name,
                     current_user AS database_user,
@@ -132,8 +131,11 @@ def get_database_context(session: Session) -> dict[str, str]:
                         AS system_identifier,
                     (SELECT version_num FROM alembic_version LIMIT 1) AS alembic_revision
                 """
+                )
             )
-        ).mappings().one()
+            .mappings()
+            .one()
+        )
     except Exception as exc:
         raise CleanupPlanError(
             "Unable to establish the required PostgreSQL cluster/database identity."
@@ -178,9 +180,7 @@ def build_review_manifest(
     generated_at = (generated_at or datetime.now(UTC)).astimezone(UTC)
     if ttl <= timedelta(0) or ttl > PLAN_TTL:
         raise CleanupPlanError("Cleanup review plan lifetime must be between zero and 30 minutes.")
-    candidate_sets = [
-        candidate.private_manifest_entry() for candidate in analysis.candidates
-    ]
+    candidate_sets = [candidate.private_manifest_entry() for candidate in analysis.candidates]
     plan = {
         "plan_schema_version": PLAN_SCHEMA_VERSION,
         "generated_at": generated_at.isoformat(),
@@ -281,9 +281,7 @@ def manifest_record_ids(manifest: dict[str, Any]) -> dict[str, list[str]]:
             raise CleanupPlanError(f"candidate_sets[{index}] has an invalid audit graph.")
         for key in DELETE_COUNT_KEYS:
             identifiers[key].extend(
-                _require_optional_uuid_list(
-                    deleted[key], f"candidate_sets[{index}].{key}"
-                )
+                _require_optional_uuid_list(deleted[key], f"candidate_sets[{index}].{key}")
             )
         identifiers["audit_events"].extend(
             _require_optional_uuid_list(
@@ -306,9 +304,7 @@ def manifest_audit_expectations(manifest: dict[str, Any]) -> dict[str, dict[str,
     for index, candidate in enumerate(manifest["plan"]["candidate_sets"]):
         associations = candidate.get("audit_event_original_customer_associations")
         if not isinstance(associations, list):
-            raise CleanupPlanError(
-                f"candidate_sets[{index}] has invalid audit associations."
-            )
+            raise CleanupPlanError(f"candidate_sets[{index}] has invalid audit associations.")
         for association in associations:
             if not isinstance(association, dict) or set(association) != {
                 "audit_event_id",
@@ -370,10 +366,7 @@ def _validate_manifest_structure(manifest: Any) -> dict[str, Any]:
     if (
         not isinstance(impact, dict)
         or set(impact) != required_impact_keys
-        or any(
-            not isinstance(impact[key], int) or impact[key] < 0
-            for key in required_impact_keys
-        )
+        or any(not isinstance(impact[key], int) or impact[key] < 0 for key in required_impact_keys)
     ):
         raise CleanupPlanError("Cleanup review manifest has invalid impact counts.")
     manifest_customer_ids(manifest)

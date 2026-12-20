@@ -434,9 +434,7 @@ class GoogleWorkspaceGroupAliasService:
             )
         alias = confirmation.alias_key
         try:
-            _, _, group = self._resolve_target(
-                actor, organization_id, confirmation.group_google_id
-            )
+            _, _, group = self._resolve_target(actor, organization_id, confirmation.group_google_id)
         except GoogleWorkspaceError as error:
             if error.code != GoogleWorkspaceErrorCode.GOOGLE_GROUP_NOT_FOUND:
                 raise

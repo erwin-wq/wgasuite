@@ -48,17 +48,11 @@ def build_inventory(session: Session) -> dict[str, Any]:
         "customer_memberships": counts.get("customer_memberships", 0),
         "audit_events": counts.get("audit_events_preserved_and_detached", 0),
         "delegate_confirmations": counts.get("delegate_confirmations", 0),
-        "group_membership_confirmations": counts.get(
-            "group_membership_confirmations", 0
-        ),
+        "group_membership_confirmations": counts.get("group_membership_confirmations", 0),
         "user_status_confirmations": counts.get("user_status_confirmations", 0),
         "user_orgunit_confirmations": counts.get("user_orgunit_confirmations", 0),
-        "orgunit_creation_confirmations": counts.get(
-            "orgunit_creation_confirmations", 0
-        ),
-        "orgunit_description_confirmations": counts.get(
-            "orgunit_description_confirmations", 0
-        ),
+        "orgunit_creation_confirmations": counts.get("orgunit_creation_confirmations", 0),
+        "orgunit_description_confirmations": counts.get("orgunit_description_confirmations", 0),
         "cross_tenant_findings": counts.get("cross_tenant_findings", 0),
     }
 

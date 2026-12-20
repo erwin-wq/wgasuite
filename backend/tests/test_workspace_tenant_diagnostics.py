@@ -149,9 +149,7 @@ def test_manifest_is_canonical_and_separates_read_write_verification() -> None:
     capabilities = {item["id"]: item for item in manifest["capabilities"]}
 
     assert len(capabilities) == 6
-    assert capabilities["directory.users.read"]["read_scopes"] == [
-        DIRECTORY_USER_READONLY_SCOPE
-    ]
+    assert capabilities["directory.users.read"]["read_scopes"] == [DIRECTORY_USER_READONLY_SCOPE]
     assert capabilities["directory.users.read"]["write_scopes"] != []
     assert capabilities["directory.users.read"]["max_google_requests"] == 1
     assert capabilities["gmail.delegation.read"]["verification_supported"] is False
@@ -455,9 +453,7 @@ def test_tenant_mismatch_fails_and_stale_completion_is_discarded(db_session: Ses
             return super().execute(num_retries=num_retries)
 
     changing_client = FakeClient({"groups": []})
-    resource = SimpleNamespace(
-        list=lambda **_kwargs: RevisionChangingRequest({"groups": []})
-    )
+    resource = SimpleNamespace(list=lambda **_kwargs: RevisionChangingRequest({"groups": []}))
     changing_client.groups = lambda: resource  # type: ignore[method-assign]
     with pytest.raises(DiagnosticError) as stale:
         WorkspaceTenantDiagnostics(db_session, FakeFactory(changing_client)).verify(
@@ -481,9 +477,7 @@ def test_connection_health_reflects_current_revision_evidence(db_session: Sessio
         )
     )
     db_session.commit()
-    failed_client = FakeClient(
-        {}, GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_FORBIDDEN)
-    )
+    failed_client = FakeClient({}, GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_FORBIDDEN))
     WorkspaceTenantDiagnostics(db_session, FakeFactory(failed_client)).verify(
         actor=actor,
         tenant_id=connector.id,

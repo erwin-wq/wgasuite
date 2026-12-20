@@ -100,9 +100,7 @@ def _metadata_keys(
 
 def _collect_router_metadata_keys() -> tuple[int, dict[str, set[str]]]:
     tree = ast.parse(ROUTER.read_text())
-    module_functions = {
-        node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)
-    }
+    module_functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef)}
     call_sites = 0
     keys_by_function: dict[str, set[str]] = {}
     for function in module_functions.values():
@@ -134,13 +132,13 @@ def test_router_mutation_audit_metadata_keys_are_accepted_by_validator() -> None
 
 
 def test_static_scan_detects_sensitive_keys_in_local_metadata_variables() -> None:
-    source = '''
+    source = """
 def route():
     detail = {"correlation_id": 1}
     metadata = {"password_operation": "x", **(detail or {})}
     metadata["safe"] = True
     record(metadata=mutation_audit_metadata(metadata))
-'''
+"""
     tree = ast.parse(source)
     function = tree.body[0]
     call = next(

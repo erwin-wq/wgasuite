@@ -50,9 +50,7 @@ class GoogleWorkspaceUserStatusConfirmation(UUIDPrimaryKeyMixin, Base):
     target_primary_email: Mapped[str] = mapped_column(String(255), nullable=False)
     expected_suspended: Mapped[bool] = mapped_column(Boolean, nullable=False)
     requested_suspended: Mapped[bool] = mapped_column(Boolean, nullable=False)
-    expected_suspension_reason: Mapped[str | None] = mapped_column(
-        String(255), nullable=True
-    )
+    expected_suspension_reason: Mapped[str | None] = mapped_column(String(255), nullable=True)
     token_digest: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     status: Mapped[str] = mapped_column(
         String(24), default="pending", server_default="pending", nullable=False

@@ -228,9 +228,7 @@ def test_privilege_catalogue_uses_verified_customer_readonly_scope_and_no_retrie
     assert resource.calls == [
         {
             "customer": CUSTOMER_ID,
-            "fields": (
-                "items(serviceId,serviceName,privilegeName,isOuScopable,childPrivileges)"
-            ),
+            "fields": ("items(serviceId,serviceName,privilegeName,isOuScopable,childPrivileges)"),
         }
     ]
     assert resource.requests[0].execute_kwargs == {"num_retries": 0}
@@ -286,9 +284,7 @@ def _nested(depth: int) -> dict[str, object]:
         {"items": [_nested(MAX_PRIVILEGE_DEPTH + 1)]},
     ],
 )
-def test_invalid_privilege_catalogue_fails_closed(
-    db_session: Session, response: object
-) -> None:
+def test_invalid_privilege_catalogue_fails_closed(db_session: Session, response: object) -> None:
     service, _, connector, actor = service_for(db_session, privileges=response)
     with pytest.raises(GoogleWorkspaceError) as error:
         service.list_privileges(actor=actor, organization_id=connector.organization_id)
@@ -322,9 +318,7 @@ def test_privilege_catalogue_over_budget_fails_closed(db_session: Session) -> No
 def test_privilege_catalogue_maps_google_errors_and_closes_client(
     db_session: Session, status: int, code: GoogleWorkspaceErrorCode
 ) -> None:
-    service, factory, connector, actor = service_for(
-        db_session, privileges=http_error(status)
-    )
+    service, factory, connector, actor = service_for(db_session, privileges=http_error(status))
     with pytest.raises(GoogleWorkspaceError) as error:
         service.list_privileges(actor=actor, organization_id=connector.organization_id)
     assert error.value.code == code
@@ -522,8 +516,7 @@ def test_privilege_endpoint_returns_catalogue_with_count_only_audit(
     )
     with patch("app.api.v1.router.GoogleWorkspaceAdminRoles.from_settings", return_value=service):
         response = client.post(
-            f"/api/v1/organizations/{connector.organization_id}/google-workspace/"
-            f"{PRIVILEGES_PATH}",
+            f"/api/v1/organizations/{connector.organization_id}/google-workspace/{PRIVILEGES_PATH}",
             headers=auth_headers,
         )
     assert response.status_code == 200
@@ -558,8 +551,7 @@ def test_cross_customer_actor_cannot_read_privilege_catalogue(
     headers = login_headers(client, "privilege-outsider@example.local")
     with patch("app.api.v1.router.GoogleWorkspaceAdminRoles.from_settings") as factory:
         response = client.post(
-            f"/api/v1/organizations/{connector.organization_id}/google-workspace/"
-            f"{PRIVILEGES_PATH}",
+            f"/api/v1/organizations/{connector.organization_id}/google-workspace/{PRIVILEGES_PATH}",
             headers=headers,
         )
     assert response.status_code == 403
@@ -598,8 +590,7 @@ def test_privilege_endpoint_maps_sanitized_errors(
     service.list_privileges.side_effect = GoogleWorkspaceError(code)
     with patch("app.api.v1.router.GoogleWorkspaceAdminRoles.from_settings", return_value=service):
         response = client.post(
-            f"/api/v1/organizations/{connector.organization_id}/google-workspace/"
-            f"{PRIVILEGES_PATH}",
+            f"/api/v1/organizations/{connector.organization_id}/google-workspace/{PRIVILEGES_PATH}",
             headers=auth_headers,
         )
     assert response.status_code == status_code

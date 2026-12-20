@@ -216,9 +216,10 @@ def test_ambiguous_write_classification_is_shared(
 
 
 def test_mutation_audit_metadata_rejects_secrets_and_non_json_values() -> None:
-    assert mutation_audit_metadata(
-        {"operation": "suspend", "previous_suspended": False}
-    ) == {"operation": "suspend", "previous_suspended": False}
+    assert mutation_audit_metadata({"operation": "suspend", "previous_suspended": False}) == {
+        "operation": "suspend",
+        "previous_suspended": False,
+    }
     assert mutation_audit_metadata(None) is None
 
     with pytest.raises(ValueError, match="sensitive"):

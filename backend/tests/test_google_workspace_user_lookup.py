@@ -250,9 +250,7 @@ def test_lookup_returns_only_allowlisted_work_profile_fields(
         customSchemas={"HR": {"secret": "must-not-be-read"}},
     )
 
-    result = GoogleWorkspaceUserLookup(
-        FakeClientFactory(FakeGoogleClient(response))
-    ).lookup(
+    result = GoogleWorkspaceUserLookup(FakeClientFactory(FakeGoogleClient(response))).lookup(
         actor=actor,
         organization_id=connector.organization_id,
         email="person@primary.example",
@@ -267,9 +265,7 @@ def test_lookup_returns_only_allowlisted_work_profile_fields(
     assert result.profile.manager.value == "manager@primary.example"
     assert result.profile.organization_name.value == "WGASuite"
     assert result.profile.organization_location.value == "Amsterdam"
-    assert [item.value for item in result.profile.work_phones.items] == [
-        "+31 20 000 0000"
-    ]
+    assert [item.value for item in result.profile.work_phones.items] == ["+31 20 000 0000"]
     assert [item.value for item in result.profile.work_emails.items] == [
         "person.work@primary.example"
     ]
@@ -311,9 +307,7 @@ def test_lookup_rejects_a_response_that_does_not_match_the_requested_address(
     connector, actor = create_connector(db_session)
 
     with pytest.raises(GoogleWorkspaceError) as exc_info:
-        GoogleWorkspaceUserLookup(
-            FakeClientFactory(FakeGoogleClient(lookup_response()))
-        ).lookup(
+        GoogleWorkspaceUserLookup(FakeClientFactory(FakeGoogleClient(lookup_response()))).lookup(
             actor=actor,
             organization_id=connector.organization_id,
             email="unrelated@example.net",
@@ -358,9 +352,7 @@ def test_lookup_maps_upstream_failures_without_leaking_details(
     connector, actor = create_connector(db_session)
 
     with pytest.raises(GoogleWorkspaceError) as exc_info:
-        GoogleWorkspaceUserLookup(
-            FakeClientFactory(FakeGoogleClient(upstream_error))
-        ).lookup(
+        GoogleWorkspaceUserLookup(FakeClientFactory(FakeGoogleClient(upstream_error))).lookup(
             actor=actor,
             organization_id=connector.organization_id,
             email="person@primary.example",
@@ -597,8 +589,7 @@ def test_customer_viewer_cannot_lookup_even_within_own_tenant(
 
 def test_lookup_requires_authentication(client: TestClient) -> None:
     response = client.post(
-        "/api/v1/organizations/00000000-0000-0000-0000-000000000001/"
-        "google-workspace/users/lookup",
+        "/api/v1/organizations/00000000-0000-0000-0000-000000000001/google-workspace/users/lookup",
         json={"email": "person@example.net"},
     )
 

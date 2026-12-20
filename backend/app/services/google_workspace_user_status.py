@@ -180,9 +180,7 @@ class GoogleWorkspaceUserStatusService:
         )
         confirmation = self.db.scalar(statement)
         if confirmation is not None and self._confirmation_blocks_new_preview(confirmation):
-            raise GoogleWorkspaceError(
-                GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_USED
-            )
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_USED)
         values = {
             "customer_id": organization.customer_id,
             "connector_config_id": connector.id,
@@ -257,18 +255,14 @@ class GoogleWorkspaceUserStatusService:
             )
         )
         if confirmation is None:
-            raise GoogleWorkspaceError(
-                GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_INVALID
-            )
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_INVALID)
         if confirmation.status != "pending":
             raise UserStatusTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_USED,
                 confirmation.target_google_id,
             )
         if confirmation_is_expired(confirmation.expires_at):
-            reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "expired"
-            )
+            reject_pending_confirmation(self.db, type(confirmation), confirmation.id, "expired")
             raise UserStatusTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_EXPIRED,
                 confirmation.target_google_id,
@@ -278,9 +272,7 @@ class GoogleWorkspaceUserStatusService:
                 actor, organization_id, confirmation.target_primary_email, operation
             )
         except UserStatusTargetError as error:
-            reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "rejected"
-            )
+            reject_pending_confirmation(self.db, type(confirmation), confirmation.id, "rejected")
             if error.code in {
                 GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_SUSPENDED,
                 GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_ACTIVE,
@@ -295,14 +287,11 @@ class GoogleWorkspaceUserStatusService:
             or connector.id != confirmation.connector_config_id
             or target.customer_id != confirmation.google_customer_id
             or target.id != confirmation.target_google_id
-            or target.primary_email.casefold()
-            != confirmation.target_primary_email.casefold()
+            or target.primary_email.casefold() != confirmation.target_primary_email.casefold()
             or target.suspended != confirmation.expected_suspended
             or target.suspension_reason != confirmation.expected_suspension_reason
         ):
-            reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "rejected"
-            )
+            reject_pending_confirmation(self.db, type(confirmation), confirmation.id, "rejected")
             raise UserStatusTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_STATE_CHANGED,
                 confirmation.target_google_id,
@@ -396,15 +385,11 @@ class GoogleWorkspaceUserStatusService:
             )
         )
         if target.customer_id != admin.customer_id:
-            raise UserStatusTargetError(
-                GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH, target.id
-            )
+            raise UserStatusTargetError(GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH, target.id)
         try:
             self._validate_eligibility(actor, connector, admin, target, operation)
         except GoogleWorkspaceError as error:
-            raise UserStatusTargetError(
-                error.code, target.id, retryable=error.retryable
-            ) from None
+            raise UserStatusTargetError(error.code, target.id, retryable=error.retryable) from None
         return organization, connector, target
 
     @staticmethod
@@ -421,8 +406,7 @@ class GoogleWorkspaceUserStatusService:
             *(value.casefold() for value in target.non_editable_aliases),
         }
         if target.id == admin.id or (
-            connector.admin_subject_email
-            and connector.admin_subject_email.casefold() in identities
+            connector.admin_subject_email and connector.admin_subject_email.casefold() in identities
         ):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ADMIN_PROTECTED)
         if target.is_super_admin is not False or target.is_delegated_admin is not False:
@@ -442,9 +426,7 @@ class GoogleWorkspaceUserStatusService:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ARCHIVED)
         if operation == "suspend":
             if target.suspended:
-                raise GoogleWorkspaceError(
-                    GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_SUSPENDED
-                )
+                raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_SUSPENDED)
             return
         if not target.suspended:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_ACTIVE)
@@ -488,9 +470,7 @@ class GoogleWorkspaceUserStatusService:
             raise
         except HttpError as error:
             if error.resp.status == 404:
-                raise GoogleWorkspaceError(
-                    GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND
-                ) from None
+                raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND) from None
             raise map_google_api_error(error) from None
         except Exception as error:
             raise map_google_api_error(error) from None
@@ -505,9 +485,7 @@ class GoogleWorkspaceUserStatusService:
     def _confirmation_blocks_new_preview(
         confirmation: GoogleWorkspaceUserStatusConfirmation,
     ) -> bool:
-        return confirmation_blocks_new_preview(
-            confirmation.status, confirmation.expires_at
-        )
+        return confirmation_blocks_new_preview(confirmation.status, confirmation.expires_at)
 
     def _set_confirmation_status(self, confirmation_id: UUID, status: str) -> None:
         set_confirmation_status(
@@ -695,9 +673,7 @@ class GoogleWorkspaceUserStatusReconciliationService:
                 )
                 .execute(num_retries=0)
             )
-            if not isinstance(response, dict) or not isinstance(
-                response.get("primaryEmail"), str
-            ):
+            if not isinstance(response, dict) or not isinstance(response.get("primaryEmail"), str):
                 raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_API_ERROR)
             return GoogleWorkspaceUserLookup._to_result(
                 response, response["primaryEmail"].casefold()

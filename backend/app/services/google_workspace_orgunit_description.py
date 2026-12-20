@@ -484,9 +484,7 @@ class GoogleWorkspaceOrgUnitDescriptionService:
     @staticmethod
     def _normalize_description(value: str) -> str:
         if not isinstance(value, str) or len(value) > 4096:
-            raise GoogleWorkspaceError(
-                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_INVALID
-            )
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_INVALID)
         normalized = value.strip()
         if not normalized:
             # Google accepted both {"description": ""} and {"description": null} live without
@@ -496,9 +494,7 @@ class GoogleWorkspaceOrgUnitDescriptionService:
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_CLEAR_UNSUPPORTED
             )
         if any(ord(character) < 32 and character not in "\n\r\t" for character in normalized):
-            raise GoogleWorkspaceError(
-                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_INVALID
-            )
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_INVALID)
         return normalized
 
     @staticmethod

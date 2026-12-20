@@ -395,9 +395,7 @@ def test_owner_grant_is_invalidated_by_connector_revision_change(db_session: Ses
 def test_stale_role_or_session_rejects_without_write(
     db_session: Session, observed: dict[str, str], session: str
 ) -> None:
-    setup = setup_service(
-        db_session, [*resolution(member_response()), *resolution(observed)]
-    )
+    setup = setup_service(db_session, [*resolution(member_response()), *resolution(observed)])
     previewed = preview(setup, "MANAGER")
 
     with pytest.raises(GoogleWorkspaceError) as raised:
@@ -474,9 +472,7 @@ def test_ineligible_role_changes_fail_closed_at_preview(
     extra: dict[str, Any] | None,
     expected: GoogleWorkspaceErrorCode,
 ) -> None:
-    clients = (
-        resolution(observed) if observed is not None else resolution()
-    )
+    clients = resolution(observed) if observed is not None else resolution()
     if expected == GoogleWorkspaceErrorCode.GROUP_MEMBER_UNSUPPORTED:
         # The nested group has no Directory user identity; CORE-003 resolution lists members.
         clients = [group_resolution_client(), members(observed)]  # type: ignore[arg-type]
@@ -666,9 +662,7 @@ def test_member_listing_marks_role_change_support() -> None:
 
 
 def _route(organization_id: object, suffix: str = "") -> str:
-    return (
-        f"/api/v1/organizations/{organization_id}/google-workspace/groups/members/role{suffix}"
-    )
+    return f"/api/v1/organizations/{organization_id}/google-workspace/groups/members/role{suffix}"
 
 
 def test_api_flow_is_session_bound_no_store_and_audit_redacted(
@@ -765,9 +759,7 @@ def test_customer_user_and_foreign_admin_cannot_change_roles(
     foreign_admin = add_user(db_session, "group-role-foreign@example.test")
     add_membership(db_session, foreign_admin, other["id"], "customer_admin")
 
-    with patch(
-        "app.api.v1.router.GoogleWorkspaceGroupMemberRoleService.from_settings"
-    ) as factory:
+    with patch("app.api.v1.router.GoogleWorkspaceGroupMemberRoleService.from_settings") as factory:
         for email in (customer_user.email, foreign_admin.email):
             headers = login_headers(client, email)
             for suffix, payload in (

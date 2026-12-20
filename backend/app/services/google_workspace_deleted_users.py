@@ -251,9 +251,7 @@ class GoogleWorkspaceDeletedUsers:
         return users, token if isinstance(token, str) and token else None
 
     @classmethod
-    def _to_user(
-        cls, value: Any, customer_id: str, now: datetime
-    ) -> GoogleWorkspaceDeletedUser:
+    def _to_user(cls, value: Any, customer_id: str, now: datetime) -> GoogleWorkspaceDeletedUser:
         if not isinstance(value, dict):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_API_ERROR)
         google_id = value.get("id")

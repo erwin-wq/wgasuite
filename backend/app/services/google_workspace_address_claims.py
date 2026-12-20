@@ -165,7 +165,11 @@ def group_alias_claim_exists(
 
 
 def group_creation_claim_exists(db: Session, *, organization_id: UUID, address: str) -> bool:
-    """Whether a pending or unresolved DIR-002.2 group creation claims ``address``."""
+    """Whether a pending or unresolved DIR-002.2 group creation claims ``address``.
+
+    An executing or unknown DIR-002.3 group deletion also keeps the deleted group's primary
+    address claimed: the address only becomes free once the deletion is observed.
+    """
 
     rows = db.scalars(
         select(GoogleWorkspaceGroupChangeConfirmation).where(
@@ -174,7 +178,30 @@ def group_creation_claim_exists(db: Session, *, organization_id: UUID, address: 
             GoogleWorkspaceGroupChangeConfirmation.group_email_key == address.strip().casefold(),
         )
     ).all()
-    return any(confirmation_claim_is_active(row.status, row.expires_at) for row in rows)
+    if any(confirmation_claim_is_active(row.status, row.expires_at) for row in rows):
+        return True
+    return group_deletion_claim_exists(db, organization_id=organization_id, address=address)
+
+
+def group_deletion_claim_exists(db: Session, *, organization_id: UUID, address: str) -> bool:
+    """Whether an executing or unknown DIR-002.3 group deletion still holds ``address``.
+
+    A pending deletion does not claim the address (the group still owns it in Google, so every
+    address check already sees it); a succeeded, reconciled or failed one no longer does.
+    """
+
+    return (
+        db.scalar(
+            select(GoogleWorkspaceGroupChangeConfirmation.id).where(
+                GoogleWorkspaceGroupChangeConfirmation.organization_id == organization_id,
+                GoogleWorkspaceGroupChangeConfirmation.operation == "group_delete",
+                GoogleWorkspaceGroupChangeConfirmation.group_email_key
+                == address.strip().casefold(),
+                GoogleWorkspaceGroupChangeConfirmation.status.in_(("executing", "unknown")),
+            )
+        )
+        is not None
+    )
 
 
 def close_directory_client(client: Any | None, organization_id: UUID) -> None:

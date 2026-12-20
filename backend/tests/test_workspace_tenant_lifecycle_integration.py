@@ -156,9 +156,7 @@ def test_complete_isolated_tenant_lifecycle_journey(db_session: Session, tmp_pat
         failed.verify_identity(
             platform_admin, connector.id, failed_candidate.id, failed_candidate.revision
         )
-    failed.cancel(
-        platform_admin, connector.id, failed_candidate.id, failed_candidate.revision
-    )
+    failed.cancel(platform_admin, connector.id, failed_candidate.id, failed_candidate.revision)
     db_session.refresh(connector)
     original_revision = connector.connection_config_revision
 
@@ -269,9 +267,7 @@ def test_complete_isolated_tenant_lifecycle_journey(db_session: Session, tmp_pat
     )
     db_session.refresh(connector)
     removal = removal_service(db_session, tmp_path)
-    plan = removal.create_plan(
-        platform_admin, connector.id, "connector_and_organization", backup()
-    )
+    plan = removal.create_plan(platform_admin, connector.id, "connector_and_organization", backup())
     approve(removal, platform_admin, plan)
     organization_receipt = execute(removal, platform_admin, plan)
     db_session.expire_all()
@@ -327,9 +323,7 @@ def test_recovery_lockdown_blocks_direct_lifecycle_client_paths(
     )
     replacement.settings.google_workspace_recovery_lockdown = True
     with pytest.raises(ReplacementError) as replacement_error:
-        replacement.verify_identity(
-            platform_admin, connector.id, candidate.id, candidate.revision
-        )
+        replacement.verify_identity(platform_admin, connector.id, candidate.id, candidate.revision)
     assert replacement_error.value.code == "recovery_lockdown"
     replacement.cancel(platform_admin, connector.id, candidate.id, candidate.revision)
 
@@ -347,9 +341,7 @@ def test_recovery_lockdown_blocks_direct_lifecycle_client_paths(
     other_organization = Organization(name="Recovery draft organization", customer=other_customer)
     db_session.add_all([other_customer, other_organization])
     db_session.commit()
-    onboarding = onboarding_service(
-        db_session, tmp_path, "second-lifecycle-admin@example.invalid"
-    )
+    onboarding = onboarding_service(db_session, tmp_path, "second-lifecycle-admin@example.invalid")
     draft = onboarding.create(
         platform_admin,
         WorkspaceOnboardingDraftCreate(

@@ -45,9 +45,7 @@ class GoogleWorkspaceCapabilityEvidence(UUIDPrimaryKeyMixin, TimestampMixin, Bas
     last_successful_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
-    last_failed_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    last_failed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     probe_contract_version: Mapped[str | None] = mapped_column(String(64), nullable=True)
     api_method: Mapped[str | None] = mapped_column(String(160), nullable=True)
     required_scope: Mapped[str | None] = mapped_column(String(512), nullable=True)
@@ -59,6 +57,4 @@ class GoogleWorkspaceCapabilityEvidence(UUIDPrimaryKeyMixin, TimestampMixin, Bas
     )
     active_run_id: Mapped[uuid.UUID | None] = mapped_column(Uuid(as_uuid=True), nullable=True)
 
-    connector_config: Mapped["ConnectorConfig"] = relationship(
-        back_populates="capability_evidence"
-    )
+    connector_config: Mapped["ConnectorConfig"] = relationship(back_populates="capability_evidence")

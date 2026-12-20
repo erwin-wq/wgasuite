@@ -131,9 +131,7 @@ WRITABLE_SKUS: dict[str, frozenset[str]] = {
         }
     ),
     "Google-Vault": frozenset({"Google-Vault", "Google-Vault-Former-Employee"}),
-    "101033": frozenset(
-        {"1010330003", "1010330004", "1010330002", "1010330005", "1010330006"}
-    ),
+    "101033": frozenset({"1010330003", "1010330004", "1010330002", "1010330005", "1010330006"}),
     "101043": frozenset({"1010430002", "1010430003", "1010430001"}),
     "101001": frozenset({"1010010001"}),
     "101005": frozenset({"1010050001"}),
@@ -152,8 +150,7 @@ ASSIGN_IMPACT_WARNINGS = (
     "otherwise Google refuses the assignment.",
     "The user gains access to the services included in this SKU, subject to the tenant's "
     "service settings for the user's organizational unit.",
-    "Assigning a license does not change the user's password, organizational unit, groups or "
-    "data.",
+    "Assigning a license does not change the user's password, organizational unit, groups or data.",
 )
 REASSIGN_IMPACT_WARNINGS = (
     "The current SKU is replaced by the selected SKU in one request. Services that are not "
@@ -403,9 +400,7 @@ class GoogleWorkspaceLicenseChangeService:
         if conflicting_user_mutation_exists(
             self.db, organization_id=organization_id, target_google_id=target.id
         ):
-            raise GoogleWorkspaceError(
-                GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_USED
-            )
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_USED)
         grant_id: UUID | None = None
         if intent.operation in DROPPING_OPERATIONS:
             assert reauthentication_token is not None
@@ -536,9 +531,7 @@ class GoogleWorkspaceLicenseChangeService:
             confirmation_id=confirmation.id,
             token_digest=confirmation_token_digest(confirmation_token),
         ):
-            raise GoogleWorkspaceError(
-                GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_USED
-            )
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_USED)
         try:
             self._write(actor, organization_id, intent, target.primary_email)
         except GoogleWorkspaceError as error:
@@ -815,10 +808,7 @@ class GoogleWorkspaceLicenseChangeService:
             *(value.casefold() for value in target.aliases),
             *(value.casefold() for value in target.non_editable_aliases),
         }
-        if (
-            target.id == administrator.id
-            or connector.admin_subject_email.casefold() in identities
-        ):
+        if target.id == administrator.id or connector.admin_subject_email.casefold() in identities:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ADMIN_PROTECTED)
         if actor.email.casefold() in identities:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_SELF_PROTECTED)
@@ -862,18 +852,12 @@ class GoogleWorkspaceLicenseChangeService:
             confirmation.requested_changes_digest,
             self._intent_digest(intent, impact_acknowledged),
         ):
-            raise GoogleWorkspaceError(
-                GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_INVALID
-            )
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_INVALID)
         if confirmation.status != "pending":
-            raise GoogleWorkspaceError(
-                GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_USED
-            )
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_USED)
         if confirmation_is_expired(confirmation.expires_at):
             self._reject_pending(confirmation.id, "expired")
-            raise GoogleWorkspaceError(
-                GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_EXPIRED
-            )
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_EXPIRED)
         return confirmation
 
     def _validate_local_bindings(
@@ -945,9 +929,7 @@ class GoogleWorkspaceLicenseChangeService:
             for index, sku in enumerate(product.skus):
                 if self.monotonic() >= deadline:
                     raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_STATE_INCOMPLETE)
-                if self._holds(
-                    client, product, sku.sku_id, primary_email, first_sku=index == 0
-                ):
+                if self._holds(client, product, sku.sku_id, primary_email, first_sku=index == 0):
                     held.append(sku.sku_id)
         finally:
             _close(client, organization_id)

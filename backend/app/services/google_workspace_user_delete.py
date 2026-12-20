@@ -304,9 +304,10 @@ class GoogleWorkspaceUserDeleteService:
             actor, organization_id, confirmation.target_google_id
         )
         self._validate_bound_state(confirmation, organization, connector, target, session_binding)
-        if typed_confirmation.strip().casefold() != self.typed_confirmation(
-            target.primary_email
-        ).casefold():
+        if (
+            typed_confirmation.strip().casefold()
+            != self.typed_confirmation(target.primary_email).casefold()
+        ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_TYPED_CONFIRMATION_INVALID
             )

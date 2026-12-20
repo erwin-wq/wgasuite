@@ -294,9 +294,7 @@ def test_guest_or_unknown_guest_status_is_rejected_without_write(
     is_guest: bool | None,
     expected: GoogleWorkspaceErrorCode,
 ) -> None:
-    move, factory, connector, actor, _ = service(
-        db_session, user_response("/", is_guest=is_guest)
-    )
+    move, factory, connector, actor, _ = service(db_session, user_response("/", is_guest=is_guest))
 
     with pytest.raises(GoogleWorkspaceError) as rejected:
         move.preview_move(
@@ -643,8 +641,7 @@ def test_preview_endpoint_audits_paths_without_confirmation_token(
         return_value=fake,
     ):
         response = client.post(
-            f"/api/v1/organizations/{organization['id']}"
-            "/google-workspace/users/orgunit/preview",
+            f"/api/v1/organizations/{organization['id']}/google-workspace/users/orgunit/preview",
             json={"user_id": "immutable-user-1", "destination_org_unit_id": "id:engineering"},
             headers=auth_headers,
         )
@@ -665,14 +662,11 @@ def test_non_admin_cannot_preview_move(
     db_session: Session,
 ) -> None:
     customer = create_customer(client, auth_headers, "OU Move Customer")
-    organization = create_organization(
-        client, auth_headers, customer["id"], "OU Move Restricted"
-    )
+    organization = create_organization(client, auth_headers, customer["id"], "OU Move Restricted")
     actor = add_user(db_session, "ou-move-user@example.invalid")
     add_membership(db_session, actor, customer["id"], "customer_user")
     response = client.post(
-        f"/api/v1/organizations/{organization['id']}"
-        "/google-workspace/users/orgunit/preview",
+        f"/api/v1/organizations/{organization['id']}/google-workspace/users/orgunit/preview",
         json={"user_id": "user-1", "destination_org_unit_id": "id:engineering"},
         headers=login_headers(client, actor.email),
     )

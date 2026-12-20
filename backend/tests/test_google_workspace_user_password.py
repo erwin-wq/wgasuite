@@ -54,9 +54,7 @@ def profile(flag: bool) -> GoogleWorkspaceUserProfile:
         work_emails=contacts,
         recovery_email=unavailable,
         recovery_phone=unavailable,
-        password_change_required=GoogleWorkspaceUserProfileValue(
-            status="available", value=flag
-        ),
+        password_change_required=GoogleWorkspaceUserProfileValue(status="available", value=flag),
     )
 
 
@@ -148,9 +146,7 @@ class FakeRoles:
         if kwargs["user_id"] == self.lookup.target.id:
             return WorkspaceUserRoleAssignmentInventory(self.lookup.target, ())
         assert kwargs["user_id"] == self.lookup.admin.id
-        return WorkspaceUserRoleAssignmentInventory(
-            self.lookup.admin, self.admin_assignments
-        )
+        return WorkspaceUserRoleAssignmentInventory(self.lookup.admin, self.admin_assignments)
 
 
 class FakeRequest:
@@ -214,7 +210,11 @@ def setup_service(db: Session, responses: list[Any]) -> Setup:
     roles = FakeRoles(lookup)
     factory = FakeFactory(responses)
     updates = GoogleWorkspaceUserUpdateService(
-        db, factory, lookup, SimpleNamespace(), roles  # type: ignore[arg-type]
+        db,
+        factory,
+        lookup,
+        SimpleNamespace(),
+        roles,  # type: ignore[arg-type]
     )
     service = GoogleWorkspaceUserPasswordService(
         db,
@@ -268,8 +268,7 @@ def test_wrong_local_password_fails_before_google_or_grant(db_session: Session) 
         )
 
     assert (
-        raised.value.code
-        == GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_REAUTHENTICATION_FAILED
+        raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_REAUTHENTICATION_FAILED
     )
     assert setup.lookup.by_id_calls == 0
     assert db_session.query(WorkspaceTenantReauthenticationGrant).count() == 0
@@ -300,8 +299,10 @@ def test_preview_consumes_session_bound_reauthentication_without_secret_persiste
 
     grant = db_session.query(WorkspaceTenantReauthenticationGrant).one()
     confirmation = db_session.query(GoogleWorkspaceUserUpdateConfirmation).one()
-    persisted = " ".join(str(value) for value in vars(grant).values()) + " " + " ".join(
-        str(value) for value in vars(confirmation).values()
+    persisted = (
+        " ".join(str(value) for value in vars(grant).values())
+        + " "
+        + " ".join(str(value) for value in vars(confirmation).values())
     )
     assert grant.consumed_at is not None
     assert grant.session_binding_digest == "session-binding"
@@ -606,9 +607,11 @@ def test_expired_reauthentication_and_confirmation_cannot_be_used(db_session: Se
     # A fresh service setup uses another tenant because the expired grant remains evidence.
     second = setup_service(db_session, [])
     preview = authorize(second)
-    confirmation = db_session.query(GoogleWorkspaceUserUpdateConfirmation).filter_by(
-        organization_id=second.organization.id
-    ).one()
+    confirmation = (
+        db_session.query(GoogleWorkspaceUserUpdateConfirmation)
+        .filter_by(organization_id=second.organization.id)
+        .one()
+    )
     confirmation.expires_at = datetime.now(UTC) - timedelta(seconds=1)
     db_session.commit()
     with pytest.raises(GoogleWorkspaceError) as expired_confirmation:
@@ -697,8 +700,7 @@ def test_request_validation_never_reflects_malformed_password_input(
     marker = "fictional-validation-secret-marker"
 
     response = client.post(
-        f"/api/v1/organizations/{connector.organization_id}"
-        "/google-workspace/users/password/reset",
+        f"/api/v1/organizations/{connector.organization_id}/google-workspace/users/password/reset",
         headers=auth_headers,
         json={
             "confirmation_token": "x" * 32,

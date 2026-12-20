@@ -174,9 +174,7 @@ def delegation_service(
         "admin@example.com": identity("admin@example.com", google_id="admin-id"),
         "owner@example.com": identity("owner@example.com", google_id="owner-id"),
         "delegate@example.com": identity("delegate@example.com", google_id="delegate-id"),
-        "delegate.alias@example.com": identity(
-            "delegate@example.com", google_id="delegate-id"
-        ),
+        "delegate.alias@example.com": identity("delegate@example.com", google_id="delegate-id"),
     }
     identities.update(extra_identities or {})
     factory = FakeClientFactory(clients)
@@ -424,12 +422,12 @@ def test_ineligible_owner_is_rejected_before_gmail_call(
 
 
 @pytest.mark.parametrize("attribute", ["suspended", "archived", "mailbox"])
-def test_ineligible_delegate_is_rejected_for_create(
-    db_session: Session, attribute: str
-) -> None:
+def test_ineligible_delegate_is_rejected_for_create(db_session: Session, attribute: str) -> None:
     overrides = {attribute: False if attribute == "mailbox" else True}
     delegate = identity(
-        "delegate@example.com", google_id="delegate-id", **overrides  # type: ignore[arg-type]
+        "delegate@example.com",
+        google_id="delegate-id",
+        **overrides,  # type: ignore[arg-type]
     )
     service, factory, _, organization_id, actor = delegation_service(
         db_session, [], extra_identities={"delegate@example.com": delegate}

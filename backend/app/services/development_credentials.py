@@ -21,9 +21,7 @@ def load_development_credentials() -> DevelopmentCredentials | None:
 
     if email and password:
         if password.startswith("replace-with-"):
-            raise RuntimeError(
-                "DEVELOPMENT_ADMIN_PASSWORD still contains an example placeholder."
-            )
+            raise RuntimeError("DEVELOPMENT_ADMIN_PASSWORD still contains an example placeholder.")
         return DevelopmentCredentials(email=email, password=password)
 
     if environment == "development":

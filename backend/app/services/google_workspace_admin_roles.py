@@ -619,7 +619,10 @@ class GoogleWorkspaceAdminRoles:
             )
         elif assignment.assignee_type == "GROUP":
             principal = self._resolve_group_principal(
-                actor, organization_id, customer_id, assignment.assigned_to,
+                actor,
+                organization_id,
+                customer_id,
+                assignment.assigned_to,
                 request_timeout_seconds,
             )
         elif assignment.assignee_type == "SERVICE_ACCOUNT":
@@ -852,9 +855,7 @@ class GoogleWorkspaceAdminRoles:
                 reason="conflicting_customer_identity_indexes",
             )
         if user_matches == 1:
-            return self._resolve_user_principal(
-                actor, organization_id, customer_id, principal_id
-            )
+            return self._resolve_user_principal(actor, organization_id, customer_id, principal_id)
         if group_matches == 1:
             return self._resolve_group_principal(
                 actor,

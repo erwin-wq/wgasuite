@@ -280,8 +280,7 @@ def test_filters_and_search_are_forwarded_as_server_side_query(db_session: Sessi
     request = factory.client.users_resource.list_kwargs
     assert request is not None
     assert request["query"] == (
-        "givenName:Alex* orgUnitPath='/Engineering' isSuspended=false "
-        "isAdmin=true isArchived=false"
+        "givenName:Alex* orgUnitPath='/Engineering' isSuspended=false isAdmin=true isArchived=false"
     )
 
 
@@ -460,8 +459,7 @@ def test_cross_tenant_directory_access_is_denied_before_service_creation(
 
 def test_directory_requires_authentication(client: TestClient) -> None:
     response = client.post(
-        "/api/v1/organizations/00000000-0000-0000-0000-000000000001/"
-        "google-workspace/users/list",
+        "/api/v1/organizations/00000000-0000-0000-0000-000000000001/google-workspace/users/list",
         json={},
     )
 

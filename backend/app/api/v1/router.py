@@ -2981,9 +2981,7 @@ def list_google_workspace_admin_privileges(
         },
     )
     return GoogleWorkspacePrivilegeCatalogRead(
-        privileges=[
-            GoogleWorkspacePrivilegeRead(**entry.__dict__) for entry in catalog.privileges
-        ],
+        privileges=[GoogleWorkspacePrivilegeRead(**entry.__dict__) for entry in catalog.privileges],
         privilege_count=len(catalog.privileges),
         service_count=catalog.service_count,
     )

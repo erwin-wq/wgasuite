@@ -9,9 +9,7 @@ ORGUNIT_ID_PATTERN = r"^[A-Za-z0-9:_-]+$"
 
 class UserOrgUnitMovePreviewRequest(BaseModel):
     user_id: str = Field(min_length=1, max_length=255)
-    destination_org_unit_id: str = Field(
-        min_length=1, max_length=256, pattern=ORGUNIT_ID_PATTERN
-    )
+    destination_org_unit_id: str = Field(min_length=1, max_length=256, pattern=ORGUNIT_ID_PATTERN)
 
     @field_validator("user_id", "destination_org_unit_id", mode="before")
     @classmethod

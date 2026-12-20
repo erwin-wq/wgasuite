@@ -320,9 +320,7 @@ class GoogleWorkspaceOrgUnitOccupancy:
             customer_id=customer_id,
             request_timeout_seconds=request_timeout_seconds,
         )
-        _, destination_chain, path_by_id = self._locate(
-            hierarchy.roots, destination_org_unit_id
-        )
+        _, destination_chain, path_by_id = self._locate(hierarchy.roots, destination_org_unit_id)
         source_chain = self._locate_path(hierarchy.roots, source_org_unit_path)
         inventory = self.admin_roles.list_inventory_for_verified_customer(
             actor=actor,

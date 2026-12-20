@@ -159,9 +159,7 @@ def status_service(
     )
     lookup = FakeLookup(
         {
-            "admin@example.com": identity(
-                "admin@example.com", "admin-1", is_super_admin=True
-            ),
+            "admin@example.com": identity("admin@example.com", "admin-1", is_super_admin=True),
             target.primary_email: target,
             **{alias: target for alias in target.aliases},
         }
@@ -274,10 +272,7 @@ def test_reactivation_requires_verified_admin_suspension_reason(
             user_email=target.primary_email,
         )
 
-    assert (
-        exc_info.value.code
-        == GoogleWorkspaceErrorCode.GOOGLE_USER_SUSPENSION_REASON_UNSUPPORTED
-    )
+    assert exc_info.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_SUSPENSION_REASON_UNSUPPORTED
 
 
 @pytest.mark.parametrize(
@@ -298,9 +293,7 @@ def test_execute_uses_immutable_id_exact_payload_write_scope_and_no_retry(
         "person@example.com", "immutable-user-1", suspended=initial_suspended, reason=reason
     )
     client = FakeDirectoryClient(google_response(target, requested))
-    service, factory, connector, actor, _ = status_service(
-        db_session, [client], target=target
-    )
+    service, factory, connector, actor, _ = status_service(db_session, [client], target=target)
     preview = service.preview_change(
         actor=actor,
         organization_id=connector.organization_id,
@@ -355,7 +348,6 @@ def test_confirmation_is_single_use(db_session: Session) -> None:
             confirmation_token=preview.confirmation_token,
         )
     assert replay.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_USED
-
 
 
 def test_changed_account_state_between_preview_and_confirmation_is_rejected(
@@ -573,8 +565,7 @@ def test_preview_endpoint_records_immutable_id_without_confirmation_token(
         return_value=fake_service,
     ):
         response = client.post(
-            f"/api/v1/organizations/{organization['id']}"
-            "/google-workspace/users/suspend/preview",
+            f"/api/v1/organizations/{organization['id']}/google-workspace/users/suspend/preview",
             json={"user_email": "person@example.com"},
             headers=auth_headers,
         )
@@ -596,15 +587,12 @@ def test_connector_operator_cannot_preview_user_status_change(
     db_session: Session,
 ) -> None:
     customer = create_customer(client, auth_headers, "Status RBAC Customer")
-    organization = create_organization(
-        client, auth_headers, customer["id"], "Status RBAC Org"
-    )
+    organization = create_organization(client, auth_headers, customer["id"], "Status RBAC Org")
     operator = add_user(db_session, "status-operator@example.test")
     add_membership(db_session, operator, customer["id"], "customer_user")
 
     response = client.post(
-        f"/api/v1/organizations/{organization['id']}"
-        "/google-workspace/users/suspend/preview",
+        f"/api/v1/organizations/{organization['id']}/google-workspace/users/suspend/preview",
         json={"user_email": "person@example.test"},
         headers=login_headers(client, operator.email),
     )
@@ -647,8 +635,7 @@ def test_mutation_endpoint_audits_immutable_target_and_safe_state(
         return_value=fake_service,
     ):
         response = client.post(
-            f"/api/v1/organizations/{organization['id']}"
-            "/google-workspace/users/suspend",
+            f"/api/v1/organizations/{organization['id']}/google-workspace/users/suspend",
             json={"confirmation_token": token},
             headers=auth_headers,
         )
@@ -694,8 +681,7 @@ def test_ambiguous_mutation_and_reconciliation_have_separate_safe_audits(
         return_value=fake_mutation_service,
     ):
         mutation_response = client.post(
-            f"/api/v1/organizations/{organization['id']}"
-            "/google-workspace/users/suspend",
+            f"/api/v1/organizations/{organization['id']}/google-workspace/users/suspend",
             json={"confirmation_token": token},
             headers=auth_headers,
         )
@@ -722,8 +708,7 @@ def test_ambiguous_mutation_and_reconciliation_have_separate_safe_audits(
         return_value=fake_reconciliation,
     ):
         reconciliation_response = client.post(
-            f"/api/v1/organizations/{organization['id']}"
-            "/google-workspace/users/suspend/reconcile",
+            f"/api/v1/organizations/{organization['id']}/google-workspace/users/suspend/reconcile",
             json={"confirmation_token": token},
             headers=auth_headers,
         )

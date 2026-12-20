@@ -97,10 +97,13 @@ def test_file_credential_provider_resolves_tenant_scoped_reference(tmp_path: Pat
 
     provider = FileCredentialProvider(tmp_path)
 
-    assert provider.load_service_account_info(
-        organization_id=organization_id,
-        credential_ref="workspace",
-    ) == expected
+    assert (
+        provider.load_service_account_info(
+            organization_id=organization_id,
+            credential_ref="workspace",
+        )
+        == expected
+    )
 
 
 def test_file_credential_provider_returns_safe_typed_missing_error(tmp_path: Path) -> None:
@@ -540,9 +543,7 @@ def test_documented_google_reasons_are_allowlisted_without_exposing_content(
     reason: str, expected_code: str, expected_retryable: bool
 ) -> None:
     content = (
-        '{"error":{"errors":[{"reason":"'
-        + reason
-        + '","message":"private tenant detail"}]}}'
+        '{"error":{"errors":[{"reason":"' + reason + '","message":"private tenant detail"}]}}'
     ).encode()
 
     mapped = map_google_api_error(HttpError(Response({"status": "403"}), content))
@@ -842,12 +843,8 @@ def test_client_factory_uses_requested_service_version_scopes_and_fresh_clients(
     assert all(call[1]["cache_discovery"] is False for call in builder_calls)
     assert builder_calls[0][1]["http"].credentials.subject == "admin@example.com"
     assert builder_calls[0][1]["http"].http.timeout == 20.0
-    assert credential_constructor.call_args_list[0].kwargs["scopes"] == (
-        "scope:users.readonly",
-    )
-    assert credential_constructor.call_args_list[1].kwargs["scopes"] == (
-        "scope:gmail.delegates",
-    )
+    assert credential_constructor.call_args_list[0].kwargs["scopes"] == ("scope:users.readonly",)
+    assert credential_constructor.call_args_list[1].kwargs["scopes"] == ("scope:gmail.delegates",)
 
 
 def test_gmail_reconciliation_can_only_shorten_the_configured_request_timeout(

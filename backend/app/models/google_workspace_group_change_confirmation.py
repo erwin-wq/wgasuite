@@ -17,26 +17,28 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, UUIDPrimaryKeyMixin
 
-GROUP_CHANGE_OPERATION_CHECK = "operation IN ('group_create','group_update')"
+GROUP_CHANGE_OPERATION_CHECK = "operation IN ('group_create','group_update','group_delete')"
 GROUP_CHANGE_STATUS_CHECK = (
     "status IN ('pending','executing','succeeded','failed','unknown','reconciled',"
     "'rejected','expired','invalidated')"
 )
-# Creation always needs a purpose-scoped reauthentication grant; the name/description update is
-# a non-destructive change confirmed by an impact acknowledgement only.
+# Creation and deletion always need a purpose-scoped reauthentication grant; the
+# name/description update is a non-destructive change confirmed by an impact acknowledgement only.
 GROUP_CHANGE_REAUTH_CHECK = (
-    "(operation = 'group_create' AND reauthentication_grant_id IS NOT NULL) OR "
+    "(operation IN ('group_create','group_delete') AND reauthentication_grant_id IS NOT NULL) OR "
     "(operation = 'group_update' AND reauthentication_grant_id IS NULL)"
 )
-# An update always targets an existing group by immutable ID.
+# An update or a deletion always targets an existing group by immutable ID.
 GROUP_CHANGE_TARGET_CHECK = "operation = 'group_create' OR group_google_id IS NOT NULL"
 
 
 class GoogleWorkspaceGroupChangeConfirmation(UUIDPrimaryKeyMixin, Base):
-    """Digest-only, single-use approval for one guarded ``groups.insert`` or ``groups.patch``.
+    """Digest-only, single-use approval for one guarded ``groups.insert``, ``groups.patch`` or
+    ``groups.delete``.
 
     ``target_key`` is ``email:<address>`` for a creation (the address claim) and
-    ``group:<immutable id>`` for an update, so one row per address or group serializes changes.
+    ``group:<immutable id>`` for an update or deletion, so one row per address or group
+    serializes changes.
     Only digests of the requested name/description are stored, never the values themselves.
     """
 
