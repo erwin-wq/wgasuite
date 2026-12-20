@@ -703,8 +703,6 @@ def test_always_protected_targets_are_refused_even_for_platform_admins(
 ) -> None:
     setup = setup_service(db_session)
     setup.state.target = target
-    if target.id == ADMIN_ID:
-        setup.state.target = replace(target)
     with pytest.raises(GoogleWorkspaceError) as protected:
         setup.service.reauthenticate(
             actor=setup.actor,
