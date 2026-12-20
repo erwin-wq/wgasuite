@@ -14,6 +14,9 @@ from app.models.google_workspace_delegate_confirmation import (
 from app.models.google_workspace_group_alias_confirmation import (
     GoogleWorkspaceGroupAliasConfirmation,
 )
+from app.models.google_workspace_group_change_confirmation import (
+    GoogleWorkspaceGroupChangeConfirmation,
+)
 from app.models.google_workspace_group_membership_confirmation import (
     GoogleWorkspaceGroupMembershipConfirmation,
 )
@@ -75,6 +78,7 @@ __all__ = [
     "GoogleWorkspaceDelegateConfirmation",
     "GoogleWorkspaceCapabilityEvidence",
     "GoogleWorkspaceGroupAliasConfirmation",
+    "GoogleWorkspaceGroupChangeConfirmation",
     "GoogleWorkspaceGroupMembershipConfirmation",
     "GoogleWorkspaceLicenseChangeConfirmation",
     "GoogleWorkspaceOrgUnitCreationConfirmation",

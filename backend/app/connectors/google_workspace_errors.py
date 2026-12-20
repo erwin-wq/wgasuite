@@ -309,6 +309,22 @@ class GoogleWorkspaceErrorCode(StrEnum):
     LICENSE_CHANGE_REAUTHENTICATION_FAILED = "license_change_reauthentication_failed"
     LICENSE_CHANGE_REAUTHENTICATION_REQUIRED = "license_change_reauthentication_required"
     LICENSE_CHANGE_RECONCILIATION_NOT_AVAILABLE = "license_change_reconciliation_not_available"
+    GROUP_CHANGE_INPUT_INVALID = "group_change_input_invalid"
+    GROUP_CHANGE_DOMAIN_INVALID = "group_change_domain_invalid"
+    GROUP_CHANGE_ADDRESS_CONFLICT = "group_change_address_conflict"
+    GROUP_CHANGE_DELETED_CONFLICT = "group_change_deleted_conflict"
+    GROUP_CHANGE_UNCHANGED = "group_change_unchanged"
+    GROUP_CHANGE_DESCRIPTION_CLEAR_UNSUPPORTED = "group_change_description_clear_unsupported"
+    GROUP_CHANGE_UNRESOLVED = "group_change_unresolved"
+    GROUP_CHANGE_STATE_CHANGED = "group_change_state_changed"
+    GROUP_CHANGE_CONFIRMATION_INVALID = "group_change_confirmation_invalid"
+    GROUP_CHANGE_CONFIRMATION_EXPIRED = "group_change_confirmation_expired"
+    GROUP_CHANGE_CONFIRMATION_USED = "group_change_confirmation_used"
+    GROUP_CHANGE_TYPED_CONFIRMATION_INVALID = "group_change_typed_confirmation_invalid"
+    GROUP_CHANGE_REAUTHENTICATION_FAILED = "group_change_reauthentication_failed"
+    GROUP_CHANGE_REAUTHENTICATION_REQUIRED = "group_change_reauthentication_required"
+    GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE = "group_change_reconciliation_not_available"
+    GROUP_CHANGE_RESOLUTION_TOO_EARLY = "group_change_resolution_too_early"
     GOOGLE_SUBJECT_NOT_FOUND = "google_subject_not_found"
     GOOGLE_SUBJECT_MISMATCH = "google_subject_mismatch"
     ORGANIZATION_ACCESS_DENIED = "organization_access_denied"
@@ -1101,6 +1117,59 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.LICENSE_CHANGE_RECONCILIATION_NOT_AVAILABLE: (
         "No unresolved license change is available for reconciliation."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_INPUT_INVALID: (
+        "Enter a valid group address, a name of at most 73 characters and a description of at "
+        "most 4,096 characters without control characters."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_DOMAIN_INVALID: (
+        "Choose a verified primary or secondary domain of this Workspace tenant."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_ADDRESS_CONFLICT: (
+        "A user, group, alias or pending Workspace change already uses that address."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_DELETED_CONFLICT: (
+        "A recently deleted user still reserves that address."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_UNCHANGED: (
+        "The requested name and description match the group's current values."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_DESCRIPTION_CLEAR_UNSUPPORTED: (
+        "Clearing a group description is not supported here. Enter a new description or change "
+        "it in Google Admin."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_UNRESOLVED: (
+        "An earlier change for this group or address has an unresolved outcome. Reconcile or "
+        "resolve it first."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_STATE_CHANGED: (
+        "The group, its address, the tenant connection or the session changed after the "
+        "preview. Nothing was sent to Google; review the change again."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_CONFIRMATION_INVALID: (
+        "The group change confirmation is invalid. Preview the change again."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_CONFIRMATION_EXPIRED: (
+        "The group change confirmation expired. Preview the change again."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_CONFIRMATION_USED: (
+        "This group change was already submitted or another change is in progress."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_TYPED_CONFIRMATION_INVALID: (
+        "The typed confirmation does not match the required text."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_REAUTHENTICATION_FAILED: (
+        "WGASuite password reauthentication failed."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_REAUTHENTICATION_REQUIRED: (
+        "Recent WGASuite reauthentication for this exact group creation is required."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE: (
+        "No unresolved group change is available for reconciliation."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_CHANGE_RESOLUTION_TOO_EARLY: (
+        "Google can take several minutes to show a new group. Wait at least 10 minutes after "
+        "the creation was submitted before closing it as not applied, then try again."
     ),
     GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED: (
         "The current actor cannot operate this organization's connector."

@@ -802,6 +802,70 @@ export interface GoogleWorkspaceGroupAliasReconciliationResult {
   message: string;
 }
 
+export type GoogleWorkspaceGroupChangeOperation = "group_create" | "group_update";
+
+export interface GoogleWorkspaceGroupCreateValues {
+  email: string;
+  name: string;
+  description: string | null;
+}
+
+export interface GoogleWorkspaceGroupCreatePreview extends GoogleWorkspaceGroupCreateValues {
+  operation: "group_create";
+  typed_confirmation: string;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+  checks: string[];
+}
+
+export interface GoogleWorkspaceGroupUpdateValues {
+  group_google_id: string;
+  name: string | null;
+  description: string | null;
+  impact_acknowledged: boolean;
+}
+
+export interface GoogleWorkspaceGroupUpdatePreview {
+  operation: "group_update";
+  group_google_id: string;
+  primary_email: string;
+  before_name: string;
+  before_description: string | null;
+  after_name: string;
+  after_description: string | null;
+  changed_fields: Array<"name" | "description">;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+}
+
+export interface GoogleWorkspaceGroupChangeResult {
+  operation: GoogleWorkspaceGroupChangeOperation;
+  group_google_id: string;
+  primary_email: string;
+  name: string;
+  description: string | null;
+  outcome: "created" | "updated";
+  message: string;
+}
+
+export interface GoogleWorkspaceGroupChangeReconciliationResult {
+  operation: GoogleWorkspaceGroupChangeOperation;
+  status:
+    | "observed_applied_unattributed"
+    | "observed_not_applied"
+    | "observed_conflicting"
+    | "unknown";
+  group_google_id: string | null;
+  primary_email: string;
+  attempts: number;
+  correlation_id: string;
+  previous_status: "unknown" | "executing";
+  resolved_by_original_actor: boolean;
+  message: string;
+}
+
 export interface GoogleWorkspaceOrganizationalUnit {
   id: string;
   name: string;

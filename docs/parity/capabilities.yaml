@@ -244,6 +244,10 @@
       "title": "DIR-002.1 guarded group alias lifecycle (DIR-002 Groups administration)",
       "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
     },
+    "wgasuite.dir0022.task": {
+      "title": "DIR-002.2 guarded single-group create and name/description update (DIR-002 Groups administration)",
+      "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
+    },
     "wgasuite.gw0071.task": {
       "title": "GW-007.1 guarded group member role change",
       "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820063189399"
@@ -32960,11 +32964,18 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_group_changes.py",
+          "backend/app/api/v1/group_changes.py",
+          "frontend/src/features/google-workspace/GroupCreate.tsx",
+          "frontend/src/features/google-workspace/GroupDetailsEdit.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0022.task"
+        ],
+        "limitations": "Single guarded group create (email on a verified primary/secondary domain, name, description) with reauthentication, typed confirmation and read-only reconciliation of unknown outcomes; Google applies default group settings; requires the admin.directory.group DWD grant; no bulk/CSV selectors or settings. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "DIR-002",
@@ -32972,9 +32983,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir0022.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
@@ -33700,11 +33713,18 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_group_changes.py",
+          "backend/app/api/v1/group_changes.py",
+          "frontend/src/features/google-workspace/GroupCreate.tsx",
+          "frontend/src/features/google-workspace/GroupDetailsEdit.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0022.task"
+        ],
+        "limitations": "Single-group guarded update of name and/or description only (no email rename, no description clear, no group settings); etag-bound preview; requires the admin.directory.group DWD grant; no bulk/CSV selectors. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "DIR-002",
@@ -33712,9 +33732,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir0022.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
