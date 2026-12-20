@@ -619,6 +619,135 @@ export async function installApiHarness(
         message: "The alias state is still unknown. Do not submit the write again."
       });
     }
+    if (path.endsWith("/google-workspace/groups/changes/domains") && method === "GET") {
+      return respond({ eligible_domains: ["alias.northstar.example.invalid", "northstar.example.invalid"] });
+    }
+    if (path.endsWith("/google-workspace/groups/create/reauthenticate") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if (!payload.password) rejectedWrites.push(`UNAUTHENTICATED ${path}`);
+      return respond({ reauthentication_token: "fictional-group-create-reauth-token", expires_at: "2099-11-21T08:05:00Z" });
+    }
+    if (path.endsWith("/google-workspace/groups/create/preview") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      const email = String(payload.email ?? "");
+      if ("password" in payload) rejectedWrites.push(`SECRET_IN_PREVIEW ${path}`);
+      if (payload.reauthentication_token !== "fictional-group-create-reauth-token") rejectedWrites.push(`UNAUTHENTICATED ${path}`);
+      if (email.startsWith("taken@")) {
+        return respond({ detail: { code: "group_change_address_conflict", message: "A user, group, alias or pending Workspace change already uses that address." } }, 409);
+      }
+      return respond({
+        operation: "group_create",
+        email,
+        name: payload.name,
+        description: payload.description ?? null,
+        typed_confirmation: `CREATE GROUP ${email}`,
+        confirmation_token: "fictional-group-create-preview-token",
+        expires_at: "2099-11-21T08:05:00Z",
+        effect: "Google creates one new, empty group with this address, name and description.",
+        checks: [
+          "The domain is a verified domain or domain alias of this tenant.",
+          "No user, user alias, group or group alias uses the address."
+        ]
+      });
+    }
+    if (path.endsWith("/google-workspace/groups/create/execute") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      const email = String(payload.email ?? "");
+      if (payload.typed_confirmation !== `CREATE GROUP ${email}`) rejectedWrites.push(`UNCONFIRMED ${path}`);
+      if (email.startsWith("uncertain@")) {
+        return respond({
+          detail: {
+            code: "google_timeout",
+            message: "Google did not respond in time.",
+            correlation_id: "11111111-2222-4333-8444-555555555555",
+            reconciliation_available: true
+          }
+        }, 504);
+      }
+      return respond({
+        operation: "group_create",
+        group_google_id: "group-created-fictional",
+        primary_email: email,
+        name: payload.name,
+        description: payload.description ?? null,
+        outcome: "created",
+        message: "The group was created. It has no members yet."
+      });
+    }
+    if (path.endsWith("/google-workspace/groups/update/preview") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if (payload.impact_acknowledged !== true) rejectedWrites.push(`UNACKNOWLEDGED ${path}`);
+      if (payload.group_google_id !== group.id) rejectedWrites.push(`GROUP_UPDATE_TARGET_NOT_IMMUTABLE ${path}`);
+      if ("email" in payload) rejectedWrites.push(`GROUP_EMAIL_RENAME ${path}`);
+      const afterName = payload.name ?? group.name;
+      const afterDescription = payload.description ?? group.description;
+      return respond({
+        operation: "group_update",
+        group_google_id: group.id,
+        primary_email: group.primary_email,
+        before_name: group.name,
+        before_description: group.description,
+        after_name: afterName,
+        after_description: afterDescription,
+        changed_fields: [
+          ...(payload.name !== null && payload.name !== undefined ? ["name"] : []),
+          ...(payload.description !== null && payload.description !== undefined ? ["description"] : [])
+        ],
+        confirmation_token: "fictional-group-update-preview-token",
+        expires_at: "2099-11-21T08:05:00Z",
+        effect: "Only the group's display name and/or description change."
+      });
+    }
+    if (path.endsWith("/google-workspace/groups/update/execute") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if (String(payload.name ?? "").startsWith("Uncertain")) {
+        return respond({
+          detail: {
+            code: "google_service_unavailable",
+            message: "The Google outcome is uncertain.",
+            correlation_id: "11111111-2222-4333-8444-666666666666",
+            reconciliation_available: true
+          }
+        }, 503);
+      }
+      return respond({
+        operation: "group_update",
+        group_google_id: group.id,
+        primary_email: group.primary_email,
+        name: payload.name ?? group.name,
+        description: payload.description ?? group.description,
+        outcome: "updated",
+        message: "The group's details were updated. Nothing else about the group changed."
+      });
+    }
+    if (path.endsWith("/google-workspace/groups/changes/reconcile") && method === "POST") {
+      return respond({
+        operation: "group_update",
+        status: "unknown",
+        group_google_id: group.id,
+        primary_email: group.primary_email,
+        attempts: 4,
+        correlation_id: "11111111-2222-4333-8444-666666666666",
+        previous_status: "unknown",
+        resolved_by_original_actor: true,
+        message: "The approved group state was not verified. The outcome remains unknown."
+      });
+    }
+    if (path.endsWith("/google-workspace/groups/changes/resolve-unknown") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if (payload.typed_acknowledgement !== "RESOLVE UNKNOWN") rejectedWrites.push(`UNACKNOWLEDGED ${path}`);
+      return respond({
+        operation: "group_update",
+        status: "observed_not_applied",
+        group_google_id: group.id,
+        primary_email: group.primary_email,
+        attempts: 1,
+        correlation_id: String(payload.correlation_id),
+        previous_status: "unknown",
+        resolved_by_original_actor: true,
+        message: "Google does not show the approved group state, so the uncertain change is recorded as not applied."
+      });
+    }
     if (path.endsWith("/google-workspace/groups/aliases/inventory") && method === "POST") {
       return respond({
         group_google_id: group.id,

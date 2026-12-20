@@ -21,6 +21,12 @@ import type {
   GoogleWorkspaceGroupAliasMutationResult,
   GoogleWorkspaceGroupAliasPreview,
   GoogleWorkspaceGroupAliasReconciliationResult,
+  GoogleWorkspaceGroupChangeReconciliationResult,
+  GoogleWorkspaceGroupChangeResult,
+  GoogleWorkspaceGroupCreatePreview,
+  GoogleWorkspaceGroupCreateValues,
+  GoogleWorkspaceGroupUpdatePreview,
+  GoogleWorkspaceGroupUpdateValues,
   GoogleWorkspaceGroupMemberList,
   GoogleWorkspaceGroupSearchResult,
   GoogleWorkspaceDomainInventory,
@@ -1947,6 +1953,123 @@ export function createFinding(payload: FindingCreate): Promise<Finding> {
 // LIC-001.2 guarded single-user license changes. Every response is no-store on the server; the
 // confirmation and reauthentication tokens are kept in component memory only.
 const LICENSE_CHANGES_PATH = "google-workspace/users/licenses/changes";
+
+const GROUPS_PATH = "google-workspace/groups";
+
+export function getGoogleWorkspaceGroupChangeDomains(
+  organizationId: string,
+  signal?: AbortSignal
+): Promise<{ eligible_domains: string[] }> {
+  return request<{ eligible_domains: string[] }>(
+    `/api/v1/organizations/${organizationId}/${GROUPS_PATH}/changes/domains`,
+    { cache: "no-store", signal }
+  );
+}
+
+export function reauthenticateGoogleWorkspaceGroupCreate(
+  organizationId: string,
+  payload: GoogleWorkspaceGroupCreateValues & { password: string },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserLifecycleReauthentication> {
+  return request<GoogleWorkspaceUserLifecycleReauthentication>(
+    `/api/v1/organizations/${organizationId}/${GROUPS_PATH}/create/reauthenticate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
+  );
+}
+
+export function previewGoogleWorkspaceGroupCreate(
+  organizationId: string,
+  payload: GoogleWorkspaceGroupCreateValues & { reauthentication_token: string },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupCreatePreview> {
+  return request<GoogleWorkspaceGroupCreatePreview>(
+    `/api/v1/organizations/${organizationId}/${GROUPS_PATH}/create/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
+  );
+}
+
+export function executeGoogleWorkspaceGroupCreate(
+  organizationId: string,
+  payload: GoogleWorkspaceGroupCreateValues & {
+    confirmation_token: string;
+    typed_confirmation: string;
+  },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupChangeResult> {
+  return request<GoogleWorkspaceGroupChangeResult>(
+    `/api/v1/organizations/${organizationId}/${GROUPS_PATH}/create/execute`,
+    { method: "POST", body: JSON.stringify(payload), cache: "no-store", signal }
+  );
+}
+
+export function previewGoogleWorkspaceGroupUpdate(
+  organizationId: string,
+  payload: GoogleWorkspaceGroupUpdateValues,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupUpdatePreview> {
+  return request<GoogleWorkspaceGroupUpdatePreview>(
+    `/api/v1/organizations/${organizationId}/${GROUPS_PATH}/update/preview`,
+    { method: "POST", body: JSON.stringify(payload), cache: "no-store", signal }
+  );
+}
+
+export function executeGoogleWorkspaceGroupUpdate(
+  organizationId: string,
+  payload: GoogleWorkspaceGroupUpdateValues & { confirmation_token: string },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupChangeResult> {
+  return request<GoogleWorkspaceGroupChangeResult>(
+    `/api/v1/organizations/${organizationId}/${GROUPS_PATH}/update/execute`,
+    { method: "POST", body: JSON.stringify(payload), cache: "no-store", signal }
+  );
+}
+
+export function reconcileGoogleWorkspaceGroupChange(
+  organizationId: string,
+  confirmationToken: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupChangeReconciliationResult> {
+  return request<GoogleWorkspaceGroupChangeReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/${GROUPS_PATH}/changes/reconcile`,
+    {
+      method: "POST",
+      body: JSON.stringify({ confirmation_token: confirmationToken }),
+      cache: "no-store",
+      signal
+    }
+  );
+}
+
+export function resolveUnknownGoogleWorkspaceGroupChange(
+  organizationId: string,
+  correlationId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupChangeReconciliationResult> {
+  return request<GoogleWorkspaceGroupChangeReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/${GROUPS_PATH}/changes/resolve-unknown`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        correlation_id: correlationId,
+        typed_acknowledgement: "RESOLVE UNKNOWN"
+      }),
+      cache: "no-store",
+      signal
+    }
+  );
+}
 
 export function getGoogleWorkspaceLicenseChangeCatalogue(
   organizationId: string,

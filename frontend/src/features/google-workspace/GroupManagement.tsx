@@ -29,6 +29,8 @@ import { Alert, Badge, EmptyState } from "../../components/ui/Feedback";
 import { Input, SearchField } from "../../components/ui/FormControls";
 import { Modal } from "../../components/ui/Modal";
 import { GroupAliasManagement } from "./GroupAliasManagement";
+import { GroupCreate } from "./GroupCreate";
+import { GroupDetailsEdit } from "./GroupDetailsEdit";
 import type {
   GoogleWorkspaceGroup,
   GoogleWorkspaceGroupMember,
@@ -528,6 +530,7 @@ export function GroupManagement({
               {isGroupsLoading ? null : <Search aria-hidden="true" />} Search
             </Button>
           </form>
+          <GroupCreate organizationId={organizationId} canMutate={canMutate} onOpenGroup={(email) => void openRequestedGroup(email)} />
           <section className="groups-results" aria-labelledby="groups-results-heading">
             <div className="groups-results-heading">
               <div>
@@ -559,6 +562,7 @@ export function GroupManagement({
               <div><dt>Direct members</dt><dd>{selectedGroup.direct_members_count ?? "Unknown"}</dd></div>
             </dl>
           </header>
+          <GroupDetailsEdit organizationId={organizationId} group={selectedGroup} canMutate={canMutate} onUpdated={refreshSelectedGroup} />
           <GroupAliasManagement organizationId={organizationId} group={selectedGroup} canMutate={canMutate} onAliasesChanged={refreshSelectedGroup} />
           {!selectedGroup.membership_mutable && (
             <Alert variant="warning" title="Membership changes unavailable">{selectedGroup.restriction_reason}</Alert>

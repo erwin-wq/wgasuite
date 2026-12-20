@@ -965,6 +965,108 @@ test("group alias errors fail closed and one confirmed mock mutation cannot doub
   expect(api.rejectedWrites).toEqual([]);
 });
 
+test("group creation is accessible, reauthenticated and typed-confirmed before one mock write", async ({ page }, testInfo) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await page.goto("/directory/groups");
+  await page.getByRole("button", { name: "Create group" }).click();
+  const dialog = page.getByRole("dialog", { name: "Create group" });
+  await expect(dialog.getByLabel(/Verified domain or domain alias/)).toBeEnabled();
+  await dialog.getByLabel(/Group address/).fill("projects");
+  await dialog.getByLabel(/Verified domain or domain alias/).selectOption("alias.northstar.example.invalid");
+  await dialog.getByLabel(/Group name/).fill("Projects");
+  await dialog.getByLabel(/Description/).fill("Fictional project group");
+  await dialog.getByLabel(/Your WGASuite password/).fill("fictional-password");
+  let accessibility = await new AxeBuilder({ page })
+    .include(".group-change-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await dialog.getByRole("button", { name: "Review creation" }).click();
+  await expect(dialog.getByText("projects@alias.northstar.example.invalid", { exact: true })).toBeVisible();
+  const confirm = dialog.getByRole("button", { name: "Create one group" });
+  await expect(confirm).toBeDisabled();
+  accessibility = await new AxeBuilder({ page })
+    .include(".group-change-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await dialog.getByLabel(/Type CREATE GROUP/).fill("CREATE GROUP projects@alias.northstar.example.invalid");
+  await confirm.dblclick();
+  await expect(page.getByText("The group was created. It has no members yet.")).toBeVisible();
+  expect(api.calls.filter(({ path }) => path.endsWith("/google-workspace/groups/create/execute")).length).toBe(1);
+  await expectHealthyPage(page);
+  expect(consoleErrors.filter((message) => !message.startsWith("Failed to load resource:"))).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+  if (process.env.QA_SCREENSHOT_DIR) {
+    await page.screenshot({
+      path: `${process.env.QA_SCREENSHOT_DIR}/dir-0022-group-create-${testInfo.project.name}.png`,
+      fullPage: false
+    });
+  }
+});
+
+test("group details edit shows a diff, and an unknown outcome is resolved read-only", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "One desktop browser covers the guarded update transitions.");
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await openGroupDetail(page);
+  const panel = page.getByRole("region", { name: "Edit details" });
+  let accessibility = await new AxeBuilder({ page })
+    .include(".group-details-edit")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+
+  const review = async (name: string) => {
+    await panel.getByRole("button", { name: "Edit details" }).click();
+    const dialog = page.getByRole("dialog", { name: "Edit group details" });
+    await dialog.getByLabel(/Group name/).fill(name);
+    await dialog.getByRole("checkbox").check();
+    await dialog.getByRole("button", { name: "Review changes" }).click();
+    await expect(dialog.getByRole("table")).toBeVisible();
+    return dialog;
+  };
+
+  let dialog = await review("Northstar Team Renamed");
+  await expect(dialog.getByRole("cell", { name: "Northstar Team Renamed" })).toBeVisible();
+  accessibility = await new AxeBuilder({ page })
+    .include(".group-change-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await dialog.getByRole("button", { name: "Confirm update" }).dblclick();
+  await expect(panel.getByText("The group's details were updated. Nothing else about the group changed.")).toBeVisible();
+
+  dialog = await review("Uncertain rename");
+  await dialog.getByRole("button", { name: "Confirm update" }).click();
+  await expect(panel.getByText(/The approved group state was not verified/)).toBeVisible();
+  await expect(dialog).toBeHidden();
+  const resolution = panel.getByRole("region", { name: /Resolve the unknown group update/ });
+  await expect(resolution).toBeVisible();
+  accessibility = await new AxeBuilder({ page })
+    .include(".group-details-edit")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await resolution.getByLabel(/Type “RESOLVE UNKNOWN”/).fill("RESOLVE UNKNOWN");
+  await resolution.getByRole("button", { name: "Check Google and resolve" }).click();
+  await expect(panel.getByText(/recorded as not applied/)).toBeVisible();
+
+  expect(api.calls.filter(({ path }) => path.endsWith("/google-workspace/groups/update/execute")).length).toBe(2);
+  expect(api.calls.filter(({ path }) => path.endsWith("/google-workspace/groups/changes/reconcile")).length).toBe(1);
+  expect(consoleErrors.filter((message) => !message.startsWith("Failed to load resource:"))).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
 const groupRoleMembers = [
   {
     id: "member-fictional",
