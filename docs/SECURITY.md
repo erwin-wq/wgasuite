@@ -61,6 +61,13 @@
   -revisie, sessie, doelgebruiker en een fingerprint van diens licenties voor het product. Remove en
   reassign vereisen daarnaast SKU-gebonden reauthenticatie en een getypte bevestiging. Audits
   bevatten alleen ID's, product/SKU-ID's en uitkomsten.
+- OU-delete (DIR-003.7) gebruikt de nieuwe, optionele read-only scope
+  `admin.directory.device.chromeos.readonly` in een eigen scope-set en admin-gated factory, alleen
+  voor een begrensde `chromeosdevices.list` van één OU. Verwijderen kan alleen als WGASuite bewijst
+  dat de OU leeg is (gebruikers, sub-OU's, ChromeOS-apparaten, OU-gebonden admin-toewijzingen);
+  "niet te controleren" blokkeert altijd. Daarnaast een customer-scoped super-admin als
+  gedelegeerd subject, reauthenticatie, getypte bevestiging en precies één `orgunits.delete`
+  (`num_retries=0`). Audits bevatten alleen status en aantallen per controle.
 - Gmail delegate reads gebruiken alleen `gmail.settings.basic`; create/delete gebruiken apart
   alleen `gmail.settings.sharing`. De mailboxeigenaar wordt pas geïmpersoneerd nadat actor,
   organization, Google `customerId` en canonical identity zijn gevalideerd.

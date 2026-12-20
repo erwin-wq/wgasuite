@@ -5,6 +5,28 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-20 — DIR-003.7 guarded delete of one proven-empty Organizational Unit
+
+- Added a guarded single-OU delete (`orgunits.delete` by immutable ID). Product rule: an OU can
+  only be deleted when WGASuite proves it empty: zero direct users (exact paginated count), zero
+  child OUs, zero ChromeOS devices and zero OU-scoped admin role assignments. A check that cannot
+  run or is incomplete is `unverifiable` and blocks the delete; "could not check" never counts as
+  empty. Evidence is gathered at preview and again right before the write and is part of the
+  confirmation's state fingerprint.
+- New optional DWD grant `admin.directory.device.chromeos.readonly` with its own scope set and the
+  admin-gated `for_orgunit_delete_checks` factory; existing scope sets unchanged. Without the grant
+  the device check is unverifiable and deletes stay blocked.
+- Root and Workspace Guests are protected. Requires a customer administrator, a delegated subject
+  with a customer-scoped super-admin role (stricter than other OU writes because list calls only
+  show what the delegated admin can see), purpose-bound reauthentication, typed
+  `DELETE OU <path>` and a single-use digest confirmation; exactly one no-retry delete. Unknown
+  outcomes are reconciled read-only or via resolve-unknown. New table and Alembic revision
+  `0034_orgunit_delete`.
+- Mobile devices (follow their user), Chrome browsers, shared drives and directly applied settings
+  are documented limitations; Google's own refusal (400/409/412) maps to a structured failure.
+- Mock-tested only (backend, PostgreSQL constraints/concurrency, vitest, Playwright/axe). Live
+  acceptance with a ChromeOS positive control is pending (`docs/DIR-0037_RECOVERY.md`).
+
 ## 2026-12-19 — LIC-001.2 guarded single-user license assign, reassign and remove
 
 - Added guarded assign (`licenseAssignments.insert`), reassign within one product (`patch` with the

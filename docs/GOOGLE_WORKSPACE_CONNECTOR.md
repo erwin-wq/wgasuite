@@ -160,6 +160,20 @@ and `licenseAssignments.get` with `num_retries=0`. Without the grant the license
 [LIC-001 licensing](LIC-001_LICENSING.md) for the product/SKU catalogue, budgets and the LIC-001.2
 write design.
 
+The guarded OU delete (DIR-003.7) needs one additional, optional read-only grant to prove that
+an OU holds no ChromeOS devices:
+
+```text
+https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly
+```
+
+It lives in its own scope set (`CHROMEOS_DEVICE_ALLOWED_SCOPE_SETS`) and is only used through the
+admin-gated `for_orgunit_delete_checks` factory for a bounded `chromeosdevices.list` of one OU
+(`num_retries=0`). Without the grant the device check is reported as not verifiable and OU deletes
+stay blocked; all other features keep working. The delete itself uses the existing
+`admin.directory.orgunit` grant via `for_orgunit_delete`. See
+[DIR-003.7 recovery](DIR-0037_RECOVERY.md).
+
 For Google Groups, add both Directory scopes below while preserving the user and Gmail scopes:
 
 ```text
