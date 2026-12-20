@@ -1,4 +1,4 @@
-import { AlertCircle, Fingerprint, RefreshCw } from "lucide-react";
+import { AlertCircle, Fingerprint, RefreshCw, Trash2, Unplug } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { getGoogleWorkspaceUserSecurity } from "../../api/client";
@@ -13,6 +13,7 @@ import type {
   GoogleWorkspaceUserSecuritySection
 } from "../../types";
 import { securitySectionMessage, userSecurityErrorMessage } from "./userSecurityPresentation";
+import { UserSecurityWriteDialog, type UserSecurityWriteTarget } from "./UserSecurityWriteDialog";
 
 interface UserSecurityProps {
   organizationId: string;
@@ -68,6 +69,9 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
   const [overview, setOverview] = useState<GoogleWorkspaceUserSecurity | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [action, setAction] = useState<UserSecurityWriteTarget | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const actionTrigger = useRef<HTMLElement | null>(null);
   const controller = useRef<AbortController | null>(null);
   const sequence = useRef(0);
 
@@ -98,8 +102,22 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
     setOverview(null);
     setError(null);
     setLoading(false);
+    setAction(null);
+    setNotice(null);
     return () => controller.current?.abort();
   }, [organizationId, user.id]);
+
+  const openAction = useCallback((trigger: HTMLElement, next: UserSecurityWriteTarget) => {
+    actionTrigger.current = trigger;
+    setNotice(null);
+    setAction(next);
+  }, []);
+
+  const completeAction = useCallback((message: string) => {
+    setAction(null);
+    setNotice(message);
+    void load();
+  }, [load]);
 
   const tokenColumns = useMemo<readonly DataTableColumn<GoogleWorkspaceOAuthToken>[]>(() => [
     {
@@ -122,14 +140,62 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
         </span>
       )
     },
-    { id: "scopes", header: "Access", cell: (token) => <ScopeList token={token} /> }
-  ], []);
+    { id: "scopes", header: "Access", cell: (token) => <ScopeList token={token} /> },
+    {
+      id: "actions",
+      header: "Actions",
+      cell: (token) => {
+        const label = token.display_text ?? token.client_id;
+        return (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            aria-label={`Revoke ${label}`}
+            onClick={(event) =>
+              openAction(event.currentTarget, {
+                operation: "oauth_app_revoke",
+                itemKey: token.client_id,
+                label
+              })
+            }
+          >
+            <Unplug aria-hidden="true" /> Revoke
+          </Button>
+        );
+      }
+    }
+  ], [openAction]);
 
   const aspColumns = useMemo<readonly DataTableColumn<GoogleWorkspaceAppPassword>[]>(() => [
     { id: "name", header: "Name", cell: (asp) => asp.name ?? "Unnamed" },
     { id: "created", header: "Created", cell: (asp) => formatTimestamp(asp.creation_time, "Unknown") },
-    { id: "used", header: "Last used", cell: (asp) => formatTimestamp(asp.last_time_used, "Never") }
-  ], []);
+    { id: "used", header: "Last used", cell: (asp) => formatTimestamp(asp.last_time_used, "Never") },
+    {
+      id: "actions",
+      header: "Actions",
+      cell: (asp) => {
+        const label = asp.name ?? `App password ${asp.code_id}`;
+        return (
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            aria-label={`Delete app password ${label}`}
+            onClick={(event) =>
+              openAction(event.currentTarget, {
+                operation: "app_password_delete",
+                itemKey: String(asp.code_id),
+                label
+              })
+            }
+          >
+            <Trash2 aria-hidden="true" /> Delete
+          </Button>
+        );
+      }
+    }
+  ], [openAction]);
 
   const codeCount = overview?.backup_codes.available_count ?? null;
 
@@ -142,7 +208,10 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
         <Fingerprint aria-hidden="true" />
         <div>
           <h4 id="user-security-heading">Security</h4>
-          <p>On-demand, read-only 2-Step Verification, connected apps, app passwords and backup codes.</p>
+          <p>
+            On-demand 2-Step Verification, connected apps, app passwords and backup codes. Loading
+            changes nothing; revoking one app or deleting one app password is a separate, guarded step.
+          </p>
         </div>
         <Button type="button" variant="secondary" size="sm" disabled={loading} onClick={() => void load()}>
           <RefreshCw className={loading ? "spin" : ""} aria-hidden="true" />
@@ -150,6 +219,11 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
         </Button>
       </div>
 
+      {notice ? (
+        <Alert variant="success" title="Change applied">
+          <span role="status">{notice}</span>
+        </Alert>
+      ) : null}
       {loading ? (
         <div aria-busy="true">
           <span className="sr-only">Loading security settings.</span>
@@ -238,6 +312,15 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
           </div>
         </div>
       ) : null}
+      <UserSecurityWriteDialog
+        organizationId={organizationId}
+        userId={user.id}
+        primaryEmail={user.primary_email}
+        target={action}
+        restoreFocusRef={actionTrigger}
+        onClose={() => setAction(null)}
+        onCompleted={completeAction}
+      />
     </section>
   );
 }

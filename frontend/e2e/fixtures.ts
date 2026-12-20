@@ -333,6 +333,7 @@ export async function installApiHarness(
     releaseDelayedUsers = resolve;
   });
   let replacementCandidate: Record<string, unknown> | null = null;
+  let securityAppRevoked = false;
 
   await page.route("**/api/v1/**", async (route: Route) => {
     const request = route.request();
@@ -1042,6 +1043,55 @@ export async function installApiHarness(
         known_limitations: orgUnitDeleteCheck.known_limitations
       });
     }
+    if (path.endsWith("/google-workspace/users/security/reauthenticate") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if (payload.user_id !== directoryUser.id || payload.operation !== "oauth_app_revoke") {
+        rejectedWrites.push(`UNEXPECTED_SECURITY_WRITE_TARGET ${path}`);
+      }
+      return respond({ reauthentication_token: "fictional-security-write-reauthentication-token", expires_at: "2099-11-21T08:04:00Z" });
+    }
+    if (path.endsWith("/google-workspace/users/security/preview") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if ("password" in payload) rejectedWrites.push(`SECRET_IN_PREVIEW ${path}`);
+      if (!payload.reauthentication_token) rejectedWrites.push(`UNAUTHENTICATED ${path}`);
+      if (payload.item_key !== "100000000000-fictional.apps.googleusercontent.com") {
+        rejectedWrites.push(`UNEXPECTED_SECURITY_WRITE_ITEM ${path}`);
+      }
+      return respond({
+        operation: "oauth_app_revoke",
+        user_id: directoryUser.id,
+        primary_email: directoryUser.primary_email,
+        item_key: "100000000000-fictional.apps.googleusercontent.com",
+        item_label: "Fictional Calendar Sync",
+        scopes: ["https://www.googleapis.com/auth/calendar.readonly", "email", "openid"],
+        creation_time: null,
+        typed_confirmation: "REVOKE APP 100000000000-fictional.apps.googleusercontent.com",
+        confirmation_token: "fictional-security-write-preview-token",
+        expires_at: "2099-11-21T08:05:00Z",
+        effect: "Revoke the OAuth grant of the connected app Fictional Calendar Sync with one tokens.delete request.",
+        impact_warnings: [
+          "Revoking does not block the app. The user can authorize it again; blocking an app is an app access control setting in the Google Admin console."
+        ]
+      });
+    }
+    if (path.endsWith("/google-workspace/users/security/execute") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if (
+        payload.confirmation_token !== "fictional-security-write-preview-token" ||
+        payload.typed_confirmation !== "REVOKE APP 100000000000-fictional.apps.googleusercontent.com"
+      ) {
+        rejectedWrites.push(`UNCONFIRMED_SECURITY_WRITE ${path}`);
+        return respond({ detail: { code: "user_security_write_confirmation_invalid", message: "Invalid." } }, 400);
+      }
+      securityAppRevoked = true;
+      return respond({
+        operation: "oauth_app_revoke",
+        user_id: directoryUser.id,
+        item_key: "100000000000-fictional.apps.googleusercontent.com",
+        outcome: "revoked",
+        message: "Google accepted the revocation of this connected app's OAuth grant. The app is not blocked: the user can authorize it again."
+      });
+    }
     if (path.endsWith("/google-workspace/users/security") && method === "POST") {
       const userId = String(request.postDataJSON()?.user_id ?? "");
       if (userId !== directoryUser.id) rejectedWrites.push(`UNEXPECTED_SECURITY_TARGET ${path}`);
@@ -1052,7 +1102,7 @@ export async function installApiHarness(
           status: "ok",
           reason: null,
           truncated: false,
-          items: [{
+          items: securityAppRevoked ? [] : [{
             client_id: "100000000000-fictional.apps.googleusercontent.com",
             display_text: "Fictional Calendar Sync",
             anonymous: false,

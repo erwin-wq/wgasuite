@@ -1029,6 +1029,44 @@ export interface GoogleWorkspaceAppPassword {
   last_time_used: string | null;
 }
 
+/** DIR-001.5 guarded single-item user-security writes. No token or password material. */
+export type GoogleWorkspaceUserSecurityOperation = "oauth_app_revoke" | "app_password_delete";
+
+export interface GoogleWorkspaceUserSecurityWritePreview {
+  operation: GoogleWorkspaceUserSecurityOperation;
+  user_id: string;
+  primary_email: string;
+  item_key: string;
+  item_label: string | null;
+  scopes: string[];
+  creation_time: string | null;
+  typed_confirmation: string;
+  confirmation_token: string;
+  expires_at: string;
+  effect: string;
+  impact_warnings: string[];
+}
+
+export interface GoogleWorkspaceUserSecurityWriteResult {
+  operation: GoogleWorkspaceUserSecurityOperation;
+  user_id: string;
+  item_key: string;
+  outcome: "revoked" | "deleted";
+  message: string;
+}
+
+export interface GoogleWorkspaceUserSecurityWriteReconciliationResult {
+  operation: GoogleWorkspaceUserSecurityOperation;
+  status: "observed_absent_unattributed" | "observed_present" | "unknown";
+  user_id: string;
+  item_key: string;
+  attempts: number;
+  correlation_id: string;
+  previous_status: "unknown" | "executing";
+  resolved_by_original_actor: boolean;
+  message: string;
+}
+
 /** DIR-001.4 read-only security overview. Backup code values are never part of it. */
 export interface GoogleWorkspaceUserSecurity {
   user: { id: string; primary_email: string; display_name: string | null };

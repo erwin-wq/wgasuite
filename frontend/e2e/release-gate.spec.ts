@@ -1279,6 +1279,59 @@ test("user security panel loads on demand, shows per-section scope state and sta
   expect(api.rejectedWrites).toEqual([]);
 });
 
+test("revoking one connected app needs reauthentication and typed confirmation, is accessible and refreshes the panel", async ({ page }, testInfo) => {
+  test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover the per-user detail.");
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await page.goto("/directory/users/lookup");
+  await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
+  await page.getByRole("button", { name: "Look up user" }).click();
+  await page.getByRole("button", { name: "Load security" }).click();
+  const revoke = page.getByRole("button", { name: "Revoke Fictional Calendar Sync" });
+  await expect(revoke).toBeVisible();
+  const panelAccessibility = await new AxeBuilder({ page })
+    .include(".user-security")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(panelAccessibility.violations).toEqual([]);
+
+  await revoke.click();
+  const dialog = page.getByRole("dialog", { name: "Revoke connected app: Fictional Calendar Sync" });
+  await expect(dialog.getByText(/does not block the app/i).first()).toBeVisible();
+  await dialog.getByLabel("Your WGASuite password").fill("fictional-local-auth-marker");
+  const formAccessibility = await new AxeBuilder({ page })
+    .include(".user-lifecycle-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(formAccessibility.violations).toEqual([]);
+  await dialog.getByRole("button", { name: "Reauthenticate and review" }).click();
+  const confirm = dialog.getByRole("button", { name: "Revoke access once" });
+  await expect(confirm).toBeDisabled();
+  await dialog
+    .getByLabel(/Type “REVOKE APP 100000000000-fictional\.apps\.googleusercontent\.com”/)
+    .fill("REVOKE APP 100000000000-fictional.apps.googleusercontent.com");
+  await expect(confirm).toBeEnabled();
+  const previewAccessibility = await new AxeBuilder({ page })
+    .include(".user-lifecycle-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(previewAccessibility.violations).toEqual([]);
+  await expectHealthyPage(page);
+  await confirm.click();
+
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText(/Google accepted the revocation/)).toBeVisible();
+  await expect(page.getByText("No connected apps")).toBeVisible();
+  expect(api.calls.filter((call) => call.path.endsWith("/users/security/execute"))).toHaveLength(1);
+  await expect.poll(() => api.calls.filter((call) => call.path.endsWith("/users/security")).length).toBe(2);
+  expect(consoleErrors).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
 test("Domains inventory details, search and refresh remain read-only", async ({ page }, testInfo) => {
   test.skip(!["desktop", "mobile"].includes(testInfo.project.name), "Desktop and mobile cover domain interactions.");
   const consoleErrors: string[] = [];
