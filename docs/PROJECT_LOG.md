@@ -5,6 +5,20 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-22 — First live reads of DIR-001.4 and the DIR-003.7 emptiness check
+
+- The owner added the `admin.directory.user.security` and
+  `admin.directory.device.chromeos.readonly` DWD grants. The user security panel loaded every
+  section for one user. The OU emptiness check ran on the empty synthetic OU `/WGASuite-Create-QA`
+  and reported zero for users, child OUs, ChromeOS devices and OU-scoped role assignments.
+- Neither result was cross-checked in the Admin console, so no parity row is marked live verified.
+  The ChromeOS positive control (an OU with at least one device) and a live delete are still open.
+  No writes were issued.
+- Fixed the emptiness wording "scoped to this OUs".
+- Known follow-up: when a suspend or user OU move times out but Google applied it, and nobody
+  reconciles within five minutes, the stale row keeps blocking the other write workflows of that
+  user. Reconcile should be able to conclude such a row after expiry.
+
 ## 2026-12-20 — DIR-001.5 guarded revoke of one connected app and delete of one app password
 
 - Added two guarded single-item user-security writes for one verified user (immutable ID):
