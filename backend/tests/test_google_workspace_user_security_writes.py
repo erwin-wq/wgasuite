@@ -46,6 +46,7 @@ from app.services import (
 from app.services.google_workspace_admin_roles import WorkspaceUserRoleAssignmentInventory
 from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
+    confirmation_token_digest,
     conflicting_user_mutation_exists,
 )
 from app.services.google_workspace_user_lifecycle import EXECUTION_LEASE
@@ -1561,3 +1562,127 @@ def test_preview_failure_audit_never_contains_the_raw_item_input(
         assert pasted not in text and "fictional" not in text
         assert "item_id" not in event.metadata_json
         assert len(event.metadata_json["item_ref"]) == 16
+
+
+# --- attempt-bound transitions (kernel contract of PR #102) ----------------------------------
+
+
+def test_late_conclusion_of_attempt_one_never_closes_attempt_two(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    first = _unknown(setup, removes=False)
+    first_digest = confirmation_token_digest(first.confirmation_token)
+    assert (
+        setup.service.reconcile(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            confirmation_token=first.confirmation_token,
+        ).status
+        == "observed_present"
+    )
+    setup.state.delete_response = TimeoutError("timed out")
+    second = preview(setup)
+    with pytest.raises(SecurityWriteAmbiguousError):
+        execute(setup, second)
+    row = confirmation(db_session)
+    assert row.status == "unknown"
+
+    # Attempt 1's late reconcile/resolve matches id + "unknown" but not the digest.
+    assert not setup.service._finalize(row.id, "reconciled", first_digest)
+    assert not setup.service._finish_execution(row.id, "succeeded", first_digest)
+    with pytest.raises(GoogleWorkspaceError) as stale:
+        setup.service.reconcile(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            confirmation_token=first.confirmation_token,
+        )
+    assert (
+        stale.value.code
+        == GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_RECONCILIATION_NOT_AVAILABLE
+    )
+    assert confirmation(db_session).status == "unknown"
+    assert setup.service._finalize(
+        row.id, "failed", confirmation_token_digest(second.confirmation_token)
+    )
+    assert confirmation(db_session).status == "failed"
+
+
+def test_resolve_refuses_when_a_concurrent_resolver_concluded_first(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = setup_service(db_session)
+    _unknown(setup, removes=True)
+    row = confirmation(db_session)
+    real = setup.service.observe_absent
+
+    def racing(*args: Any, **kwargs: Any) -> bool:
+        absent = real(*args, **kwargs)
+        db_session.execute(
+            update(GoogleWorkspaceUserSecurityConfirmation).values(status="reconciled")
+        )
+        db_session.commit()
+        return absent
+
+    monkeypatch.setattr(setup.service, "observe_absent", racing)
+    with pytest.raises(GoogleWorkspaceError) as lost:
+        setup.service.resolve_unknown(
+            actor=customer_admin(db_session, setup),
+            organization_id=setup.organization.id,
+            correlation_id=row.id,
+            typed_acknowledgement=TYPED_ACKNOWLEDGEMENT,
+        )
+    assert (
+        lost.value.code == GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_RECONCILIATION_NOT_AVAILABLE
+    )
+    assert confirmation(db_session).status == "reconciled"
+
+
+def test_history_move_is_refused_when_the_row_changed_after_the_read(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup = setup_service(db_session)
+    assert execute(setup, preview(setup)).outcome == "revoked"
+    setup.state.tokens = [token_item()]
+    real = writes_module.consume_reauthentication_grant
+
+    def racing(db: Session, **kwargs: Any) -> Any:
+        grant = real(db, **kwargs)
+        # A concurrent request changes the succeeded row after this preview read it.
+        db.execute(update(GoogleWorkspaceUserSecurityConfirmation).values(token_digest="e" * 64))
+        return grant
+
+    monkeypatch.setattr(writes_module, "consume_reauthentication_grant", racing)
+    with pytest.raises(GoogleWorkspaceError) as refused:
+        preview(setup)
+    assert refused.value.code == GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_CONFIRMATION_USED
+    db_session.expire_all()
+    [row] = db_session.scalars(select(GoogleWorkspaceUserSecurityConfirmation)).all()
+    assert row.status == "succeeded" and row.item_claim == CLIENT_ID
+
+
+def test_stale_sibling_recovery_does_not_release_a_security_write_in_flight(
+    db_session: Session,
+) -> None:
+    """Both kernel protections hold together: ``own_model_recovering_stale`` skips only the
+    caller's own stale row, never an executing/unknown security write of the same user."""
+
+    setup = setup_service(db_session)
+    sibling = _sibling_status_row(setup, db_session, status="unknown")
+    sibling.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    db_session.commit()
+    kwargs: dict[str, Any] = {
+        "organization_id": setup.organization.id,
+        "target_google_id": USER_ID,
+        "own_model_recovering_stale": GoogleWorkspaceUserStatusConfirmation,
+    }
+    assert conflicting_user_mutation_exists(
+        db_session, **{**kwargs, "own_model_recovering_stale": None}
+    )
+    assert not conflicting_user_mutation_exists(db_session, **kwargs)
+
+    sibling.status = "rejected"
+    db_session.commit()
+    preview(setup)
+    db_session.execute(update(GoogleWorkspaceUserSecurityConfirmation).values(status="unknown"))
+    sibling.status = "unknown"
+    db_session.commit()
+    assert conflicting_user_mutation_exists(db_session, **kwargs)

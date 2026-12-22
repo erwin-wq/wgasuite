@@ -27,6 +27,7 @@ from app.models import (
     GoogleWorkspaceGroupMembershipConfirmation,
     GoogleWorkspaceLicenseChangeConfirmation,
     GoogleWorkspaceUserCreationConfirmation,
+    GoogleWorkspaceUserSecurityConfirmation,
     GoogleWorkspaceUserStatusConfirmation,
     GoogleWorkspaceUserUpdateConfirmation,
 )
@@ -40,6 +41,7 @@ from app.services import (
     google_workspace_user_creation,
     google_workspace_user_delete,
     google_workspace_user_orgunit,
+    google_workspace_user_security_writes,
     google_workspace_user_status,
     google_workspace_user_undelete,
 )
@@ -66,6 +68,7 @@ from tests import test_google_workspace_group_member_role as role_tests
 from tests import test_google_workspace_license_changes as license_tests
 from tests import test_google_workspace_user_creation as creation_tests
 from tests import test_google_workspace_user_delete as delete_tests
+from tests import test_google_workspace_user_security_writes as security_write_tests
 from tests import test_google_workspace_user_status as status_tests
 from tests import test_google_workspace_user_undelete as undelete_tests
 from tests.orgunit_write_fakes import SESSION
@@ -593,6 +596,17 @@ def _user_status(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     return raced
 
 
+def _user_security_write(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    t = security_write_tests
+    setup = t.setup_service(db)
+    preview = t.preview(setup)
+    raced = _race_after_consume(monkeypatch, google_workspace_user_security_writes)
+    # Google's answer is still reported; only the row keeps the resolver's conclusion.
+    assert t.execute(setup, preview).outcome == "revoked"
+    assert len(setup.factory.writes()) == 1
+    return raced
+
+
 FAMILIES: dict[str, tuple[Callable[[Session, pytest.MonkeyPatch], list[Any]], Any]] = {
     "user_creation": (_user_creation, GoogleWorkspaceUserCreationConfirmation),
     "user_undelete": (_user_undelete, GoogleWorkspaceUserUpdateConfirmation),
@@ -602,6 +616,7 @@ FAMILIES: dict[str, tuple[Callable[[Session, pytest.MonkeyPatch], list[Any]], An
     "license_change": (_license_assign, GoogleWorkspaceLicenseChangeConfirmation),
     "gmail_delegation": (_gmail_delegate, GoogleWorkspaceDelegateConfirmation),
     "user_status": (_user_status, GoogleWorkspaceUserStatusConfirmation),
+    "user_security_write": (_user_security_write, GoogleWorkspaceUserSecurityConfirmation),
 }
 
 
@@ -623,7 +638,6 @@ def test_family_success_does_not_overwrite_a_concluded_row(
 EXCLUDED_MODULES = {
     "google_workspace_mutation_safety.py",  # the kernel itself
     "google_workspace_group_changes.py",  # DIR-002.x, hardened separately
-    "google_workspace_user_security.py",  # user security writes, hardened separately
     "google_workspace_connection.py",  # connector/evidence status, not a confirmation family
 }
 # Columns that decide whether a confirmation can be consumed. Writing them on a loaded row (an

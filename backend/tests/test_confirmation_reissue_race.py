@@ -32,6 +32,7 @@ from app.models import (
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
     GoogleWorkspaceUserCreationConfirmation,
     GoogleWorkspaceUserOrgUnitConfirmation,
+    GoogleWorkspaceUserSecurityConfirmation,
     GoogleWorkspaceUserStatusConfirmation,
     GoogleWorkspaceUserUpdateConfirmation,
 )
@@ -50,6 +51,7 @@ from app.services import (
     google_workspace_user_delete,
     google_workspace_user_orgunit,
     google_workspace_user_password,
+    google_workspace_user_security_writes,
     google_workspace_user_status,
     google_workspace_user_undelete,
     google_workspace_user_update,
@@ -68,6 +70,7 @@ from tests import test_google_workspace_user_alias as user_alias_tests
 from tests import test_google_workspace_user_creation as creation_tests
 from tests import test_google_workspace_user_delete as delete_tests
 from tests import test_google_workspace_user_password as password_tests
+from tests import test_google_workspace_user_security_writes as security_write_tests
 from tests import test_google_workspace_user_status as status_tests
 from tests import test_google_workspace_user_undelete as undelete_tests
 from tests import test_google_workspace_user_update as update_tests
@@ -304,6 +307,17 @@ def _user_password(db: Session) -> Case:
     )
 
 
+def _user_security_write(db: Session) -> Case:
+    t = security_write_tests
+    setup = t.setup_service(db)
+    return Case(
+        google_workspace_user_security_writes,
+        GoogleWorkspaceUserSecurityConfirmation,
+        lambda: t.preview(setup),
+        lambda preview: t.execute(setup, preview),
+    )
+
+
 CASES: dict[str, Callable[[Session], Case]] = {
     "orgunit_create": _ou_case(
         "orgunit_create",
@@ -331,6 +345,7 @@ CASES: dict[str, Callable[[Session], Case]] = {
     "user_alias": _user_alias,
     "user_profile_update": _user_update,
     "user_password": _user_password,
+    "user_security_write": _user_security_write,
 }
 
 

@@ -72,12 +72,15 @@ assignments, any `setattr()` on a row, `.values(status=...)` without a status co
 `.values(**mapping)` (which would hide the columns written), a kernel transition call without
 `token_digest=`, and an unused result of a concluding transition (`conclude_*`,
 `mark_confirmation_reconciled`, `finalize_unresolved_confirmation`, or a `"reconciled"`
-`set_confirmation_status`). The guard skips four modules: the kernel itself
+`set_confirmation_status`). The guard skips three modules: the kernel itself
 (`google_workspace_mutation_safety.py`), `google_workspace_connection.py` (connector/evidence
-status, not a confirmation family) and the two families hardened in their own PRs,
-`google_workspace_group_changes.py` and `google_workspace_user_security.py`. Until those adopt
-the binding, `transition_confirmation_status` still accepts `token_digest=None` (id + status only);
-every other helper requires the digest. The guard only sees calls of the kernel helpers by name: a
+status, not a confirmation family) and `google_workspace_group_changes.py`, hardened in its own PR.
+The DIR-001.5 user-security writes (`google_workspace_user_security_writes.py`) are covered: they
+re-issue through `reissue_confirmation`, move a final row to its history claim with the same
+status-and-digest compare-and-set, bind every transition to the attempt's digest and check the
+result of their concluding transitions (they have a resolver, so no `recover_stale_in_flight`).
+Until group changes adopt the binding, `transition_confirmation_status` still accepts
+`token_digest=None` (id + status only); every other helper requires the digest. The guard only sees calls of the kernel helpers by name: a
 family wrapper (for example `self._status(...)`) is checked where it calls the kernel.
 
 A preview that reuses a target's existing row must call `reissue_confirmation`: a conditional
@@ -303,8 +306,8 @@ Alembic migration is required.
   (`google_workspace_user_security_confirmations`, revision `0036`), one live row per (user,
   operation, item) with succeeded/reconciled rows kept as history, take part in the `user:<id>`
   cross-workflow claim (executing/unknown security rows block sibling user writes; active sibling
-  claims block security previews and executes), and send exactly one `tokens.delete(userKey, clientId)` or `asps.delete(userKey, codeId)`
-  through the customer-admin-gated `for_user_security_writes` factory (same isolated
+  claims block security previews and executes), and send exactly one
+  `tokens.delete(userKey, clientId)` or `asps.delete(userKey, codeId)` through the customer-admin-gated `for_user_security_writes` factory (same isolated
   `admin.directory.user.security` scope as the DIR-001.4 reads; the read factory is unchanged and
   only backs the list calls). The state fingerprint covers the user identity and admin flags plus
   the item (client ID + scope digest, or code ID + name + creation time); the item is re-read under

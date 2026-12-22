@@ -45,12 +45,12 @@ import re
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
 from googleapiclient.errors import HttpError
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -73,19 +73,21 @@ from app.models import (
 from app.services.google_workspace_admin_roles import GoogleWorkspaceAdminRoles
 from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
-    aware_utc,
+    conclude_unresolved_confirmation,
     confirmation_is_expired,
     confirmation_token_digest,
     conflicting_user_mutation_exists,
     consume_confirmation,
+    finish_confirmation_execution,
     is_ambiguous_mutation_error,
     issue_confirmation,
-    transition_confirmation_status,
+    reissue_confirmation,
+    reject_pending_confirmation,
 )
 from app.services.google_workspace_privilege_preflight import require_customer_super_admin
 from app.services.google_workspace_user_lifecycle import (
-    EXECUTION_LEASE,
     authorize_locally,
     canonical_digest,
     confirmation_is_unresolved,
@@ -344,6 +346,10 @@ class GoogleWorkspaceUserSecurityWriteService:
         )
         if existing is not None and existing.status in {"executing", "unknown"}:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_UNRESOLVED)
+        # The state this preview read; a history move is conditional on it, like the re-issue.
+        read_state = (
+            (existing.id, existing.status, existing.token_digest) if existing is not None else None
+        )
         if (
             existing is not None
             and existing.status == "pending"
@@ -389,11 +395,24 @@ class GoogleWorkspaceUserSecurityWriteService:
             "consumed_at": None,
         }
         try:
-            if existing is not None and existing.status in HISTORY_STATUSES:
+            if read_state is not None and read_state[1] in HISTORY_STATUSES:
                 # Keep the completed write as history (same pattern as DIR-002.2): move it off
                 # the live claim and start a fresh row for the new preview.
-                existing.item_claim = history_item_claim(key, existing.id)
-                self.db.flush()
+                # Conditional on the status and digest this preview read, like the re-issue.
+                moved = self.db.execute(
+                    update(model)
+                    .where(
+                        model.id == read_state[0],
+                        model.status == read_state[1],
+                        model.token_digest == read_state[2],
+                        model.item_claim == key,
+                    )
+                    .values(item_claim=history_item_claim(key, read_state[0]))
+                    .returning(model.id)
+                    .execution_options(synchronize_session=False)
+                ).scalar_one_or_none()
+                if moved is None:
+                    raise ConfirmationReissueConflict
                 existing = None
             if existing is None:
                 existing = model(
@@ -406,10 +425,9 @@ class GoogleWorkspaceUserSecurityWriteService:
                 )
                 self.db.add(existing)
             else:
-                for name, value in values.items():
-                    setattr(existing, name, value)
+                reissue_confirmation(self.db, model, existing, values)
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_CONFIRMATION_USED
@@ -455,6 +473,7 @@ class GoogleWorkspaceUserSecurityWriteService:
         session_binding: str,
     ) -> SecurityWriteResult:
         organization = authorize_locally(self.db, self.settings, actor, organization_id)
+        attempt_digest = confirmation_token_digest(confirmation_token)
         confirmation = self._pending_confirmation(actor, organization_id, confirmation_token)
         # Local bindings (tenant, connector id/revision, session, reauthentication grant) are
         # re-validated from the database before any Google client is constructed.
@@ -514,7 +533,7 @@ class GoogleWorkspaceUserSecurityWriteService:
             self.db,
             GoogleWorkspaceUserSecurityConfirmation,
             confirmation_id=confirmation.id,
-            token_digest=confirmation_token_digest(confirmation_token),
+            token_digest=attempt_digest,
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_CONFIRMATION_USED
@@ -523,13 +542,13 @@ class GoogleWorkspaceUserSecurityWriteService:
             self._write_delete(actor, organization_id, target.id, operation, confirmation.item_key)
         except GoogleWorkspaceError as error:
             if is_ambiguous_mutation_error(error):
-                self._finish_execution(confirmation.id, "unknown")
+                self._finish_execution(confirmation.id, "unknown", attempt_digest)
                 raise SecurityWriteAmbiguousError(
                     error.code, confirmation.id, google_reason=error.google_reason
                 ) from None
-            self._finish_execution(confirmation.id, "failed")
+            self._finish_execution(confirmation.id, "failed", attempt_digest)
             raise
-        self._finish_execution(confirmation.id, "succeeded")
+        self._finish_execution(confirmation.id, "succeeded", attempt_digest)
         if operation == "oauth_app_revoke":
             return SecurityWriteResult(
                 operation=operation,
@@ -556,9 +575,10 @@ class GoogleWorkspaceUserSecurityWriteService:
 
         authorize_locally(self.db, self.settings, actor, organization_id)
         model = GoogleWorkspaceUserSecurityConfirmation
+        attempt_digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
             select(model).where(
-                model.token_digest == confirmation_token_digest(confirmation_token),
+                model.token_digest == attempt_digest,
                 model.organization_id == organization_id,
                 model.actor_user_id == actor.id,
             )
@@ -586,7 +606,7 @@ class GoogleWorkspaceUserSecurityWriteService:
                 raise
             if absent:
                 break
-        return self._conclude(confirmation, actor, absent, attempts, previous)
+        return self._conclude(confirmation, actor, absent, attempts, previous, attempt_digest)
 
     def resolve_unknown(
         self,
@@ -620,11 +640,13 @@ class GoogleWorkspaceUserSecurityWriteService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_RECONCILIATION_NOT_AVAILABLE
             )
+        # Bind the conclusion to the attempt read here, before any commit can reload the row.
+        attempt_digest = confirmation.token_digest
         self._require_same_connector(confirmation, organization_id)
         self._require_verified_observer(actor, organization_id, confirmation)
         previous = "unknown" if confirmation.status == "unknown" else "executing"
         absent = self.observe_absent(actor, organization_id, confirmation)
-        return self._conclude(confirmation, actor, absent, 1, previous)
+        return self._conclude(confirmation, actor, absent, 1, previous, attempt_digest)
 
     # Observation ----------------------------------------------------------------------------
 
@@ -654,6 +676,7 @@ class GoogleWorkspaceUserSecurityWriteService:
         absent: bool | None,
         attempts: int,
         previous: str,
+        attempt_digest: str,
     ) -> SecurityWriteReconciliationResult:
         base: dict[str, Any] = {
             "operation": confirmation.operation,
@@ -678,7 +701,9 @@ class GoogleWorkspaceUserSecurityWriteService:
             )
         # Conclusive, never a retry: absent closes the row as reconciled; present closes it as
         # failed so the item is no longer blocked.
-        if not self._finalize(confirmation.id, "reconciled" if absent else "failed"):
+        if not self._finalize(
+            confirmation.id, "reconciled" if absent else "failed", attempt_digest
+        ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_RECONCILIATION_NOT_AVAILABLE
             )
@@ -706,24 +731,21 @@ class GoogleWorkspaceUserSecurityWriteService:
             **base,
         )
 
-    def _finalize(self, confirmation_id: UUID, final_status: str) -> bool:
-        model = GoogleWorkspaceUserSecurityConfirmation
-        cutoff = aware_utc(datetime.now(UTC)) - EXECUTION_LEASE
-        updated_id = self.db.execute(
-            update(model)
-            .where(
-                model.id == confirmation_id,
-                or_(
-                    model.status == "unknown",
-                    and_(model.status == "executing", model.consumed_at <= cutoff),
-                ),
-            )
-            .values(status=final_status)
-            .returning(model.id)
-            .execution_options(synchronize_session=False)
-        ).scalar_one_or_none()
-        self.db.commit()
-        return updated_id is not None
+    def _finalize(
+        self,
+        confirmation_id: UUID,
+        final_status: Literal["reconciled", "failed"],
+        token_digest: str,
+    ) -> bool:
+        # This attempt's unknown row, or its executing row past the lease; never a later
+        # attempt that re-issued the row, never a live request.
+        return conclude_unresolved_confirmation(
+            self.db,
+            GoogleWorkspaceUserSecurityConfirmation,
+            confirmation_id,
+            final_status,
+            token_digest=token_digest,
+        )
 
     def _require_same_connector(
         self, confirmation: GoogleWorkspaceUserSecurityConfirmation, organization_id: UUID
@@ -1031,27 +1053,28 @@ class GoogleWorkspaceUserSecurityWriteService:
         # checks fail must never overwrite a confirmation another request already consumed
         # (executing/unknown/...), and a stale execute must never reject a newer preview that
         # reused the same row.
-        model = GoogleWorkspaceUserSecurityConfirmation
-        self.db.execute(
-            update(model)
-            .where(
-                model.id == confirmation_id,
-                model.status == "pending",
-                model.token_digest == confirmation_token_digest(confirmation_token),
-            )
-            .values(status=status)
-        )
-        self.db.commit()
-
-    def _finish_execution(
-        self, confirmation_id: UUID, status: Literal["unknown", "failed", "succeeded"]
-    ) -> None:
-        transition_confirmation_status(
+        reject_pending_confirmation(
             self.db,
             GoogleWorkspaceUserSecurityConfirmation,
             confirmation_id,
-            expected=("executing",),
-            status=status,
+            status,
+            token_digest=confirmation_token_digest(confirmation_token),
+        )
+
+    def _finish_execution(
+        self,
+        confirmation_id: UUID,
+        status: Literal["unknown", "failed", "succeeded"],
+        token_digest: str,
+    ) -> bool:
+        # Only this attempt's executing row; a no-op if a resolver already concluded it. The
+        # caller still reports what Google answered to its own request.
+        return finish_confirmation_execution(
+            self.db,
+            GoogleWorkspaceUserSecurityConfirmation,
+            confirmation_id,
+            status,
+            token_digest=token_digest,
         )
 
 
