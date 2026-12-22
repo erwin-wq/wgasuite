@@ -78,6 +78,12 @@ data model; WGASuite is the current product name.
   restore window is not relied on. UI: a "Delete group" danger section after "Edit details" with
   an evidence list, disabled delete when refused, reauthentication, typed confirmation and the
   shared unknown-resolution panel. Mock-tested only; no live group delete was performed.
+- After merging the kernel hardening (#102): the group create/update/delete family binds every
+  transition to the attempt's token digest, concludes reconciliations through
+  `conclude_unresolved_confirmation` (checked), re-issues previews via the strict
+  `reissue_confirmation` (history-row move kept), and is now covered by the AST guard, the
+  re-issue race and the late-outcome tests. `transition_confirmation_status` requires
+  `token_digest`.
 
 ## 2026-12-20 — DIR-002.2 guarded single-group create and name/description update
 

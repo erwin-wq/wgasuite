@@ -72,12 +72,16 @@ assignments, any `setattr()` on a row, `.values(status=...)` without a status co
 `.values(**mapping)` (which would hide the columns written), a kernel transition call without
 `token_digest=`, and an unused result of a concluding transition (`conclude_*`,
 `mark_confirmation_reconciled`, `finalize_unresolved_confirmation`, or a `"reconciled"`
-`set_confirmation_status`). The guard skips four modules: the kernel itself
+`set_confirmation_status`). The guard skips three modules: the kernel itself
 (`google_workspace_mutation_safety.py`), `google_workspace_connection.py` (connector/evidence
-status, not a confirmation family) and the two families hardened in their own PRs,
-`google_workspace_group_changes.py` and `google_workspace_user_security.py`. Until those adopt
-the binding, `transition_confirmation_status` still accepts `token_digest=None` (id + status only);
-every other helper requires the digest. The guard only sees calls of the kernel helpers by name: a
+status, not a confirmation family) and `google_workspace_user_security.py` (hardened in its own
+PR). The group create/update/delete family (`google_workspace_group_changes.py`, DIR-002.2/002.3)
+adopted the binding: every transition carries the attempt's digest, reconcile and resolve-unknown
+close the attempt they read via `conclude_unresolved_confirmation` and report "not available"
+when nothing changed, and previews re-issue via `reissue_confirmation` (strict; groups have a
+resolver, so no `recover_stale_in_flight`) while succeeded/reconciled rows still move to a
+history key first. Every kernel helper, `transition_confirmation_status` included, requires the
+digest. The guard only sees calls of the kernel helpers by name: a
 family wrapper (for example `self._status(...)`) is checked where it calls the kernel.
 
 A preview that reuses a target's existing row must call `reissue_confirmation`: a conditional
@@ -88,7 +92,7 @@ matches, the family refuses the preview with its "confirmation in use" error. Wi
 execute that consumed the row and wrote to Google between the preview's read and its unconditional
 ORM overwrite would see its row reset to `pending` with a fresh token, and a second execute could
 send a second write. `backend/tests/test_confirmation_reissue_race.py` injects that consume + write
-into the re-issue window for all 16 families (and `..._postgres.py` across real sessions for
+into the re-issue window for all 19 families (incl. group create, update and delete) (and `..._postgres.py` across real sessions for
 Gmail delegation and user status); user status execute also takes the preview's `user:` claim.
 
 ### Families without a resolver: recovery by a new preview
