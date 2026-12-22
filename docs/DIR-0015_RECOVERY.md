@@ -131,8 +131,16 @@
 - Interrupted execution (row `executing`): wait for the 10-minute lease, then resolve-unknown with
   the correlation ID from the audit event (`google_workspace.user_security.write_executed`,
   `outcome=unknown`).
-- If a deleted user makes reconciliation impossible (the user lookup fails), the row stays
-  unresolved; it only blocks a new preview of that same item for that same user.
+- If the user was deleted outside WGASuite, reconcile and resolve-unknown cannot run (the user
+  lookup fails with `google_user_not_found`), so the row stays unresolved. Until then it blocks a
+  new preview of that same item and, through the `user:<id>` cross-workflow claim, the other user
+  write families for that user (status, org unit, profile, password, alias, delete), **except
+  restore**: a token or app-password delete has no ordering interaction with a restore, so the
+  undelete preview passes `include_user_security=False`. Way out: restore the user (DIR-001.x
+  undelete), then reconcile (original actor, with the token) or resolve-unknown (any customer
+  administrator, with the correlation ID and `ACKNOWLEDGE UNKNOWN`); both read the item once and
+  close the row as `reconciled` (absent) or `failed` (present). If the user is not to be restored,
+  the row stays unresolved and only blocks writes to an account that no longer exists.
 - Revoked the wrong app: the user can authorize the app again; nothing on the WGASuite side needs
   restoring.
 - Deleted the wrong app password: it cannot be restored; the user creates a new app password in
