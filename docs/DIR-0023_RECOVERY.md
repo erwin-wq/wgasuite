@@ -34,17 +34,26 @@ new immutable ID.
   1. identity: immutable ID, primary address, name, description and `etag`, proven inside the
      verified customer (`groups.get` + `groups.list(customer, query=email:)`);
   2. direct members: exact `members.list(includeDerivedMembership=false)` with at most 10 pages
-     of 200 (2,000 members); duplicate IDs, repeated or invalid page tokens, a failed read or an
-     exhausted budget are *unverifiable* and refuse. The fingerprint binds every
-     `type:id:role`; owners, managers and nested groups are counted for the administrator;
+     of 200 (2,000 members); duplicate IDs, repeated or invalid page tokens or a failed read are
+     *unverifiable* and refuse. The fingerprint binds every
+     `type:id:role`; owners, managers and nested groups are counted for the administrator. An
+     exhausted budget is a permanent refusal (`group_too_large_to_verify`, error
+     `group_delete_refused`), not a "try again later" evidence error: retrying cannot help;
   3. aliases (editable and non-editable): shown, deleted together with the group;
   4. administrator role assignments: the DIR-004.6 inventory
      (`roles.list` + `roleAssignments.list` for the verified customer) matched on the group's
      immutable ID, which also covers its aliases. Any assignment refuses the deletion (deleting
      the group would silently revoke administrator rights); a failed read refuses as
      unverifiable;
-  5. parent groups: `groups.list(userKey=<group address>)`, at most 5 pages; counted and shown,
-     never blocking; a failed read refuses as unverifiable;
+  5. parent groups: `groups.list(userKey=<group address>)`, at most 5 pages (1,000 parents);
+     counted and shown; a failed read refuses as unverifiable and an exhausted budget refuses
+     permanently (`group_too_large_to_verify`). A parent group whose immutable ID appears as
+     `assignedTo` in the same role inventory refuses the deletion
+     (`parent_group_holds_admin_role`). Rationale: both lists are already read, and WGASuite
+     does not model whether or how Google extends an administrator role held by a group to the
+     members of its nested groups. Removing this group from such a parent could therefore
+     silently change who holds administrator rights, so the deletion fails closed instead of
+     guessing;
   6. guards: dynamic/special groups (the GW-007 `membership_mutable` rule) are refused, and so is
      a group with an executing or unknown WGASuite membership, member-role, alias, update or
      deletion change.
@@ -71,10 +80,19 @@ new immutable ID.
   is gone or outside the customer rejects it too. A transient evidence read failure
   (`group_delete_evidence_unavailable`) leaves it pending for a retry within its lifetime.
 - Write outcomes: success (empty response) = `succeeded`. Timeouts, network errors and 5xx =
-  `unknown` with a correlation id. A Google 404 or 4xx = `failed` (nothing retried).
+  `unknown` with a correlation id. A Google 404 from `groups.delete` is also `unknown`
+  (`google_group_not_found`): the group may have been deleted by this request whose response
+  was lost, or by someone else, so it goes through normal read-only reconciliation instead of
+  being recorded as failed. Any other 4xx = `failed` (nothing retried).
 - Unknown outcomes use the shared `POST .../groups/changes/reconcile` (original actor, bounded
   window) and `POST .../groups/changes/resolve-unknown` (any customer administrator, typed
   `RESOLVE UNKNOWN`, one fresh read):
+  - observer authority first (mirrors DIR-003.7 `_require_reconcile_authority`): a 404 is only
+    meaningful when the reader could have seen the group, so before any Google read the verified
+    customer must equal the confirmation's `google_customer_id`, and the delegated subject must
+    hold a customer-scoped (not org-unit-scoped) super-admin role or `GROUPS_RETRIEVE` /
+    `GROUPS_ALL` in the DIR-004 role inventory. Otherwise the request fails with
+    `group_change_reconciliation_not_available` and the row stays `unknown`;
   - 404 by immutable ID = observed deleted → `reconciled` (`observed_applied_unattributed`);
   - still present: Google can keep showing a just-deleted group for a short while, so a present
     group stays `unknown` while the write is younger than 10 minutes (reconcile returns
@@ -84,8 +102,9 @@ new immutable ID.
   - a read that fails within the window discards earlier observations. Nothing is resubmitted.
 - Address claims: an `executing` or `unknown` deletion keeps the group's primary address claimed
   (`group_deletion_claim_exists`, consulted by `group_creation_claim_exists` and the group-create
-  address check), so user creation, rename, user/group aliases, undelete and group creation
-  cannot take the address until the deletion is observed. A pending deletion does not claim it
+  address check, and through `group_alias_claim_exists` by user creation, rename and aliases), so
+  other workflows should not take the address until the deletion is observed; see follow-up 2
+  for the remaining gap. A pending deletion does not claim it
   (the group still owns it in Google), and a succeeded, reconciled or failed one releases it.
   Alias addresses are not separately claimed (see known limits).
 - Audit: `google_workspace.group_change.delete_checked|delete_reauthenticated|delete_previewed|
@@ -100,6 +119,10 @@ operation check (`group_create`, `group_update`, `group_delete`) and the reauthe
 (create and delete require a grant, update never has one). No column is added. Downgrade refuses
 while any `group_delete` row exists. If another branch merges a `0036` first, renumber this
 revision to the next free number and update `down_revision`.
+
+## Validation (2026-12-22, review fixes)
+
+See the PR #100 report; the 2026-12-20 numbers below are from the first round.
 
 ## Validation (2026-12-20)
 
@@ -121,7 +144,10 @@ revision to the next free number and update `down_revision`.
 
 - Alias addresses of a group with an unknown deletion are not claimed locally; Google's own
   address checks still see them while the group exists.
-- Groups with more than 2,000 direct members cannot be deleted in WGASuite.
+- Groups with more than 2,000 direct members or more than 1,000 parent groups cannot be deleted
+  in WGASuite (permanent refusal `group_too_large_to_verify`).
+- A group that is a member of a group holding an administrator role cannot be deleted in
+  WGASuite (`parent_group_holds_admin_role`); remove the nesting in Google Admin first.
 - `groups.list(userKey=<group address>)` for reverse membership is documented for users; its
   behaviour for a group key is not yet live-verified (a failure refuses safely).
 - Groups Settings, the conversation archive and resources shared with the group are not
@@ -155,6 +181,21 @@ example `wgasuite-delete-acceptance-<date>@<test domain>` via the DIR-002.2 crea
 7. Record evidence (timestamps, audit ids, correlation ids) in this file; then set
    `verification.live_google` for `directory.groups.delete` only after owner sign-off.
 8. Cleanup: delete the synthetic parent group and users with the existing guarded workflows.
+
+## Follow-ups (out of scope for DIR-002.3, from the independent review)
+
+1. Membership executes (add/remove member, member role) do not serialize with a pending
+   deletion of the same group: they take their own locks and do not re-check for an executing
+   group deletion. The delete fingerprint catches membership changes made before its write, but
+   a membership write racing the delete write can still be sent to a group that is being
+   deleted (Google then returns 404 for that membership write).
+2. The deletion address claim is not consulted consistently by user create, user/group alias
+   add and user rename: those workflows only see it indirectly through the shared claim helpers
+   and do not serialize with the deletion (the deletion takes the `group:<id>` lock, not the
+   `address:<address>` lock, and has no test coverage from the user-side workflows). They could
+   therefore take the address of a group whose deletion is executing or unknown; Google's own
+   uniqueness check still applies while the group exists. Follow-up: take the address lock in
+   the delete execute and add cross-workflow tests.
 
 ## Next action
 

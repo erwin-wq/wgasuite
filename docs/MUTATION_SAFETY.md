@@ -124,9 +124,13 @@ Alembic migration is required.
   `DELETE GROUP <address>`. Evidence (identity/etag, exact direct members within a page budget,
   aliases, administrator role assignments held by the group, parent groups, special-group and
   in-flight guards) is read at preview and again under the group lock immediately before the
-  write and is part of the fingerprint; any role assignment or unverifiable evidence refuses.
-  Exactly one `groups.delete(groupKey=<id>)` with retries disabled. Reconciliation observes by
-  immutable ID: absent = deleted; present stays `unknown` within a 10-minute minimum age (Google
+  write and is part of the fingerprint; any role assignment held by the group or by one of its
+  parent groups, an exceeded member/parent budget (`group_too_large_to_verify`) or unverifiable
+  evidence refuses.
+  Exactly one `groups.delete(groupKey=<id>)` with retries disabled. A 404 from the write itself is
+  `unknown`. Reconciliation requires a verified same-customer observer with a customer-scoped
+  super-admin or `GROUPS_RETRIEVE`/`GROUPS_ALL` role, then observes by immutable ID: absent =
+  deleted; present stays `unknown` within a 10-minute minimum age (Google
   can still show a just-deleted group) and is concluded as not applied only afterwards. An
   executing or unknown deletion keeps the group's primary address claimed for all other
   address-creating workflows. WGASuite cannot restore a deleted group.
