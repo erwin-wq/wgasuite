@@ -123,6 +123,9 @@ class GoogleWorkspaceUserMutationResolutionService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_MUTATION_RESOLUTION_NOT_AVAILABLE
             )
+        # The attempt this resolution concludes: the update below only applies to this exact
+        # attempt, so a newer preview that re-issued the row is never closed by this call.
+        attempt_digest = confirmation.token_digest
         previous_status: Literal["unknown", "executing"] = (
             "unknown" if confirmation.status == "unknown" else "executing"
         )
@@ -139,7 +142,9 @@ class GoogleWorkspaceUserMutationResolutionService:
         final_status: Literal["reconciled", "failed"] = "reconciled" if reached else "failed"
         # Compare-and-set: a concurrent reconcile/resolution, or a row that changed meanwhile,
         # wins and this call reports that nothing was resolved.
-        if not finalize_unresolved_confirmation(self.db, confirmation.id, final_status):
+        if not finalize_unresolved_confirmation(
+            self.db, confirmation.id, final_status, token_digest=attempt_digest
+        ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_MUTATION_RESOLUTION_NOT_AVAILABLE
             )

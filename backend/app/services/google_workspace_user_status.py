@@ -37,7 +37,7 @@ from app.services.google_workspace_mutation_safety import (
     ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     aware_utc,
-    confirmation_blocks_new_preview,
+    confirmation_blocks_preview_without_resolver,
     confirmation_is_expired,
     confirmation_token_digest,
     conflicting_user_mutation_exists,
@@ -172,6 +172,7 @@ class GoogleWorkspaceUserStatusService:
             self.db,
             organization_id=organization_id,
             target_google_id=target.id,
+            own_model_recovering_stale=GoogleWorkspaceUserStatusConfirmation,
         ):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_USED)
         grant = issue_confirmation()
@@ -210,7 +211,9 @@ class GoogleWorkspaceUserStatusService:
                 )
                 self.db.add(confirmation)
             else:
-                reissue_confirmation(self.db, model, confirmation, values)
+                reissue_confirmation(
+                    self.db, model, confirmation, values, recover_stale_in_flight=True
+                )
             self.db.commit()
         except ConfirmationReissueConflict:
             self.db.rollback()
@@ -225,7 +228,9 @@ class GoogleWorkspaceUserStatusService:
                     GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_USED
                 ) from None
             try:
-                reissue_confirmation(self.db, model, confirmation, values)
+                reissue_confirmation(
+                    self.db, model, confirmation, values, recover_stale_in_flight=True
+                )
                 self.db.commit()
             except ConfirmationReissueConflict:
                 self.db.rollback()
@@ -279,7 +284,11 @@ class GoogleWorkspaceUserStatusService:
             )
         if confirmation_is_expired(confirmation.expires_at):
             reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "expired"
+                self.db,
+                type(confirmation),
+                confirmation.id,
+                "expired",
+                token_digest=digest,
             )
             raise UserStatusTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_EXPIRED,
@@ -291,7 +300,11 @@ class GoogleWorkspaceUserStatusService:
             )
         except UserStatusTargetError as error:
             reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "rejected"
+                self.db,
+                type(confirmation),
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
             )
             if error.code in {
                 GoogleWorkspaceErrorCode.GOOGLE_USER_ALREADY_SUSPENDED,
@@ -313,7 +326,11 @@ class GoogleWorkspaceUserStatusService:
             or target.suspension_reason != confirmation.expected_suspension_reason
         ):
             reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "rejected"
+                self.db,
+                type(confirmation),
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
             )
             raise UserStatusTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_STATE_CHANGED,
@@ -341,11 +358,11 @@ class GoogleWorkspaceUserStatusService:
             if is_ambiguous_mutation_error(error) or isinstance(
                 error, AmbiguousGoogleWriteResponseError
             ):
-                self._set_confirmation_status(confirmation.id, "unknown")
+                self._set_confirmation_status(confirmation.id, "unknown", digest)
                 raise UserStatusMutationAmbiguousError(
                     error.code, confirmation.id, confirmation.target_google_id
                 ) from None
-            self._set_confirmation_status(confirmation.id, "failed")
+            self._set_confirmation_status(confirmation.id, "failed", digest)
             raise UserStatusTargetError(
                 error.code,
                 confirmation.target_google_id,
@@ -356,13 +373,13 @@ class GoogleWorkspaceUserStatusService:
             or updated.customer_id != target.customer_id
             or updated.suspended != (operation == "suspend")
         ):
-            self._set_confirmation_status(confirmation.id, "unknown")
+            self._set_confirmation_status(confirmation.id, "unknown", digest)
             raise UserStatusMutationAmbiguousError(
                 GoogleWorkspaceErrorCode.GOOGLE_API_ERROR,
                 confirmation.id,
                 confirmation.target_google_id,
             )
-        self._set_confirmation_status(confirmation.id, "succeeded")
+        self._set_confirmation_status(confirmation.id, "succeeded", digest)
         return UserStatusMutationResult(
             operation=operation,
             target_google_id=target.id,
@@ -521,16 +538,21 @@ class GoogleWorkspaceUserStatusService:
     def _confirmation_blocks_new_preview(
         confirmation: GoogleWorkspaceUserStatusConfirmation,
     ) -> bool:
-        return confirmation_blocks_new_preview(
-            confirmation.status, confirmation.expires_at
+        # No resolver exists for this family: an aged in-flight row is recoverable by a new
+        # preview, a fresh one blocks (same rule as reissue_confirmation's opt-in).
+        return confirmation_blocks_preview_without_resolver(
+            confirmation.status, confirmation.expires_at, confirmation.consumed_at
         )
 
-    def _set_confirmation_status(self, confirmation_id: UUID, status: str) -> None:
+    def _set_confirmation_status(self, confirmation_id: UUID, status: str, digest: str) -> None:
+        # Post-write outcome of this attempt only; a stale outcome is a logged no-op and the
+        # caller still reports what Google answered to its own request.
         set_confirmation_status(
             self.db,
             GoogleWorkspaceUserStatusConfirmation,
             confirmation_id,
             status,  # type: ignore[arg-type]
+            token_digest=digest,
         )
 
     @staticmethod
@@ -582,10 +604,10 @@ class GoogleWorkspaceUserStatusReconciliationService:
         operation: UserStatusOperation,
         confirmation_token: str,
     ) -> UserStatusReconciliationResult:
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
             select(GoogleWorkspaceUserStatusConfirmation).where(
-                GoogleWorkspaceUserStatusConfirmation.token_digest
-                == confirmation_token_digest(confirmation_token),
+                GoogleWorkspaceUserStatusConfirmation.token_digest == digest,
                 GoogleWorkspaceUserStatusConfirmation.organization_id == organization_id,
                 GoogleWorkspaceUserStatusConfirmation.operation == operation,
                 GoogleWorkspaceUserStatusConfirmation.actor_user_id == actor.id,
@@ -674,9 +696,11 @@ class GoogleWorkspaceUserStatusReconciliationService:
                     self.db,
                     GoogleWorkspaceUserStatusConfirmation,
                     confirmation.id,
+                    token_digest=digest,
                 ):
                     self.db.refresh(confirmation)
-                    if confirmation.status != "reconciled":
+                    # Only a concurrent reconcile of this same attempt counts as concluded.
+                    if confirmation.status != "reconciled" or confirmation.token_digest != digest:
                         raise UserStatusReconciliationError(
                             GoogleWorkspaceErrorCode.GOOGLE_USER_RECONCILIATION_NOT_AVAILABLE,
                             confirmation.id,

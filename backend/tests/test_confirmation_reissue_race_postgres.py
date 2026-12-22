@@ -84,7 +84,7 @@ def test_gmail_reissue_never_resets_a_row_another_session_consumed_and_wrote(
         model = GoogleWorkspaceDelegateConfirmation
         digest = confirmation_token_digest(first.confirmation_token)
 
-        def racing(db: Session, model_: Any, row: Any, values: Any) -> None:
+        def racing(db: Session, model_: Any, row: Any, values: Any, **kwargs: Any) -> None:
             # Another request consumes the still-pending first token and records its write.
             row_id = executor.scalar(select(model.id).where(model.token_digest == digest))
             assert consume_confirmation(
@@ -92,7 +92,7 @@ def test_gmail_reissue_never_resets_a_row_another_session_consumed_and_wrote(
             )
             executor.execute(update(model).where(model.id == row_id).values(status="succeeded"))
             executor.commit()
-            reissue_confirmation(db, model_, row, values)
+            reissue_confirmation(db, model_, row, values, **kwargs)
 
         monkeypatch.setattr(google_workspace_gmail_delegation, "reissue_confirmation", racing)
         with pytest.raises(GoogleWorkspaceError) as raised:
@@ -137,11 +137,11 @@ def test_user_status_reissue_refuses_a_row_changed_by_another_session(
         )
         previewer.commit()
 
-        def racing(db: Session, model_: Any, row: Any, values: Any) -> None:
+        def racing(db: Session, model_: Any, row: Any, values: Any, **kwargs: Any) -> None:
             # ... but another session changes it after this preview read it.
             other.execute(update(model).where(model.id == row.id).values(status="executing"))
             other.commit()
-            reissue_confirmation(db, model_, row, values)
+            reissue_confirmation(db, model_, row, values, **kwargs)
 
         monkeypatch.setattr(google_workspace_user_status, "reissue_confirmation", racing)
         with pytest.raises(GoogleWorkspaceError) as raised:

@@ -12,7 +12,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from sqlalchemy import inspect as sa_inspect
-from sqlalchemy import select, text, update
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.orm import Session
 
 from app.connectors.google_workspace_errors import (
@@ -31,9 +31,11 @@ AMBIGUOUS_MUTATION_CODES = frozenset(
         GoogleWorkspaceErrorCode.GOOGLE_SERVICE_UNAVAILABLE,
     }
 )
-BLOCKING_CONFIRMATION_STATUSES = frozenset(
-    {"executing", "succeeded", "unknown", "reconciled"}
-)
+BLOCKING_CONFIRMATION_STATUSES = frozenset({"executing", "succeeded", "unknown", "reconciled"})
+# A confirmation that has been ``executing`` for longer than this lease can no longer belong to a
+# live request (one Google write with a bounded client timeout), so it is treated like an
+# ``unknown`` outcome: reconcilable read-only, never retried.
+EXECUTION_LEASE = 2 * CONFIRMATION_LIFETIME
 RECONCILIATION_MAX_WAIT_SECONDS = 20.0
 RECONCILIATION_REQUEST_TIMEOUT_SECONDS = 5.0
 RECONCILIATION_BACKOFF_SECONDS = (0.0, 0.5, 1.0, 2.0)
@@ -204,25 +206,40 @@ def transition_confirmation_status(
     *,
     expected: Iterable[ConfirmationStatus],
     status: ConfirmationStatus,
+    token_digest: str | None = None,
     values: Mapping[str, Any] | None = None,
+    extra_conditions: Sequence[Any] = (),
 ) -> bool:
-    """Compare-and-set: change the status only while it is one of ``expected``.
+    """Compare-and-set: change the status only of *this attempt* while it is in ``expected``.
 
-    Returns whether the row was updated. A concurrent execute that already consumed the
-    confirmation (``executing``/``unknown``/``succeeded``/...) is never overwritten by a late
-    rejection from a duplicate request, and a late post-write outcome never overwrites a row a
-    reconcile or resolve-unknown already concluded. ``values`` are extra columns written in the
-    same conditional update (for example the created object's immutable ID).
+    A row is reused per target, so the update is bound to the confirmation ID, the token digest
+    of the attempt the caller holds, and the expected statuses. Returns whether the row was
+    updated. A concurrent execute that already consumed the confirmation is never overwritten by
+    a late rejection from a duplicate request; a late post-write outcome never overwrites a row a
+    reconcile already concluded; and a late outcome, reconcile or rejection of an earlier attempt
+    never closes a later attempt that re-issued the same row. ``values`` are extra columns
+    written in the same conditional update (for example the created object's immutable ID).
+
+    ``token_digest`` is mandatory for every family in this PR's scope (the AST guard in
+    ``tests/test_confirmation_stale_transitions.py`` enforces it). It is only optional so the
+    two families outside that scope (group changes, user security; their PRs #100/#101 adopt
+    the binding) keep working until they pass it; ``None`` falls back to ID + status only.
     """
 
     expected_statuses = tuple(expected)
     if not expected_statuses:
         raise ValueError("a conditional transition needs at least one expected status")
+    if token_digest is not None and not token_digest:
+        raise ValueError("a conditional transition is bound to the attempt's token digest")
+    conditions = [model.id == confirmation_id, model.status.in_(expected_statuses)]
+    if token_digest is not None:
+        conditions.append(model.token_digest == token_digest)
     updated_id = db.execute(
         update(model)
-        .where(model.id == confirmation_id, model.status.in_(expected_statuses))
+        .where(*conditions, *extra_conditions)
         .values(status=status, **dict(values or {}))
         .returning(model.id)
+        .execution_options(synchronize_session=False)
     ).scalar_one_or_none()
     db.commit()
     return updated_id is not None
@@ -233,11 +250,18 @@ def reject_pending_confirmation(
     model: type[Any],
     confirmation_id: UUID,
     status: Literal["rejected", "expired"],
+    *,
+    token_digest: str,
 ) -> bool:
-    """Mark a still-pending confirmation rejected or expired; leave any other state alone."""
+    """Mark this still-pending attempt rejected or expired; leave any other state alone."""
 
     return transition_confirmation_status(
-        db, model, confirmation_id, expected=("pending",), status=status
+        db,
+        model,
+        confirmation_id,
+        token_digest=token_digest,
+        expected=("pending",),
+        status=status,
     )
 
 
@@ -251,19 +275,27 @@ def finish_confirmation_execution(
     confirmation_id: UUID,
     status: PostWriteStatus,
     *,
+    token_digest: str,
     values: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Record the outcome of the single Google write: only from ``executing``.
+    """Record the outcome of the single Google write: only from this attempt's ``executing``.
 
     The consuming request is the only one that may move its own ``executing`` row. If a
-    stale-lease resolution or another resolver already concluded the row, this is a no-op and
-    returns False; the caller still reports what Google answered to its own request.
+    stale-lease resolution or another resolver already concluded the row (or a later attempt
+    re-issued it), this is a no-op and returns False; the caller still reports what Google
+    answered to its own request.
     """
 
     if status not in POST_WRITE_STATUSES:
         raise ValueError(f"not a post-write status: {status!r}")
     changed = transition_confirmation_status(
-        db, model, confirmation_id, expected=("executing",), status=status, values=values
+        db,
+        model,
+        confirmation_id,
+        token_digest=token_digest,
+        expected=("executing",),
+        status=status,
+        values=values,
     )
     if not changed:
         logger.warning(
@@ -281,14 +313,70 @@ def conclude_unknown_confirmation(
     confirmation_id: UUID,
     status: Literal["reconciled", "failed"],
     *,
+    token_digest: str,
     values: Mapping[str, Any] | None = None,
 ) -> bool:
-    """Close an ``unknown`` outcome after a read-only observation: only from ``unknown``."""
+    """Close this attempt's ``unknown`` outcome after a read-only observation."""
 
     if status not in {"reconciled", "failed"}:
         raise ValueError(f"an unknown outcome closes as reconciled or failed, not {status!r}")
     return transition_confirmation_status(
-        db, model, confirmation_id, expected=("unknown",), status=status, values=values
+        db,
+        model,
+        confirmation_id,
+        token_digest=token_digest,
+        expected=("unknown",),
+        status=status,
+        values=values,
+    )
+
+
+def execution_lease_expired(consumed_at: datetime | None, *, now: datetime | None = None) -> bool:
+    """Whether an ``executing`` row consumed at ``consumed_at`` is past the execution lease."""
+
+    if consumed_at is None:
+        return False
+    return aware_utc(consumed_at) + EXECUTION_LEASE <= aware_utc(now or datetime.now(UTC))
+
+
+def confirmation_is_unresolved(
+    status: str, consumed_at: datetime | None, *, now: datetime | None = None
+) -> bool:
+    """``unknown``, or ``executing`` past the execution lease (an interrupted request)."""
+
+    if status == "unknown":
+        return True
+    return status == "executing" and execution_lease_expired(consumed_at, now=now)
+
+
+def conclude_unresolved_confirmation(
+    db: Session,
+    model: type[Any],
+    confirmation_id: UUID,
+    status: Literal["reconciled", "failed"],
+    *,
+    token_digest: str,
+    now: datetime | None = None,
+    values: Mapping[str, Any] | None = None,
+) -> bool:
+    """Close this attempt's ``unknown`` row, or its ``executing`` row past the lease.
+
+    An ``executing`` row inside the lease may still belong to a live request and is left alone;
+    so is any row a concurrent resolver already closed or a later attempt re-issued.
+    """
+
+    if status not in {"reconciled", "failed"}:
+        raise ValueError(f"an unresolved outcome closes as reconciled or failed, not {status!r}")
+    cutoff = aware_utc(now or datetime.now(UTC)) - EXECUTION_LEASE
+    return transition_confirmation_status(
+        db,
+        model,
+        confirmation_id,
+        token_digest=token_digest,
+        expected=("unknown", "executing"),
+        status=status,
+        values=values,
+        extra_conditions=(or_(model.status == "unknown", model.consumed_at <= cutoff),),
     )
 
 
@@ -297,8 +385,10 @@ def set_confirmation_status(
     model: type[Any],
     confirmation_id: UUID,
     status: ConfirmationStatus,
+    *,
+    token_digest: str,
 ) -> bool:
-    """Conditionally set a confirmation status from the state it may legally come from.
+    """Conditionally set this attempt's status from the state it may legally come from.
 
     There is no unconditional status write:
 
@@ -308,15 +398,30 @@ def set_confirmation_status(
     * ``reconciled`` only closes an ``unknown`` row. A reconciliation that concludes ``failed``
       must call ``conclude_unknown_confirmation`` explicitly.
 
-    Returns whether the row changed; a stale transition is a no-op.
+    Every transition is bound to ``token_digest``, the attempt the caller holds. Returns whether
+    the row changed; a stale transition is a no-op.
     """
 
     if status in PRE_CONSUME_REJECTION_STATUSES:
-        return reject_pending_confirmation(db, model, confirmation_id, status)  # type: ignore[arg-type]
+        return reject_pending_confirmation(
+            db,
+            model,
+            confirmation_id,
+            status,
+            token_digest=token_digest,  # type: ignore[arg-type]
+        )
     if status in POST_WRITE_STATUSES:
-        return finish_confirmation_execution(db, model, confirmation_id, status)  # type: ignore[arg-type]
+        return finish_confirmation_execution(
+            db,
+            model,
+            confirmation_id,
+            status,
+            token_digest=token_digest,  # type: ignore[arg-type]
+        )
     if status == "reconciled":
-        return conclude_unknown_confirmation(db, model, confirmation_id, "reconciled")
+        return conclude_unknown_confirmation(
+            db, model, confirmation_id, "reconciled", token_digest=token_digest
+        )
     raise ValueError(f"status {status!r} is only set by consume_confirmation or a preview")
 
 
@@ -324,13 +429,55 @@ def mark_confirmation_reconciled(
     db: Session,
     model: type[Any],
     confirmation_id: UUID,
+    *,
+    token_digest: str,
 ) -> bool:
-    """Atomically finalize only an unknown confirmation after read-only observation."""
+    """Atomically finalize only this attempt's unknown row after read-only observation."""
 
-    return conclude_unknown_confirmation(db, model, confirmation_id, "reconciled")
+    return conclude_unknown_confirmation(
+        db, model, confirmation_id, "reconciled", token_digest=token_digest
+    )
 
 
 ACTIVE_CONFIRMATION_STATUSES: frozenset[str] = frozenset({"executing", "unknown"})
+
+
+def confirmation_is_stale_in_flight(
+    status: str,
+    expires_at: datetime,
+    consumed_at: datetime | None,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """An in-flight row a family *without a resolver* may recover by a new preview.
+
+    ``unknown`` once its confirmation window has expired, ``executing`` only once it is past the
+    execution lease (so it can no longer belong to a live request).
+    """
+
+    if status == "unknown":
+        return confirmation_is_expired(expires_at, now=now)
+    return status == "executing" and execution_lease_expired(consumed_at, now=now)
+
+
+def confirmation_blocks_preview_without_resolver(
+    status: str,
+    expires_at: datetime,
+    consumed_at: datetime | None,
+    *,
+    now: datetime | None = None,
+) -> bool:
+    """Preview gate of a family whose only recovery path is a new preview.
+
+    It agrees with ``reissue_confirmation(..., recover_stale_in_flight=True)``: a fresh
+    ``executing``/``unknown`` row blocks (the request may still be live, or the outcome is
+    still being reconciled), an aged one does not. Other statuses block as in
+    ``confirmation_blocks_new_preview``.
+    """
+
+    if status in ACTIVE_CONFIRMATION_STATUSES:
+        return not confirmation_is_stale_in_flight(status, expires_at, consumed_at, now=now)
+    return confirmation_blocks_new_preview(status, expires_at, now=now)
 
 
 class ConfirmationReissueConflict(Exception):
@@ -342,6 +489,9 @@ def reissue_confirmation(
     model: type[Any],
     row: Any,
     values: Mapping[str, Any],
+    *,
+    recover_stale_in_flight: bool = False,
+    now: datetime | None = None,
 ) -> None:
     """Conditionally overwrite an existing confirmation row for a new preview.
 
@@ -352,17 +502,29 @@ def reissue_confirmation(
     (which could otherwise allow a second write). Raises ``ConfirmationReissueConflict`` when no
     row matched; callers refuse the preview with their "confirmation in use" error. The caller
     commits.
+
+    ``recover_stale_in_flight`` is an explicit opt-in for families that have no resolver and
+    whose only recovery path from a timeout is a new preview: they may re-issue an ``unknown``
+    row whose window has expired and an ``executing`` row past ``EXECUTION_LEASE``
+    (``confirmation_is_stale_in_flight``). The same status and digest compare-and-set applies.
+    Families with a reconcile/resolve path keep the strict behaviour.
     """
 
     state = sa_inspect(row)
-    if {"status", "token_digest"} & set(state.expired_attributes):
+    guarded = {"status", "token_digest"}
+    if recover_stale_in_flight:
+        guarded |= {"expires_at", "consumed_at"}
+    if guarded & set(state.expired_attributes):
         # The row was expired (for example by a commit) after the preview read and checked it.
         # Reloading it now would replace the state the preview validated with whatever is
         # current, so refuse instead; the administrator simply previews again.
         raise ConfirmationReissueConflict
     read_status = row.status
     read_digest = row.token_digest
-    if read_status in ACTIVE_CONFIRMATION_STATUSES:
+    if read_status in ACTIVE_CONFIRMATION_STATUSES and not (
+        recover_stale_in_flight
+        and confirmation_is_stale_in_flight(read_status, row.expires_at, row.consumed_at, now=now)
+    ):
         raise ConfirmationReissueConflict
     updated_id = db.execute(
         update(model)
@@ -416,9 +578,11 @@ def _claim_sort_key(claim: str) -> tuple[int, str]:
 def _check_and_record_lock_order(db: Session, sort_key: tuple[int, str]) -> None:
     """Fail closed (before locking) when a lock would be taken out of the global order.
 
-    The highest lock taken so far is remembered per root transaction in ``Session.info``;
+    The set of claim locks taken so far is remembered per root transaction in ``Session.info``;
     advisory transaction locks are released at commit/rollback, so a new transaction starts
-    from an empty set. This runs on every dialect so the SQLite test-suite enforces the order.
+    from an empty set. Re-acquiring any key already held is allowed (PostgreSQL advisory locks
+    are re-entrant within a session); a *new* key must sort after every key already held. This
+    runs on every dialect so the SQLite test-suite enforces the order.
     """
 
     get_transaction = getattr(db, "get_transaction", None)
@@ -429,14 +593,21 @@ def _check_and_record_lock_order(db: Session, sort_key: tuple[int, str]) -> None
     if transaction is None:
         db.connection()  # autobegin, so the record below is bound to this transaction
         transaction = get_transaction()
-    held = info.get(_HELD_LOCKS_INFO_KEY)
-    if held is not None and held[0] is transaction and sort_key < held[1]:
-        raise MutationClaimLockOrderError(
-            f"claim lock {sort_key[1]!r} requested after {held[1][1]!r}; "
-            f"locks must follow {MUTATION_CLAIM_LOCK_ORDER}"
-        )
-    if held is None or held[0] is not transaction or sort_key > held[1]:
-        info[_HELD_LOCKS_INFO_KEY] = (transaction, sort_key)
+    record = info.get(_HELD_LOCKS_INFO_KEY)
+    if record is None or record[0] is not transaction:
+        record = (transaction, set())
+        info[_HELD_LOCKS_INFO_KEY] = record
+    held: set[tuple[int, str]] = record[1]
+    if sort_key in held:
+        return
+    if held:
+        highest = max(held)
+        if sort_key < highest:
+            raise MutationClaimLockOrderError(
+                f"claim lock {sort_key[1]!r} requested after {highest[1]!r}; "
+                f"locks must follow {MUTATION_CLAIM_LOCK_ORDER}"
+            )
+    held.add(sort_key)
 
 
 def acquire_mutation_claim_lock(db: Session, organization_id: UUID, claim: str) -> None:
@@ -505,11 +676,15 @@ def conflicting_user_mutation_exists(
     organization_id: UUID,
     target_google_id: str,
     ignore_confirmation_id: UUID | None = None,
+    own_model_recovering_stale: type[Any] | None = None,
 ) -> bool:
     """Check active cross-workflow claims after acquiring the shared target lock.
 
     ``ignore_confirmation_id`` lets a caller that is about to replace one specific, already
     final row (for example a completed user delete replaced by a restore preview) skip it.
+    ``own_model_recovering_stale`` lets a family without a resolver (user status, user OU move)
+    skip only its *own* stale in-flight row (``confirmation_is_stale_in_flight``), which its
+    preview then re-issues; it is not a release of the claim for any other workflow.
     """
 
     from app.models import (  # Imported lazily to keep the kernel dependency-light.
@@ -533,6 +708,13 @@ def conflicting_user_mutation_exists(
         if confirmation is None or (
             ignore_confirmation_id is not None and confirmation.id == ignore_confirmation_id
         ):
+            continue
+        if model is own_model_recovering_stale and confirmation_is_stale_in_flight(
+            confirmation.status, confirmation.expires_at, confirmation.consumed_at
+        ):
+            # The caller's own family (no resolver) is about to replace its stale in-flight row
+            # through ``reissue_confirmation(..., recover_stale_in_flight=True)``. Every other
+            # workflow still treats that row as an active claim until it is replaced.
             continue
         if confirmation_claim_is_active(confirmation.status, confirmation.expires_at):
             return True

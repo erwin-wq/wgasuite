@@ -9,7 +9,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from googleapiclient.errors import HttpError
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -31,10 +31,13 @@ from app.models import (
 )
 from app.schemas.google_workspace_user_password import PasswordOperation, PasswordReason
 from app.services.google_workspace_mutation_safety import (
+    EXECUTION_LEASE,
     BoundedReconciliationWindow,
     ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
+    aware_utc,
     confirmation_is_expired,
+    confirmation_is_unresolved,
     confirmation_token_digest,
     conflicting_user_mutation_exists,
     consume_confirmation,
@@ -43,6 +46,7 @@ from app.services.google_workspace_mutation_safety import (
     mark_confirmation_reconciled,
     reissue_confirmation,
     set_confirmation_status,
+    transition_confirmation_status,
 )
 from app.services.google_workspace_privilege_preflight import require_customer_privileges
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
@@ -347,6 +351,7 @@ class GoogleWorkspaceUserPasswordService:
     ) -> PasswordMutationResult:
         self._validate_reason(reason)
         intent = self._intent(reason, change_password_at_next_login)
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self._confirmation(
             actor, organization_id, operation, confirmation_token, intent
         )
@@ -355,7 +360,7 @@ class GoogleWorkspaceUserPasswordService:
         )
         current = self._current_flag(target)
         self._validate_bound_state(
-            confirmation, organization, connector, target, current, session_binding
+            confirmation, organization, connector, target, current, session_binding, digest
         )
         expected = (
             f"RESET {target.primary_email}"
@@ -370,7 +375,7 @@ class GoogleWorkspaceUserPasswordService:
             self.db,
             GoogleWorkspaceUserUpdateConfirmation,
             confirmation_id=confirmation.id,
-            token_digest=confirmation_token_digest(confirmation_token),
+            token_digest=digest,
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_CONFIRMATION_USED
@@ -384,11 +389,11 @@ class GoogleWorkspaceUserPasswordService:
             self._validate_response(response, confirmation, change_password_at_next_login)
         except GoogleWorkspaceError as error:
             if is_ambiguous_mutation_error(error):
-                self._status(confirmation.id, "unknown")
+                self._status(confirmation.id, "unknown", digest)
                 raise UserPasswordAmbiguousError(error.code, confirmation.id) from None
-            self._status(confirmation.id, "failed")
+            self._status(confirmation.id, "failed", digest)
             raise
-        self._status(confirmation.id, "succeeded")
+        self._status(confirmation.id, "succeeded", digest)
         return PasswordMutationResult(
             operation=operation,
             target_google_id=target.id,
@@ -411,13 +416,14 @@ class GoogleWorkspaceUserPasswordService:
         reason: PasswordReason,
         change_password_at_next_login: bool,
     ) -> PasswordReconciliationResult:
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self._unknown_confirmation(
             actor, organization_id, confirmation_token, reason, change_password_at_next_login
         )
-        # A row left in ``executing`` (for example after a worker crash mid-write) has an
-        # unknown outcome. Move it to ``unknown`` atomically so it can be acknowledged or
-        # reconciled instead of blocking every workflow for the target indefinitely.
-        self._mark_executing_unknown(confirmation.id)
+        # A row left in ``executing`` past the execution lease (for example after a worker crash
+        # mid-write) has an unknown outcome. Move this attempt to ``unknown`` atomically so it
+        # can be acknowledged or reconciled instead of blocking the target indefinitely.
+        self._mark_executing_unknown(confirmation.id, digest)
         if confirmation.operation == "password_reset":
             return PasswordReconciliationResult(
                 operation="password_reset",
@@ -445,7 +451,10 @@ class GoogleWorkspaceUserPasswordService:
             observed = self._current_flag(target)
             if observed == change_password_at_next_login:
                 if not mark_confirmation_reconciled(
-                    self.db, GoogleWorkspaceUserUpdateConfirmation, confirmation.id
+                    self.db,
+                    GoogleWorkspaceUserUpdateConfirmation,
+                    confirmation.id,
+                    token_digest=digest,
                 ):
                     # Another request finalized or changed the row; do not claim a result.
                     return PasswordReconciliationResult(
@@ -489,10 +498,10 @@ class GoogleWorkspaceUserPasswordService:
         organization_id: UUID,
         confirmation_token: str,
     ) -> PasswordUnknownResolutionResult:
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
             select(GoogleWorkspaceUserUpdateConfirmation).where(
-                GoogleWorkspaceUserUpdateConfirmation.token_digest
-                == confirmation_token_digest(confirmation_token),
+                GoogleWorkspaceUserUpdateConfirmation.token_digest == digest,
                 GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
                 GoogleWorkspaceUserUpdateConfirmation.actor_user_id == actor.id,
                 GoogleWorkspaceUserUpdateConfirmation.operation == "password_reset",
@@ -505,7 +514,7 @@ class GoogleWorkspaceUserPasswordService:
             )
         self._authorize_locally(actor, organization_id)
         if not mark_confirmation_reconciled(
-            self.db, GoogleWorkspaceUserUpdateConfirmation, confirmation.id
+            self.db, GoogleWorkspaceUserUpdateConfirmation, confirmation.id, token_digest=digest
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_RECONCILIATION_NOT_AVAILABLE
@@ -635,7 +644,7 @@ class GoogleWorkspaceUserPasswordService:
                 GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_CONFIRMATION_USED
             )
         if confirmation_is_expired(confirmation.expires_at):
-            self._status(confirmation.id, "expired")
+            self._status(confirmation.id, "expired", confirmation_token_digest(token))
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_CONFIRMATION_EXPIRED
             )
@@ -660,7 +669,9 @@ class GoogleWorkspaceUserPasswordService:
         if (
             confirmation is None
             or confirmation.operation not in {"password_reset", "password_change_required"}
-            or confirmation.status not in {"unknown", "executing"}
+            # ``unknown``, or ``executing`` past the execution lease: a request still inside
+            # its lease may be live and must not be turned into an unknown outcome.
+            or not confirmation_is_unresolved(confirmation.status, confirmation.consumed_at)
             or confirmation.requested_changes_digest != self._digest(self._intent(reason, flag))
         ):
             raise GoogleWorkspaceError(
@@ -668,16 +679,21 @@ class GoogleWorkspaceUserPasswordService:
             )
         return confirmation
 
-    def _mark_executing_unknown(self, confirmation_id: UUID) -> None:
-        self.db.execute(
-            update(GoogleWorkspaceUserUpdateConfirmation)
-            .where(
-                GoogleWorkspaceUserUpdateConfirmation.id == confirmation_id,
-                GoogleWorkspaceUserUpdateConfirmation.status == "executing",
-            )
-            .values(status="unknown")
+    def _mark_executing_unknown(self, confirmation_id: UUID, token_digest: str) -> None:
+        # Bound to this attempt and to the execution lease; a no-op for an ``unknown`` row, a
+        # live request, a concluded row or a later attempt that re-issued the row.
+        model = GoogleWorkspaceUserUpdateConfirmation
+        transition_confirmation_status(
+            self.db,
+            model,
+            confirmation_id,
+            token_digest=token_digest,
+            expected=("executing",),
+            status="unknown",
+            extra_conditions=(
+                model.consumed_at <= aware_utc(datetime.now(UTC)) - EXECUTION_LEASE,
+            ),
         )
-        self.db.commit()
 
     def _validate_bound_state(
         self,
@@ -687,6 +703,7 @@ class GoogleWorkspaceUserPasswordService:
         target: GoogleWorkspaceUserLookupResult,
         current: bool,
         session_binding: str,
+        token_digest: str,
     ) -> None:
         grant = (
             self.db.get(
@@ -707,7 +724,7 @@ class GoogleWorkspaceUserPasswordService:
             or grant is None
             or grant.session_binding_digest != session_binding
         ):
-            self._status(confirmation.id, "rejected")
+            self._status(confirmation.id, "rejected", token_digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_STATE_CHANGED)
 
     def _write(
@@ -810,12 +827,13 @@ class GoogleWorkspaceUserPasswordService:
         if any(ord(character) < 32 or ord(character) > 126 for character in password):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_INPUT_INVALID)
 
-    def _status(self, confirmation_id: UUID, status: str) -> None:
-        set_confirmation_status(
+    def _status(self, confirmation_id: UUID, status: str, token_digest: str) -> bool:
+        return set_confirmation_status(
             self.db,
             GoogleWorkspaceUserUpdateConfirmation,
             confirmation_id,
             status,  # type: ignore[arg-type]
+            token_digest=token_digest,
         )
 
     @staticmethod

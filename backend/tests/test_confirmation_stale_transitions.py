@@ -10,13 +10,16 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
 from typing import Any
+from uuid import uuid4
 
 import pytest
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import set_committed_value
 
 from app.models import (
     GoogleWorkspaceDelegateConfirmation,
@@ -41,11 +44,19 @@ from app.services import (
     google_workspace_user_undelete,
 )
 from app.services.google_workspace_mutation_safety import (
+    EXECUTION_LEASE,
+    ConfirmationReissueConflict,
+    MutationClaimLockOrderError,
+    acquire_mutation_claim_lock,
     conclude_unknown_confirmation,
+    conclude_unresolved_confirmation,
+    confirmation_blocks_preview_without_resolver,
     consume_confirmation,
     finish_confirmation_execution,
     issue_confirmation,
     mark_confirmation_reconciled,
+    reissue_confirmation,
+    reject_pending_confirmation,
     set_confirmation_status,
     transition_confirmation_status,
 )
@@ -93,10 +104,10 @@ def _status(db: Session, model: Any, row_id: Any) -> str:
 
 @pytest.mark.parametrize("status", ["succeeded", "failed", "unknown"])
 def test_post_write_status_never_applies_to_a_pending_row(db_session: Session, status: str) -> None:
-    row, _ = _delegate_row(db_session)
+    row, digest = _delegate_row(db_session)
     model = GoogleWorkspaceDelegateConfirmation
-    assert not set_confirmation_status(db_session, model, row.id, status)  # type: ignore[arg-type]
-    assert not finish_confirmation_execution(db_session, model, row.id, status)  # type: ignore[arg-type]
+    assert not set_confirmation_status(db_session, model, row.id, status, token_digest=digest)  # type: ignore[arg-type]
+    assert not finish_confirmation_execution(db_session, model, row.id, status, token_digest=digest)  # type: ignore[arg-type]
     assert _status(db_session, model, row.id) == "pending"
 
 
@@ -111,7 +122,7 @@ def test_late_post_write_outcome_never_overwrites_a_concluded_row(
     db_session.execute(update(model).where(model.id == row.id).values(status=concluded))
     db_session.commit()
 
-    assert not set_confirmation_status(db_session, model, row.id, late)  # type: ignore[arg-type]
+    assert not set_confirmation_status(db_session, model, row.id, late, token_digest=digest)  # type: ignore[arg-type]
     assert _status(db_session, model, row.id) == concluded
 
 
@@ -119,48 +130,304 @@ def test_post_write_outcome_applies_once_from_executing(db_session: Session) -> 
     row, digest = _delegate_row(db_session)
     model = GoogleWorkspaceDelegateConfirmation
     assert consume_confirmation(db_session, model, confirmation_id=row.id, token_digest=digest)
-    assert finish_confirmation_execution(db_session, model, row.id, "unknown")
-    assert not finish_confirmation_execution(db_session, model, row.id, "succeeded")
+    assert finish_confirmation_execution(db_session, model, row.id, "unknown", token_digest=digest)
+    assert not finish_confirmation_execution(
+        db_session, model, row.id, "succeeded", token_digest=digest
+    )
     assert _status(db_session, model, row.id) == "unknown"
 
 
 @pytest.mark.parametrize("prior", ["pending", "executing", "succeeded", "failed", "reconciled"])
 def test_reconcile_only_closes_an_unknown_row(db_session: Session, prior: str) -> None:
-    row, _ = _delegate_row(db_session)
+    row, digest = _delegate_row(db_session)
     model = GoogleWorkspaceDelegateConfirmation
     db_session.execute(update(model).where(model.id == row.id).values(status=prior))
     db_session.commit()
 
-    assert not conclude_unknown_confirmation(db_session, model, row.id, "failed")
-    assert not conclude_unknown_confirmation(db_session, model, row.id, "reconciled")
-    assert not mark_confirmation_reconciled(db_session, model, row.id)
-    assert not set_confirmation_status(db_session, model, row.id, "reconciled")
+    assert not conclude_unknown_confirmation(
+        db_session, model, row.id, "failed", token_digest=digest
+    )
+    assert not conclude_unknown_confirmation(
+        db_session, model, row.id, "reconciled", token_digest=digest
+    )
+    assert not mark_confirmation_reconciled(db_session, model, row.id, token_digest=digest)
+    assert not set_confirmation_status(db_session, model, row.id, "reconciled", token_digest=digest)
     assert _status(db_session, model, row.id) == prior
 
 
 def test_concurrent_reconciles_conclude_once(db_session: Session) -> None:
-    row, _ = _delegate_row(db_session)
+    row, digest = _delegate_row(db_session)
     model = GoogleWorkspaceDelegateConfirmation
     db_session.execute(update(model).where(model.id == row.id).values(status="unknown"))
     db_session.commit()
-    assert conclude_unknown_confirmation(db_session, model, row.id, "failed")
-    assert not conclude_unknown_confirmation(db_session, model, row.id, "reconciled")
+    assert conclude_unknown_confirmation(db_session, model, row.id, "failed", token_digest=digest)
+    assert not conclude_unknown_confirmation(
+        db_session, model, row.id, "reconciled", token_digest=digest
+    )
     assert _status(db_session, model, row.id) == "failed"
 
 
 def test_kernel_refuses_meaningless_transitions(db_session: Session) -> None:
-    row, _ = _delegate_row(db_session)
+    row, digest = _delegate_row(db_session)
     model = GoogleWorkspaceDelegateConfirmation
     with pytest.raises(ValueError):
-        set_confirmation_status(db_session, model, row.id, "executing")
+        set_confirmation_status(db_session, model, row.id, "executing", token_digest=digest)
     with pytest.raises(ValueError):
-        set_confirmation_status(db_session, model, row.id, "pending")
+        set_confirmation_status(db_session, model, row.id, "pending", token_digest=digest)
     with pytest.raises(ValueError):
-        finish_confirmation_execution(db_session, model, row.id, "reconciled")  # type: ignore[arg-type]
+        finish_confirmation_execution(db_session, model, row.id, "reconciled", token_digest=digest)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
-        conclude_unknown_confirmation(db_session, model, row.id, "succeeded")  # type: ignore[arg-type]
+        conclude_unknown_confirmation(db_session, model, row.id, "succeeded", token_digest=digest)  # type: ignore[arg-type]
     with pytest.raises(ValueError):
-        transition_confirmation_status(db_session, model, row.id, expected=(), status="failed")
+        transition_confirmation_status(
+            db_session, model, row.id, token_digest=digest, expected=(), status="failed"
+        )
+    with pytest.raises(ValueError):
+        transition_confirmation_status(
+            db_session, model, row.id, token_digest="", expected=("pending",), status="rejected"
+        )
+
+
+# --- kernel: transitions are bound to the attempt's token digest ----------------------------
+
+
+def _reissue_as_second_attempt(db: Session, model: Any, row: Any) -> str:
+    """Re-issue the shared row for attempt 2 (as a preview would once attempt 1 is final)."""
+
+    second = issue_confirmation()
+    db.refresh(row)
+    reissue_confirmation(
+        db,
+        model,
+        row,
+        {
+            "token_digest": second.token_digest,
+            "status": "pending",
+            "expires_at": second.expires_at,
+            "consumed_at": None,
+        },
+        recover_stale_in_flight=True,
+    )
+    db.commit()
+    return second.token_digest
+
+
+def _age(db: Session, model: Any, row_id: Any, **values: Any) -> None:
+    db.execute(
+        update(model)
+        .where(model.id == row_id)
+        .values(**values)
+        .execution_options(synchronize_session=False)
+    )
+    db.commit()
+
+
+@pytest.mark.parametrize("late", ["succeeded", "failed", "unknown"])
+def test_late_outcome_of_attempt_one_never_closes_attempt_two(
+    db_session: Session, late: str
+) -> None:
+    row, first = _delegate_row(db_session)
+    model = GoogleWorkspaceDelegateConfirmation
+    assert consume_confirmation(db_session, model, confirmation_id=row.id, token_digest=first)
+    assert finish_confirmation_execution(db_session, model, row.id, "unknown", token_digest=first)
+    assert conclude_unknown_confirmation(db_session, model, row.id, "failed", token_digest=first)
+    second = _reissue_as_second_attempt(db_session, model, row)
+    assert consume_confirmation(db_session, model, confirmation_id=row.id, token_digest=second)
+
+    # Attempt 1's late post-write outcome matches id + "executing" but not the digest.
+    assert not finish_confirmation_execution(
+        db_session,
+        model,
+        row.id,
+        late,
+        token_digest=first,  # type: ignore[arg-type]
+    )
+    assert not set_confirmation_status(
+        db_session,
+        model,
+        row.id,
+        late,
+        token_digest=first,  # type: ignore[arg-type]
+    )
+    assert _status(db_session, model, row.id) == "executing"
+    assert finish_confirmation_execution(
+        db_session,
+        model,
+        row.id,
+        late,
+        token_digest=second,  # type: ignore[arg-type]
+    )
+
+
+def test_late_reconcile_of_attempt_one_never_closes_attempt_two(db_session: Session) -> None:
+    row, first = _delegate_row(db_session)
+    model = GoogleWorkspaceDelegateConfirmation
+    assert consume_confirmation(db_session, model, confirmation_id=row.id, token_digest=first)
+    assert finish_confirmation_execution(db_session, model, row.id, "unknown", token_digest=first)
+    _age(db_session, model, row.id, expires_at=datetime.now(UTC) - timedelta(minutes=1))
+    second = _reissue_as_second_attempt(db_session, model, row)
+    assert consume_confirmation(db_session, model, confirmation_id=row.id, token_digest=second)
+    assert finish_confirmation_execution(db_session, model, row.id, "unknown", token_digest=second)
+
+    assert not mark_confirmation_reconciled(db_session, model, row.id, token_digest=first)
+    assert not conclude_unknown_confirmation(
+        db_session, model, row.id, "failed", token_digest=first
+    )
+    assert not conclude_unresolved_confirmation(
+        db_session, model, row.id, "reconciled", token_digest=first
+    )
+    assert _status(db_session, model, row.id) == "unknown"
+    assert mark_confirmation_reconciled(db_session, model, row.id, token_digest=second)
+
+
+def test_stale_reject_of_attempt_one_never_rejects_attempt_two(db_session: Session) -> None:
+    row, first = _delegate_row(db_session)
+    model = GoogleWorkspaceDelegateConfirmation
+    second = _reissue_as_second_attempt(db_session, model, row)
+
+    assert not reject_pending_confirmation(
+        db_session, model, row.id, "rejected", token_digest=first
+    )
+    assert not set_confirmation_status(db_session, model, row.id, "expired", token_digest=first)
+    assert _status(db_session, model, row.id) == "pending"
+    assert consume_confirmation(db_session, model, confirmation_id=row.id, token_digest=second)
+
+
+def test_conclude_unresolved_leaves_a_live_execution_alone(db_session: Session) -> None:
+    row, digest = _delegate_row(db_session)
+    model = GoogleWorkspaceDelegateConfirmation
+    assert consume_confirmation(db_session, model, confirmation_id=row.id, token_digest=digest)
+    assert not conclude_unresolved_confirmation(
+        db_session, model, row.id, "failed", token_digest=digest
+    )
+    assert _status(db_session, model, row.id) == "executing"
+    _age(
+        db_session,
+        model,
+        row.id,
+        consumed_at=datetime.now(UTC) - EXECUTION_LEASE - timedelta(seconds=1),
+    )
+    assert conclude_unresolved_confirmation(
+        db_session, model, row.id, "failed", token_digest=digest
+    )
+    assert _status(db_session, model, row.id) == "failed"
+    with pytest.raises(ValueError):
+        conclude_unresolved_confirmation(
+            db_session,
+            model,
+            row.id,
+            "succeeded",
+            token_digest=digest,  # type: ignore[arg-type]
+        )
+
+
+# --- kernel: opt-in recovery of a stale in-flight row by a new preview ----------------------
+
+
+def _in_flight(db: Session, status: str, *, aged: bool, inside_lease: bool = False) -> Any:
+    row, digest = _delegate_row(db)
+    model = GoogleWorkspaceDelegateConfirmation
+    assert consume_confirmation(db, model, confirmation_id=row.id, token_digest=digest)
+    now = datetime.now(UTC)
+    values: dict[str, Any] = {"status": status}
+    if aged:
+        values["expires_at"] = now - timedelta(minutes=1)
+        values["consumed_at"] = (
+            now - timedelta(minutes=6)
+            if inside_lease
+            else now - EXECUTION_LEASE - timedelta(minutes=1)
+        )
+    _age(db, model, row.id, **values)
+    db.refresh(row)
+    return row
+
+
+def _reissue_values() -> dict[str, Any]:
+    grant = issue_confirmation()
+    return {
+        "token_digest": grant.token_digest,
+        "status": "pending",
+        "expires_at": grant.expires_at,
+        "consumed_at": None,
+    }
+
+
+@pytest.mark.parametrize("status", ["executing", "unknown"])
+def test_strict_reissue_never_touches_an_in_flight_row(db_session: Session, status: str) -> None:
+    row = _in_flight(db_session, status, aged=True)
+    with pytest.raises(ConfirmationReissueConflict):
+        reissue_confirmation(
+            db_session, GoogleWorkspaceDelegateConfirmation, row, _reissue_values()
+        )
+
+
+@pytest.mark.parametrize(
+    ("status", "aged", "inside_lease", "recoverable"),
+    [
+        ("unknown", False, False, False),
+        ("executing", False, False, False),
+        # Past the five-minute window but still inside the execution lease: may be live.
+        ("executing", True, True, False),
+        ("unknown", True, False, True),
+        ("executing", True, False, True),
+    ],
+)
+def test_opt_in_reissue_recovers_only_a_stale_in_flight_row(
+    db_session: Session, status: str, aged: bool, inside_lease: bool, recoverable: bool
+) -> None:
+    model = GoogleWorkspaceDelegateConfirmation
+    row = _in_flight(db_session, status, aged=aged, inside_lease=inside_lease)
+    # The family gate and the helper agree.
+    assert (
+        confirmation_blocks_preview_without_resolver(row.status, row.expires_at, row.consumed_at)
+        is not recoverable
+    )
+    values = _reissue_values()
+    if recoverable:
+        reissue_confirmation(db_session, model, row, values, recover_stale_in_flight=True)
+        db_session.commit()
+        assert _status(db_session, model, row.id) == "pending"
+    else:
+        with pytest.raises(ConfirmationReissueConflict):
+            reissue_confirmation(db_session, model, row, values, recover_stale_in_flight=True)
+        db_session.rollback()
+        assert _status(db_session, model, row.id) == status
+
+
+def test_opt_in_reissue_keeps_the_status_and_digest_compare_and_set(db_session: Session) -> None:
+    model = GoogleWorkspaceDelegateConfirmation
+    row = _in_flight(db_session, "unknown", aged=True)
+    # A resolver concluded the row after this preview read it.
+    _age(db_session, model, row.id, status="reconciled")
+    set_committed_value(row, "status", "unknown")
+    with pytest.raises(ConfirmationReissueConflict):
+        reissue_confirmation(
+            db_session, model, row, _reissue_values(), recover_stale_in_flight=True
+        )
+    db_session.rollback()
+    assert _status(db_session, model, row.id) == "reconciled"
+
+
+# --- kernel: claim-lock order tracks every key held -----------------------------------------
+
+
+def test_lock_order_allows_reacquiring_any_held_key(db_session: Session) -> None:
+    organization_id = uuid4()
+    acquire_mutation_claim_lock(db_session, organization_id, "user:u-1")
+    acquire_mutation_claim_lock(db_session, organization_id, "address:a@example.com")
+    acquire_mutation_claim_lock(db_session, organization_id, "orgunit:id:ou-1")
+    # Re-entrant: an already-held lower key (not only the highest) may be taken again.
+    acquire_mutation_claim_lock(db_session, organization_id, "user:u-1")
+    acquire_mutation_claim_lock(db_session, organization_id, "address:a@example.com")
+    # A *new* key that sorts below the highest held key is still refused.
+    with pytest.raises(MutationClaimLockOrderError):
+        acquire_mutation_claim_lock(db_session, organization_id, "user:u-0")
+    with pytest.raises(MutationClaimLockOrderError):
+        acquire_mutation_claim_lock(db_session, organization_id, "address:b@example.com")
+    db_session.rollback()
+    # A new transaction starts from an empty set.
+    acquire_mutation_claim_lock(db_session, organization_id, "user:u-0")
+    db_session.rollback()
 
 
 # --- families: a resolver concludes the row between consumption and the post-write ---------
@@ -381,56 +648,147 @@ def _where_mentions_status(node: ast.AST) -> bool:
     return False
 
 
+# Kernel transition helpers: every call must name the attempt (``token_digest=``).
+BOUND_TRANSITIONS = {
+    "transition_confirmation_status",
+    "reject_pending_confirmation",
+    "finish_confirmation_execution",
+    "conclude_unknown_confirmation",
+    "conclude_unresolved_confirmation",
+    "set_confirmation_status",
+    "mark_confirmation_reconciled",
+    "finalize_unresolved_confirmation",
+}
+# Transitions that *conclude* an outcome: a caller must look at the result, or it may report a
+# conclusion that a concurrent resolver or a later attempt prevented.
+CONCLUDING_TRANSITIONS = {
+    "conclude_unknown_confirmation",
+    "conclude_unresolved_confirmation",
+    "mark_confirmation_reconciled",
+    "finalize_unresolved_confirmation",
+}
+
+
+def _call_name(call: ast.Call) -> str | None:
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return None
+
+
+def _concludes(call: ast.Call) -> bool:
+    name = _call_name(call)
+    if name in CONCLUDING_TRANSITIONS:
+        return True
+    if name not in {"set_confirmation_status", "transition_confirmation_status"}:
+        return False
+    literals = [*call.args, *(keyword.value for keyword in call.keywords)]
+    return any(
+        isinstance(value, ast.Constant) and value.value == "reconciled" for value in literals
+    )
+
+
+def _guard_problems(source: str, name: str) -> list[str]:
+    problems: list[str] = []
+    tree = ast.parse(source, filename=name)
+    for function in ast.walk(tree):
+        if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
+            continue
+        site = f"{name}:{function.name}"
+        for node in ast.walk(function):
+            # ``row.status = "..."`` (or token/expiry/consumption) on a loaded object.
+            if isinstance(node, ast.Assign):
+                for target in node.targets:
+                    if (
+                        isinstance(target, ast.Attribute)
+                        and target.attr in GUARDED_COLUMNS
+                        # Reauthentication grants are a separate single-use record.
+                        and not (isinstance(target.value, ast.Name) and target.value.id == "grant")
+                    ):
+                        problems.append(f"{site}:{node.lineno} assigns .{target.attr} directly")
+            # A concluding transition whose result is thrown away.
+            if (
+                isinstance(node, ast.Expr)
+                and isinstance(node.value, ast.Call)
+                and _concludes(node.value)
+            ):
+                problems.append(f"{site}:{node.lineno} ignores a concluding transition result")
+            if not isinstance(node, ast.Call):
+                continue
+            # Any ``setattr(row, key, value)``: dynamic re-issue loops bypass the guard.
+            if isinstance(node.func, ast.Name) and node.func.id == "setattr":
+                problems.append(f"{site}:{node.lineno} setattr() on a row")
+            # A kernel transition that is not bound to the attempt's token digest.
+            if _call_name(node) in BOUND_TRANSITIONS and not any(
+                keyword.arg == "token_digest" for keyword in node.keywords
+            ):
+                problems.append(f"{site}:{node.lineno} transition without token_digest=")
+            if isinstance(node.func, ast.Attribute) and node.func.attr == "values":
+                # ``.values(**mapping)`` can hide a status/token write from this guard.
+                if any(keyword.arg is None for keyword in node.keywords):
+                    problems.append(f"{site}:{node.lineno} .values(**...) hides its columns")
+                # ``update(...).where(...).values(status=...)`` without a status condition.
+                if any(
+                    keyword.arg == "status" for keyword in node.keywords
+                ) and not _where_mentions_status(node.func.value):
+                    problems.append(
+                        f"{site}:{node.lineno} .values(status=...) without a status where"
+                    )
+    return problems
+
+
 def test_no_unconditional_confirmation_status_writes_in_services() -> None:
     problems: list[str] = []
     for path in sorted(SERVICES.glob("google_workspace_*.py")):
         if path.name in EXCLUDED_MODULES:
             continue
-        tree = ast.parse(path.read_text(), filename=str(path))
-        for function in ast.walk(tree):
-            if not isinstance(function, ast.FunctionDef | ast.AsyncFunctionDef):
-                continue
-            site = f"{path.name}:{function.name}"
-            for node in ast.walk(function):
-                # ``row.status = "..."`` (or token/expiry/consumption) on a loaded object.
-                if isinstance(node, ast.Assign):
-                    for target in node.targets:
-                        if (
-                            isinstance(target, ast.Attribute)
-                            and target.attr in GUARDED_COLUMNS
-                            # Reauthentication grants are a separate single-use record.
-                            and not (
-                                isinstance(target.value, ast.Name) and target.value.id == "grant"
-                            )
-                        ):
-                            problems.append(
-                                f"{site}:{node.lineno} assigns .{target.attr} directly"
-                            )
-                # Any ``setattr(row, key, value)``: dynamic re-issue loops bypass the guard.
-                if (
-                    isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Name)
-                    and node.func.id == "setattr"
-                ):
-                    problems.append(f"{site}:{node.lineno} setattr() on a row")
-                # ``update(...).where(...).values(status=...)`` without a status condition.
-                if (
-                    isinstance(node, ast.Call)
-                    and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "values"
-                    and any(keyword.arg == "status" for keyword in node.keywords)
-                    and not _where_mentions_status(node.func.value)
-                ):
-                    problems.append(
-                        f"{site}:{node.lineno} .values(status=...) without a status where"
-                    )
+        problems.extend(_guard_problems(path.read_text(), path.name))
     assert problems == []
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("    row.status = 'pending'\n", "assigns .status directly"),
+        ("    setattr(row, key, value)\n", "setattr() on a row"),
+        (
+            "    db.execute(update(M).where(M.id == i, M.status == 'x').values(**v))\n",
+            ".values(**...) hides its columns",
+        ),
+        (
+            "    mark_confirmation_reconciled(db, M, i, token_digest=d)\n",
+            "ignores a concluding transition result",
+        ),
+        (
+            "    set_confirmation_status(db, M, i, 'reconciled', token_digest=d)\n",
+            "ignores a concluding transition result",
+        ),
+        (
+            "    return finish_confirmation_execution(db, M, i, 'failed')\n",
+            "transition without token_digest=",
+        ),
+    ],
+)
+def test_structural_guard_flags_each_pattern(source: str, expected: str) -> None:
+    problems = _guard_problems("def f(db, M, i, d, row, key, value, v):\n" + source, "x.py")
+    assert len(problems) == 1
+    assert expected in problems[0]
+
+
+def test_structural_guard_accepts_bound_checked_transitions() -> None:
+    source = (
+        "def f(db, M, i, d):\n"
+        "    if not mark_confirmation_reconciled(db, M, i, token_digest=d):\n"
+        "        raise ValueError\n"
+        "    finish_confirmation_execution(db, M, i, 'failed', token_digest=d)\n"
+    )
+    assert _guard_problems(source, "x.py") == []
 
 
 def test_structural_guard_flags_an_unconditional_update() -> None:
     sample = ast.parse(
-        "def f(db, M, i):\n"
-        "    db.execute(update(M).where(M.id == i).values(status='succeeded'))\n"
+        "def f(db, M, i):\n    db.execute(update(M).where(M.id == i).values(status='succeeded'))\n"
     )
     call = next(
         node

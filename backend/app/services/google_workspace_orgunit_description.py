@@ -33,7 +33,7 @@ from app.services.google_workspace_mutation_safety import (
     ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     bound_connector_is_current,
-    confirmation_blocks_new_preview,
+    confirmation_blocks_preview_without_resolver,
     confirmation_is_expired,
     confirmation_token_digest,
     connector_session_binding_matches,
@@ -193,8 +193,8 @@ class GoogleWorkspaceOrgUnitDescriptionService:
                 GoogleWorkspaceOrgUnitDescriptionConfirmation.target_org_unit_id == target.id,
             )
         )
-        if confirmation is not None and confirmation_blocks_new_preview(
-            confirmation.status, confirmation.expires_at
+        if confirmation is not None and confirmation_blocks_preview_without_resolver(
+            confirmation.status, confirmation.expires_at, confirmation.consumed_at
         ):
             raise OrgUnitDescriptionError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_CONFIRMATION_USED, target.id
@@ -227,7 +227,11 @@ class GoogleWorkspaceOrgUnitDescriptionService:
                 self.db.add(confirmation)
             else:
                 reissue_confirmation(
-                    self.db, GoogleWorkspaceOrgUnitDescriptionConfirmation, confirmation, values
+                    self.db,
+                    GoogleWorkspaceOrgUnitDescriptionConfirmation,
+                    confirmation,
+                    values,
+                    recover_stale_in_flight=True,
                 )
             self.db.commit()
         except (IntegrityError, ConfirmationReissueConflict):
@@ -280,6 +284,7 @@ class GoogleWorkspaceOrgUnitDescriptionService:
                 GoogleWorkspaceOrgUnitDescriptionConfirmation,
                 confirmation.id,
                 "expired",
+                token_digest=digest,
             )
             raise OrgUnitDescriptionError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_CONFIRMATION_EXPIRED,
@@ -288,7 +293,7 @@ class GoogleWorkspaceOrgUnitDescriptionService:
         # Connector id/revision and bearer-session bindings are re-validated from the database
         # before any Google client is constructed; legacy unbound rows (and any legacy clear
         # request) are refused here.
-        self._require_local_bindings(confirmation, organization_id, session_binding)
+        self._require_local_bindings(confirmation, organization_id, session_binding, digest)
         try:
             organization, connector, google_customer_id, target = self._resolve(
                 actor, organization_id, confirmation.target_org_unit_id
@@ -299,6 +304,7 @@ class GoogleWorkspaceOrgUnitDescriptionService:
                 GoogleWorkspaceOrgUnitDescriptionConfirmation,
                 confirmation.id,
                 "rejected",
+                token_digest=digest,
             )
             raise
         if (
@@ -320,6 +326,7 @@ class GoogleWorkspaceOrgUnitDescriptionService:
                 GoogleWorkspaceOrgUnitDescriptionConfirmation,
                 confirmation.id,
                 "rejected",
+                token_digest=digest,
             )
             raise OrgUnitDescriptionError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_STATE_CHANGED, target.id
@@ -329,7 +336,11 @@ class GoogleWorkspaceOrgUnitDescriptionService:
             self.db, organization_id=organization_id, org_unit_id=target.id
         ):
             reject_pending_confirmation(
-                self.db, GoogleWorkspaceOrgUnitDescriptionConfirmation, confirmation.id, "rejected"
+                self.db,
+                GoogleWorkspaceOrgUnitDescriptionConfirmation,
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
             )
             raise OrgUnitDescriptionError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING, target.id
@@ -358,6 +369,7 @@ class GoogleWorkspaceOrgUnitDescriptionService:
                 GoogleWorkspaceOrgUnitDescriptionConfirmation,
                 confirmation.id,
                 status,
+                token_digest=digest,
             )
             if status == "unknown":
                 raise OrgUnitDescriptionAmbiguousError(
@@ -381,6 +393,7 @@ class GoogleWorkspaceOrgUnitDescriptionService:
                 GoogleWorkspaceOrgUnitDescriptionConfirmation,
                 confirmation.id,
                 "unknown",
+                token_digest=digest,
             )
             raise OrgUnitDescriptionAmbiguousError(
                 GoogleWorkspaceErrorCode.GOOGLE_API_ERROR, confirmation.id, target.id
@@ -390,6 +403,7 @@ class GoogleWorkspaceOrgUnitDescriptionService:
             GoogleWorkspaceOrgUnitDescriptionConfirmation,
             confirmation.id,
             "succeeded",
+            token_digest=digest,
         )
         return OrgUnitDescriptionResult(
             organizational_unit=updated,
@@ -403,6 +417,7 @@ class GoogleWorkspaceOrgUnitDescriptionService:
         confirmation: GoogleWorkspaceOrgUnitDescriptionConfirmation,
         organization_id: UUID,
         session_binding: str,
+        digest: str,
     ) -> None:
         connector = self.db.scalar(
             select(ConnectorConfig).where(
@@ -427,6 +442,7 @@ class GoogleWorkspaceOrgUnitDescriptionService:
                 GoogleWorkspaceOrgUnitDescriptionConfirmation,
                 confirmation.id,
                 "rejected",
+                token_digest=digest,
             )
             raise OrgUnitDescriptionError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_STATE_CHANGED,
@@ -565,10 +581,10 @@ class GoogleWorkspaceOrgUnitDescriptionReconciliationService:
     def reconcile_update(
         self, *, actor: User, organization_id: UUID, confirmation_token: str
     ) -> OrgUnitDescriptionReconciliationResult:
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
             select(GoogleWorkspaceOrgUnitDescriptionConfirmation).where(
-                GoogleWorkspaceOrgUnitDescriptionConfirmation.token_digest
-                == confirmation_token_digest(confirmation_token),
+                GoogleWorkspaceOrgUnitDescriptionConfirmation.token_digest == digest,
                 GoogleWorkspaceOrgUnitDescriptionConfirmation.organization_id == organization_id,
                 GoogleWorkspaceOrgUnitDescriptionConfirmation.actor_user_id == actor.id,
             )
@@ -647,10 +663,14 @@ class GoogleWorkspaceOrgUnitDescriptionReconciliationService:
                 )
             if unit.description == confirmation.requested_description:
                 if confirmation.status == "unknown" and not mark_confirmation_reconciled(
-                    self.db, GoogleWorkspaceOrgUnitDescriptionConfirmation, confirmation.id
+                    self.db,
+                    GoogleWorkspaceOrgUnitDescriptionConfirmation,
+                    confirmation.id,
+                    token_digest=digest,
                 ):
                     self.db.refresh(confirmation)
-                    if confirmation.status != "reconciled":
+                    # Only a concurrent reconcile of this same attempt counts as concluded.
+                    if confirmation.status != "reconciled" or confirmation.token_digest != digest:
                         raise OrgUnitDescriptionReconciliationError(
                             GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_RECONCILIATION_NOT_AVAILABLE,
                             confirmation.id,

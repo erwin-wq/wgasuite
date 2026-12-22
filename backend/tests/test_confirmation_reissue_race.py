@@ -363,7 +363,7 @@ def _inject_consume_and_write(
 
     injected: list[Any] = []
 
-    def racing(db: Session, model: Any, row: Any, values: Any) -> None:
+    def racing(db: Session, model: Any, row: Any, values: Any, **kwargs: Any) -> None:
         seen_status, seen_digest = row.status, row.token_digest
         # Another request's committed consume + Google write (status and consumption change;
         # for this test the token digest stays the one the preview saw) ...
@@ -378,7 +378,7 @@ def _inject_consume_and_write(
         set_committed_value(row, "status", seen_status)
         set_committed_value(row, "token_digest", seen_digest)
         injected.append(row.id)
-        reissue_confirmation(db, model, row, values)
+        reissue_confirmation(db, model, row, values, **kwargs)
 
     monkeypatch.setattr(module, "reissue_confirmation", racing)
     return injected
@@ -435,10 +435,10 @@ def test_reissue_of_a_row_refreshed_after_the_read_is_refused(
     real = reissue_confirmation
     seen: list[str] = []
 
-    def committing(db: Session, model: Any, row: Any, values: Any) -> None:
+    def committing(db: Session, model: Any, row: Any, values: Any, **kwargs: Any) -> None:
         seen.append(row.status)
         db.commit()
-        real(db, model, row, values)
+        real(db, model, row, values, **kwargs)
 
     monkeypatch.setattr(case.module, "reissue_confirmation", committing)
     with pytest.raises(GoogleWorkspaceError):

@@ -582,3 +582,168 @@ def test_expired_successful_alias_removal_releases_target_and_address_claim(
     assert preview.operation == "user_alias_add"
     assert confirmation.operation == "user_alias_add"
     assert confirmation.status == "pending"
+
+
+def _ambiguous_add(db_session: Session) -> tuple[Setup, Any]:
+    setup = setup_service(
+        db_session,
+        [
+            alias_list(),
+            {"users": []},
+            alias_list(),
+            {"users": []},
+            GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_TIMEOUT),
+        ],
+    )
+    preview = setup.service.preview_add(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        target_google_id="user-1",
+        alias="casey.alias@example.test",
+    )
+    with pytest.raises(UserAliasAmbiguousError):
+        setup.service.execute(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            operation="user_alias_add",
+            confirmation_token=preview.confirmation_token,
+            alias=preview.alias,
+            typed_confirmation=preview.alias,
+        )
+    return setup, preview
+
+
+def _set_row(db: Session, status: str, *, consumed_minutes_ago: int | None = None) -> None:
+    row = db.query(GoogleWorkspaceUserUpdateConfirmation).one()
+    row.status = status
+    if consumed_minutes_ago is not None:
+        row.consumed_at = datetime.now(UTC) - timedelta(minutes=consumed_minutes_ago)
+    db.commit()
+
+
+def _reconcile(setup: Setup, preview: Any) -> Any:
+    return setup.service.reconcile(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        confirmation_token=preview.confirmation_token,
+        alias=preview.alias,
+        poll_delays=(0.0,),
+        sleeper=lambda _: None,
+    )
+
+
+@pytest.mark.parametrize(
+    ("status", "consumed_minutes_ago"), [("unknown", None), ("executing", 11)]
+)
+def test_alias_reconcile_concludes_unknown_or_lease_expired_executing(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+    consumed_minutes_ago: int | None,
+) -> None:
+    setup, preview = _ambiguous_add(db_session)
+    _set_row(db_session, status, consumed_minutes_ago=consumed_minutes_ago)
+    monkeypatch.setattr(
+        setup.service, "_read_editable_aliases", lambda *a, **k: ["casey.alias@example.test"]
+    )
+
+    result = _reconcile(setup, preview)
+
+    assert result.status == "observed_unattributed"
+    db_session.expire_all()
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "reconciled"
+
+
+def test_alias_reconcile_refuses_executing_row_inside_the_lease_before_any_read(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setup, preview = _ambiguous_add(db_session)
+    _set_row(db_session, "executing", consumed_minutes_ago=1)
+
+    def forbidden(*args: Any, **kwargs: Any) -> list[str]:
+        raise AssertionError("no Google read for a live request")
+
+    monkeypatch.setattr(setup.service, "_read_editable_aliases", forbidden)
+
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        _reconcile(setup, preview)
+
+    assert (
+        caught.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_RECONCILIATION_NOT_AVAILABLE
+    )
+    db_session.expire_all()
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "executing"
+
+
+@pytest.mark.parametrize("concurrent", ["concluded", "reissued"])
+def test_alias_reconcile_never_reports_a_conclusion_it_did_not_write(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch, concurrent: str
+) -> None:
+    setup, preview = _ambiguous_add(db_session)
+    row_id = db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().id
+
+    def observe_then_lose_the_race(*args: Any, **kwargs: Any) -> list[str]:
+        # Between the read-only observation and the conclusion, another resolver closed the
+        # row or a new preview re-issued it for a later attempt.
+        row = db_session.get(GoogleWorkspaceUserUpdateConfirmation, row_id)
+        assert row is not None
+        if concurrent == "concluded":
+            row.status = "failed"
+        else:
+            row.status = "pending"
+            row.token_digest = "d" * 64
+        db_session.commit()
+        return ["casey.alias@example.test"]
+
+    monkeypatch.setattr(setup.service, "_read_editable_aliases", observe_then_lose_the_race)
+
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        _reconcile(setup, preview)
+
+    assert (
+        caught.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_RECONCILIATION_NOT_AVAILABLE
+    )
+    db_session.expire_all()
+    row = db_session.query(GoogleWorkspaceUserUpdateConfirmation).one()
+    assert row.status == ("failed" if concurrent == "concluded" else "pending")
+
+
+def test_late_outcome_of_an_earlier_alias_attempt_never_closes_the_reissued_row(
+    db_session: Session,
+) -> None:
+    from app.services.google_workspace_mutation_safety import (
+        confirmation_token_digest,
+        finish_confirmation_execution,
+        set_confirmation_status,
+    )
+
+    setup, first = _ambiguous_add(db_session)
+    first_digest = confirmation_token_digest(first.confirmation_token)
+    row = db_session.query(GoogleWorkspaceUserUpdateConfirmation).one()
+    row_id = row.id
+    # Attempt 2 re-issued and consumed the same per-target row.
+    row.status = "executing"
+    row.token_digest = "e" * 64
+    row.consumed_at = datetime.now(UTC)
+    db_session.commit()
+
+    assert not finish_confirmation_execution(
+        db_session,
+        GoogleWorkspaceUserUpdateConfirmation,
+        row_id,
+        "failed",
+        token_digest=first_digest,
+    )
+    assert not set_confirmation_status(
+        db_session,
+        GoogleWorkspaceUserUpdateConfirmation,
+        row_id,
+        "rejected",
+        token_digest=first_digest,
+    )
+    db_session.expire_all()
+    current = db_session.get(GoogleWorkspaceUserUpdateConfirmation, row_id)
+    assert current is not None
+    assert (current.status, current.token_digest) == ("executing", "e" * 64)

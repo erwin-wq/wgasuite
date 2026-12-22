@@ -986,12 +986,21 @@ def test_kernel_rejection_only_applies_to_pending_rows(db_session: Session, stat
     row = confirmation(db_session)
     row.status = status
     db_session.commit()
+    digest = row.token_digest
 
     applied = reject_pending_confirmation(
-        db_session, GoogleWorkspaceLicenseChangeConfirmation, row.id, "rejected"
+        db_session,
+        GoogleWorkspaceLicenseChangeConfirmation,
+        row.id,
+        "rejected",
+        token_digest=digest,
     )
     set_confirmation_status(
-        db_session, GoogleWorkspaceLicenseChangeConfirmation, row.id, "expired"
+        db_session,
+        GoogleWorkspaceLicenseChangeConfirmation,
+        row.id,
+        "expired",
+        token_digest=digest,
     )
 
     assert applied is False
@@ -1002,15 +1011,21 @@ def test_kernel_rejection_only_applies_to_pending_rows(db_session: Session, stat
 def test_kernel_conditional_transition_applies_from_expected_status(db_session: Session) -> None:
     setup = setup_service(db_session)
     preview(setup, intent("license_assign"))
-    row_id = confirmation(db_session).id
+    row = confirmation(db_session)
+    row_id, digest = row.id, row.token_digest
 
     assert reject_pending_confirmation(
-        db_session, GoogleWorkspaceLicenseChangeConfirmation, row_id, "rejected"
+        db_session,
+        GoogleWorkspaceLicenseChangeConfirmation,
+        row_id,
+        "rejected",
+        token_digest=digest,
     )
     assert not transition_confirmation_status(
         db_session,
         GoogleWorkspaceLicenseChangeConfirmation,
         row_id,
+        token_digest=digest,
         expected=("executing",),
         status="succeeded",
     )

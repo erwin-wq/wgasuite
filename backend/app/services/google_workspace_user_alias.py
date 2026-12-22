@@ -44,9 +44,11 @@ from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
     ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
+    conclude_unresolved_confirmation,
     confirmation_blocks_new_preview,
     confirmation_claim_is_active,
     confirmation_is_expired,
+    confirmation_is_unresolved,
     confirmation_token_digest,
     conflicting_user_mutation_exists,
     consume_confirmation,
@@ -266,6 +268,7 @@ class GoogleWorkspaceUserAliasService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_TYPED_CONFIRMATION_INVALID
             )
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self._confirmation(
             actor, organization_id, operation, confirmation_token, normalized
         )
@@ -283,10 +286,10 @@ class GoogleWorkspaceUserAliasService:
                     GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_QUOTA_EXCEEDED
                 )
         elif normalized not in editable:
-            self._status(confirmation.id, "rejected")
+            self._status(confirmation.id, "rejected", digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_STATE_CHANGED)
         self._validate_bound_state(
-            confirmation, organization, connector, target, editable, normalized
+            confirmation, organization, connector, target, editable, normalized, digest
         )
         self._consume(confirmation, confirmation_token)
         try:
@@ -295,7 +298,9 @@ class GoogleWorkspaceUserAliasService:
             )
         except GoogleWorkspaceError as error:
             self._status(
-                confirmation.id, "unknown" if is_ambiguous_mutation_error(error) else "failed"
+                confirmation.id,
+                "unknown" if is_ambiguous_mutation_error(error) else "failed",
+                digest,
             )
             if is_ambiguous_mutation_error(error):
                 raise UserAliasAmbiguousError(error.code, confirmation.id) from None
@@ -319,17 +324,17 @@ class GoogleWorkspaceUserAliasService:
                 actor, organization_id, target, verify_projection=False
             )
         except GoogleWorkspaceError:
-            self._status(confirmation.id, "unknown")
+            self._status(confirmation.id, "unknown", digest)
             raise UserAliasAmbiguousError(
                 GoogleWorkspaceErrorCode.GOOGLE_API_ERROR, confirmation.id
             ) from None
         expected_present = operation == "user_alias_add"
         if (normalized in observed) != expected_present:
-            self._status(confirmation.id, "unknown")
+            self._status(confirmation.id, "unknown", digest)
             raise UserAliasAmbiguousError(
                 GoogleWorkspaceErrorCode.GOOGLE_API_ERROR, confirmation.id
             )
-        self._status(confirmation.id, "succeeded")
+        self._status(confirmation.id, "succeeded", digest)
         return AliasMutationResult(
             operation=operation,
             target_google_id=target.id,
@@ -359,10 +364,10 @@ class GoogleWorkspaceUserAliasService:
         monotonic: Callable[[], float] = time.monotonic,
     ) -> AliasReconciliationResult:
         normalized = self._normalize_alias(alias)
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
             select(GoogleWorkspaceUserUpdateConfirmation).where(
-                GoogleWorkspaceUserUpdateConfirmation.token_digest
-                == confirmation_token_digest(confirmation_token),
+                GoogleWorkspaceUserUpdateConfirmation.token_digest == digest,
                 GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
                 GoogleWorkspaceUserUpdateConfirmation.actor_user_id == actor.id,
                 GoogleWorkspaceUserUpdateConfirmation.operation.in_(
@@ -370,14 +375,18 @@ class GoogleWorkspaceUserAliasService:
                 ),
             )
         )
+        # Only an ``unknown`` outcome, or an ``executing`` row past the execution lease (an
+        # interrupted request), can be reconciled; a request still inside its lease may be live.
         if (
             confirmation is None
-            or confirmation.status not in {"unknown", "executing"}
+            or not confirmation_is_unresolved(confirmation.status, confirmation.consumed_at)
             or confirmation.destination_email_key != normalized
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_RECONCILIATION_NOT_AVAILABLE
             )
+        confirmation_id = confirmation.id
+        operation: AliasOperation = confirmation.operation  # type: ignore[assignment]
         _, _, target = self.update_service.resolve_mutable_target(
             actor, organization_id, confirmation.target_google_id
         )
@@ -402,30 +411,41 @@ class GoogleWorkspaceUserAliasService:
                     continue
                 raise
             observed = normalized in aliases
-            expected = confirmation.operation == "user_alias_add"
+            expected = operation == "user_alias_add"
             if observed == expected:
-                self._status(confirmation.id, "reconciled")
+                # Compare-and-set on this attempt: a concurrent reconcile, a resolver or a new
+                # preview that re-issued the row wins, and nothing is reported as concluded.
+                if not conclude_unresolved_confirmation(
+                    self.db,
+                    GoogleWorkspaceUserUpdateConfirmation,
+                    confirmation_id,
+                    "reconciled",
+                    token_digest=digest,
+                ):
+                    raise GoogleWorkspaceError(
+                        GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_RECONCILIATION_NOT_AVAILABLE
+                    )
                 return AliasReconciliationResult(
-                    operation=confirmation.operation,  # type: ignore[arg-type]
+                    operation=operation,
                     status="observed_unattributed",
                     target_google_id=target.id,
                     alias=normalized,
                     alias_present=observed,
                     attempts=attempts,
-                    correlation_id=str(confirmation.id),
+                    correlation_id=str(confirmation_id),
                     message=(
                         "The approved alias state is visible, but the timed-out write cannot be "
                         "conclusively attributed to WGASuite. Do not retry automatically."
                     ),
                 )
         return AliasReconciliationResult(
-            operation=confirmation.operation,  # type: ignore[arg-type]
+            operation=operation,
             status="unknown",
             target_google_id=target.id,
             alias=normalized,
             alias_present=observed,
             attempts=attempts,
-            correlation_id=str(confirmation.id),
+            correlation_id=str(confirmation_id),
             message="The approved alias state was not verified. Do not retry automatically.",
         )
 
@@ -621,7 +641,7 @@ class GoogleWorkspaceUserAliasService:
         if confirmation.status != "pending":
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_CONFIRMATION_USED)
         if confirmation_is_expired(confirmation.expires_at):
-            self._status(confirmation.id, "expired")
+            self._status(confirmation.id, "expired", confirmation_token_digest(token))
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_CONFIRMATION_EXPIRED
             )
@@ -635,6 +655,7 @@ class GoogleWorkspaceUserAliasService:
         target: GoogleWorkspaceUserLookupResult,
         editable: list[str],
         alias: str,
+        token_digest: str,
     ) -> None:
         expected_present = confirmation.operation == "user_alias_remove"
         if (
@@ -647,7 +668,7 @@ class GoogleWorkspaceUserAliasService:
             or self._state_fingerprint(target, editable) != confirmation.state_fingerprint
             or (alias in editable) != expected_present
         ):
-            self._status(confirmation.id, "rejected")
+            self._status(confirmation.id, "rejected", token_digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_STATE_CHANGED)
 
     def _consume(
@@ -735,12 +756,13 @@ class GoogleWorkspaceUserAliasService:
             return True
         return confirmation_blocks_new_preview(confirmation.status, confirmation.expires_at)
 
-    def _status(self, confirmation_id: UUID, status: str) -> None:
-        set_confirmation_status(
+    def _status(self, confirmation_id: UUID, status: str, token_digest: str) -> bool:
+        return set_confirmation_status(
             self.db,
             GoogleWorkspaceUserUpdateConfirmation,
             confirmation_id,
             status,  # type: ignore[arg-type]
+            token_digest=token_digest,
         )
 
     @staticmethod

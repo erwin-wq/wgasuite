@@ -20,7 +20,7 @@ from typing import Any, Literal
 from uuid import UUID
 
 from googleapiclient.errors import HttpError
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -73,6 +73,7 @@ from app.services.google_workspace_mutation_safety import (
     issue_confirmation,
     reissue_confirmation,
     set_confirmation_status,
+    transition_confirmation_status,
 )
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookup
 
@@ -251,13 +252,17 @@ class GoogleWorkspaceGroupAliasService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_TYPED_CONFIRMATION_INVALID
             )
+        # Every transition of this request is bound to the attempt its token belongs to.
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self._confirmation(
             actor, organization_id, operation, confirmation_token, normalized
         )
         # Local bindings (tenant, connector id/revision, session) are re-validated from the
         # database before any Google client is constructed.
         organization, connector = self._local_context(actor, organization_id)
-        self._validate_local_bindings(confirmation, organization, connector, session_binding)
+        self._validate_local_bindings(
+            confirmation, organization, connector, session_binding, digest
+        )
         organization, connector, group = self._resolve_target(
             actor, organization_id, confirmation.group_google_id
         )
@@ -278,19 +283,27 @@ class GoogleWorkspaceGroupAliasService:
             # Only a proven eligibility change consumes the approval. Transient read failures
             # leave it pending so the operator can retry within its lifetime.
             if error.code in GROUP_ALIAS_INELIGIBLE_CODES:
-                self._status(confirmation.id, "rejected")
+                self._status(confirmation.id, "rejected", digest)
             raise
         self._validate_bound_state(
-            confirmation, organization, connector, group, editable, normalized, session_binding
+            confirmation,
+            organization,
+            connector,
+            group,
+            editable,
+            normalized,
+            session_binding,
+            digest,
         )
         self._consume(confirmation, confirmation_token)
+        confirmation_id = confirmation.id
         try:
             write_response = self._write(actor, organization_id, group.id, normalized, operation)
         except GoogleWorkspaceError as error:
             ambiguous = is_ambiguous_mutation_error(error)
-            self._status(confirmation.id, "unknown" if ambiguous else "failed")
+            self._status(confirmation_id, "unknown" if ambiguous else "failed", digest)
             if ambiguous:
-                raise GroupAliasAmbiguousError(error.code, confirmation.id) from None
+                raise GroupAliasAmbiguousError(error.code, confirmation_id) from None
             raise
         expected_present = operation == "group_alias_add"
         try:
@@ -305,16 +318,16 @@ class GoogleWorkspaceGroupAliasService:
                 actor, organization_id, group, verify_projection=False
             )
         except GoogleWorkspaceError:
-            self._status(confirmation.id, "unknown")
+            self._status(confirmation_id, "unknown", digest)
             raise GroupAliasAmbiguousError(
-                GoogleWorkspaceErrorCode.GOOGLE_API_ERROR, confirmation.id
+                GoogleWorkspaceErrorCode.GOOGLE_API_ERROR, confirmation_id
             ) from None
         if (normalized in observed) != expected_present:
-            self._status(confirmation.id, "unknown")
+            self._status(confirmation_id, "unknown", digest)
             raise GroupAliasAmbiguousError(
-                GoogleWorkspaceErrorCode.GOOGLE_API_ERROR, confirmation.id
+                GoogleWorkspaceErrorCode.GOOGLE_API_ERROR, confirmation_id
             )
-        self._status(confirmation.id, "succeeded")
+        self._status(confirmation_id, "succeeded", digest)
         return GroupAliasMutationResult(
             operation=operation,
             group_google_id=group.id,
@@ -361,6 +374,8 @@ class GoogleWorkspaceGroupAliasService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE
             )
+        # Bind the conclusion to the attempt this reconcile read and checked.
+        digest = confirmation.token_digest
         # Authorize (and verify the tenant) before revealing whether the window expired.
         _, _, group = self._resolve_target(actor, organization_id, confirmation.group_google_id)
         if confirmation_is_expired(confirmation.expires_at):
@@ -391,11 +406,13 @@ class GoogleWorkspaceGroupAliasService:
                 raise
             observed = normalized in aliases
             if observed == expected:
-                return self._conclude(confirmation, group.id, normalized, observed, attempts)
+                return self._conclude(
+                    confirmation, digest, group.id, normalized, observed, attempts
+                )
         if observed is not None and self._write_settled(confirmation):
             # The bounded window ended with a successful read that still shows the opposite
             # state: the uncertain write is concluded as not applied, releasing the group.
-            return self._conclude(confirmation, group.id, normalized, observed, attempts)
+            return self._conclude(confirmation, digest, group.id, normalized, observed, attempts)
         return GroupAliasReconciliationResult(
             operation=confirmation.operation,  # type: ignore[arg-type]
             status="unknown",
@@ -435,6 +452,7 @@ class GoogleWorkspaceGroupAliasService:
                 GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE
             )
         alias = confirmation.alias_key
+        digest = confirmation.token_digest
         try:
             _, _, group = self._resolve_target(
                 actor, organization_id, confirmation.group_google_id
@@ -443,11 +461,13 @@ class GoogleWorkspaceGroupAliasService:
             if error.code != GoogleWorkspaceErrorCode.GOOGLE_GROUP_NOT_FOUND:
                 raise
             # A deleted group no longer carries any alias.
-            return self._conclude(confirmation, confirmation.group_google_id, alias, False, 1)
+            return self._conclude(
+                confirmation, digest, confirmation.group_google_id, alias, False, 1
+            )
         aliases = self._read_editable_aliases(
             actor, organization_id, group, verify_projection=False
         )
-        return self._conclude(confirmation, group.id, alias, alias in aliases, 1)
+        return self._conclude(confirmation, digest, group.id, alias, alias in aliases, 1)
 
     @staticmethod
     def _write_settled(confirmation: GoogleWorkspaceGroupAliasConfirmation) -> bool:
@@ -462,24 +482,23 @@ class GoogleWorkspaceGroupAliasService:
     def _conclude(
         self,
         confirmation: GoogleWorkspaceGroupAliasConfirmation,
+        token_digest: str,
         group_google_id: str,
         alias: str,
         alias_present: bool,
         attempts: int,
     ) -> GroupAliasReconciliationResult:
         applied = alias_present == (confirmation.operation == "group_alias_add")
-        updated = self.db.execute(
-            update(GoogleWorkspaceGroupAliasConfirmation)
-            .where(
-                GoogleWorkspaceGroupAliasConfirmation.id == confirmation.id,
-                GoogleWorkspaceGroupAliasConfirmation.status.in_(UNRESOLVED_STATUSES),
-            )
-            .values(status="reconciled" if applied else "failed")
-            .returning(GoogleWorkspaceGroupAliasConfirmation.id)
-            .execution_options(synchronize_session=False)
-        ).scalar_one_or_none()
-        self.db.commit()
-        if updated is None:
+        # Compare-and-set on this attempt: a concurrent conclusion, or a later attempt that
+        # re-issued the row, leaves it untouched and nothing is reported as concluded.
+        if not transition_confirmation_status(
+            self.db,
+            GoogleWorkspaceGroupAliasConfirmation,
+            confirmation.id,
+            token_digest=token_digest,
+            expected=UNRESOLVED_STATUSES,
+            status="reconciled" if applied else "failed",
+        ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE
             )
@@ -885,7 +904,7 @@ class GoogleWorkspaceGroupAliasService:
                 GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_USED
             )
         if confirmation_is_expired(confirmation.expires_at):
-            self._status(confirmation.id, "expired")
+            self._status(confirmation.id, "expired", confirmation_token_digest(token))
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_EXPIRED
             )
@@ -897,6 +916,7 @@ class GoogleWorkspaceGroupAliasService:
         organization: Organization,
         connector: ConnectorConfig,
         session_binding: str,
+        token_digest: str,
     ) -> None:
         if (
             organization.customer_id != confirmation.customer_id
@@ -905,7 +925,7 @@ class GoogleWorkspaceGroupAliasService:
             or (connector.google_customer_id or "") != confirmation.google_customer_id
             or session_binding != confirmation.session_binding_digest
         ):
-            self._status(confirmation.id, "rejected")
+            self._status(confirmation.id, "rejected", token_digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_STATE_CHANGED)
 
     def _validate_bound_state(
@@ -917,6 +937,7 @@ class GoogleWorkspaceGroupAliasService:
         editable: list[str],
         alias: str,
         session_binding: str,
+        token_digest: str,
     ) -> None:
         expected_present = confirmation.operation == "group_alias_remove"
         if (
@@ -930,7 +951,7 @@ class GoogleWorkspaceGroupAliasService:
             or self._state_fingerprint(group, editable) != confirmation.state_fingerprint
             or (alias in editable) != expected_present
         ):
-            self._status(confirmation.id, "rejected")
+            self._status(confirmation.id, "rejected", token_digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_STATE_CHANGED)
 
     def _consume(self, confirmation: GoogleWorkspaceGroupAliasConfirmation, token: str) -> None:
@@ -1035,10 +1056,11 @@ class GoogleWorkspaceGroupAliasService:
             return True
         return confirmation_blocks_new_preview(confirmation.status, confirmation.expires_at)
 
-    def _status(self, confirmation_id: UUID, status: str) -> None:
+    def _status(self, confirmation_id: UUID, status: str, token_digest: str) -> None:
         set_confirmation_status(
             self.db,
             GoogleWorkspaceGroupAliasConfirmation,
             confirmation_id,
             status,  # type: ignore[arg-type]
+            token_digest=token_digest,
         )

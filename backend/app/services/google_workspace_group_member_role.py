@@ -57,7 +57,7 @@ from app.services.google_workspace_mutation_safety import (
     ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     aware_utc,
-    confirmation_blocks_new_preview,
+    confirmation_blocks_preview_without_resolver,
     confirmation_is_expired,
     confirmation_token_digest,
     consume_confirmation,
@@ -319,7 +319,11 @@ class GoogleWorkspaceGroupMemberRoleService:
                 self.db.add(existing)
             else:
                 reissue_confirmation(
-                    self.db, GoogleWorkspaceGroupMembershipConfirmation, existing, values
+                    self.db,
+                    GoogleWorkspaceGroupMembershipConfirmation,
+                    existing,
+                    values,
+                    recover_stale_in_flight=True,
                 )
             self.db.commit()
         except (IntegrityError, ConfirmationReissueConflict):
@@ -364,7 +368,7 @@ class GoogleWorkspaceGroupMemberRoleService:
         if confirmation.status != "pending":
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED)
         if confirmation_is_expired(confirmation.expires_at):
-            self._status(confirmation.id, "expired")
+            self._status(confirmation.id, "expired", digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_EXPIRED)
         self._authorize_locally(actor, organization_id)
         expected_role = str(confirmation.expected_role)
@@ -386,19 +390,19 @@ class GoogleWorkspaceGroupMemberRoleService:
                 GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH,
                 GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED,
             }:
-                self._status(confirmation.id, "rejected")
+                self._status(confirmation.id, "rejected", digest)
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GROUP_ROLE_STATE_CHANGED
                 ) from None
             raise
         current_role = resolved.membership.role if resolved.membership else None
         self._validate_bound_state(
-            confirmation, resolved, current_role, owner_change, session_binding
+            confirmation, resolved, current_role, owner_change, session_binding, digest
         )
         try:
             self._eligible_current_role(actor, resolved, role)
         except GoogleWorkspaceError:
-            self._status(confirmation.id, "rejected")
+            self._status(confirmation.id, "rejected", digest)
             raise
         if owner_change and (
             typed_confirmation is None
@@ -410,7 +414,7 @@ class GoogleWorkspaceGroupMemberRoleService:
             )
         # The advisory locks and the ledger checks run in the same transaction as the
         # pending -> executing transition below; consume_confirmation's commit releases them.
-        self._claim_execution(confirmation, resolved, expected_role, role)
+        self._claim_execution(confirmation, resolved, expected_role, role, digest)
         if not consume_confirmation(
             self.db,
             GoogleWorkspaceGroupMembershipConfirmation,
@@ -422,20 +426,20 @@ class GoogleWorkspaceGroupMemberRoleService:
             response = self._write(actor, organization_id, resolved, role)
         except GoogleWorkspaceError as error:
             if is_ambiguous_mutation_error(error):
-                self._status(confirmation.id, "unknown")
+                self._status(confirmation.id, "unknown", digest)
                 raise GroupMemberRoleAmbiguousError(error.code, confirmation.id) from None
-            self._status(confirmation.id, "failed")
+            self._status(confirmation.id, "failed", digest)
             raise
         if (
             not isinstance(response, dict)
             or response.get("id") != resolved.member.id
             or response.get("role") != role
         ):
-            self._status(confirmation.id, "unknown")
+            self._status(confirmation.id, "unknown", digest)
             raise GroupMemberRoleAmbiguousError(
                 GoogleWorkspaceErrorCode.GOOGLE_API_ERROR, confirmation.id
             )
-        self._status(confirmation.id, "succeeded")
+        self._status(confirmation.id, "succeeded", digest)
         previous: GroupRole = expected_role  # type: ignore[assignment]
         return GroupMemberRoleMutationResult(
             group_primary_email=resolved.group.primary_email,
@@ -458,10 +462,10 @@ class GoogleWorkspaceGroupMemberRoleService:
         target_role: str,
     ) -> GroupMemberRoleReconciliationResult:
         role = self._validate_role(target_role)
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
             select(GoogleWorkspaceGroupMembershipConfirmation).where(
-                GoogleWorkspaceGroupMembershipConfirmation.token_digest
-                == confirmation_token_digest(confirmation_token),
+                GoogleWorkspaceGroupMembershipConfirmation.token_digest == digest,
                 GoogleWorkspaceGroupMembershipConfirmation.organization_id == organization_id,
                 GoogleWorkspaceGroupMembershipConfirmation.operation == OPERATION,
                 GoogleWorkspaceGroupMembershipConfirmation.actor_user_id == actor.id,
@@ -538,10 +542,14 @@ class GoogleWorkspaceGroupMemberRoleService:
             observed = found.role if found is not None else "absent"
             if observed == role:
                 if not mark_confirmation_reconciled(
-                    self.db, GoogleWorkspaceGroupMembershipConfirmation, confirmation.id
+                    self.db,
+                    GoogleWorkspaceGroupMembershipConfirmation,
+                    confirmation.id,
+                    token_digest=digest,
                 ):
                     self.db.refresh(confirmation)
-                    if confirmation.status != "reconciled":
+                    # Only a concurrent reconcile of this same attempt counts as concluded.
+                    if confirmation.status != "reconciled" or confirmation.token_digest != digest:
                         raise GroupMemberRoleReconciliationError(
                             GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_NOT_AVAILABLE,
                             confirmation.id,
@@ -671,6 +679,7 @@ class GoogleWorkspaceGroupMemberRoleService:
         resolved: _ResolvedMembership,
         expected_role: str,
         target_role: GroupRole,
+        digest: str,
     ) -> None:
         """Serialize execution against other operations using the local ledger.
 
@@ -691,7 +700,7 @@ class GoogleWorkspaceGroupMemberRoleService:
             member_google_id=member_id,
             exclude_operation=OPERATION,
         ):
-            self._status(confirmation.id, "rejected")
+            self._status(confirmation.id, "rejected", digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED)
         if expected_role != "OWNER" or target_role == "OWNER":
             return
@@ -699,7 +708,7 @@ class GoogleWorkspaceGroupMemberRoleService:
         recently_demoted = self._recent_owner_demotions(confirmation, group_id)
         remaining = resolved.direct_owner_ids - recently_demoted - {member_id}
         if not remaining:
-            self._status(confirmation.id, "rejected")
+            self._status(confirmation.id, "rejected", digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_ROLE_LAST_OWNER_PROTECTED)
 
     def _recent_owner_demotions(
@@ -731,6 +740,7 @@ class GoogleWorkspaceGroupMemberRoleService:
         current_role: str | None,
         owner_change: bool,
         session_binding: str,
+        digest: str,
     ) -> None:
         grant_ok = True
         if owner_change:
@@ -769,7 +779,7 @@ class GoogleWorkspaceGroupMemberRoleService:
             or confirmation.session_binding_digest != session_binding
             or not grant_ok
         ):
-            self._status(confirmation.id, "rejected")
+            self._status(confirmation.id, "rejected", digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_ROLE_STATE_CHANGED)
 
     def _write(
@@ -904,12 +914,18 @@ class GoogleWorkspaceGroupMemberRoleService:
 
     @staticmethod
     def _blocks(confirmation: GoogleWorkspaceGroupMembershipConfirmation) -> bool:
-        return confirmation_blocks_new_preview(confirmation.status, confirmation.expires_at)
+        # No resolver exists for this family: an aged in-flight row is recoverable by a new
+        # preview, a fresh one blocks (same rule as reissue_confirmation's opt-in).
+        return confirmation_blocks_preview_without_resolver(
+            confirmation.status, confirmation.expires_at, confirmation.consumed_at
+        )
 
-    def _status(self, confirmation_id: UUID, status: str) -> None:
+    def _status(self, confirmation_id: UUID, status: str, digest: str) -> None:
+        # Bound to this attempt; a stale transition is a no-op.
         set_confirmation_status(
             self.db,
             GoogleWorkspaceGroupMembershipConfirmation,
             confirmation_id,
             status,  # type: ignore[arg-type]
+            token_digest=digest,
         )
