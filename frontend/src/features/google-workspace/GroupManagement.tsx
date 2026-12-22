@@ -30,6 +30,7 @@ import { Input, SearchField } from "../../components/ui/FormControls";
 import { Modal } from "../../components/ui/Modal";
 import { GroupAliasManagement } from "./GroupAliasManagement";
 import { GroupCreate } from "./GroupCreate";
+import { GroupDelete } from "./GroupDelete";
 import { GroupDetailsEdit } from "./GroupDetailsEdit";
 import type {
   GoogleWorkspaceGroup,
@@ -121,6 +122,7 @@ export function GroupManagement({
   const [ambiguousPreview, setAmbiguousPreview] = useState<GroupMembershipPreview | null>(null);
   const [groupError, setGroupError] = useState<string | null>(null);
   const [memberError, setMemberError] = useState<string | null>(null);
+  const [deletedNotice, setDeletedNotice] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<
     { type: "success" | "error" | "warning" | "info"; message: string } | null
   >(null);
@@ -265,6 +267,7 @@ export function GroupManagement({
     setGroupPage(0);
     setGroupNextToken(null);
     setSelectedGroup(null);
+    setDeletedNotice(null);
     setMembers([]);
     setMemberTokens([null]);
     setMemberPage(0);
@@ -296,6 +299,7 @@ export function GroupManagement({
   }
 
   async function selectGroup(group: GoogleWorkspaceGroup) {
+    setDeletedNotice(null);
     setSelectedGroup(group);
     setMembers([]);
     setMemberTokens([null]);
@@ -317,6 +321,12 @@ export function GroupManagement({
     setRoleMember(null);
     setFeedback(null);
     setIsMembersLoading(false);
+  }
+
+  async function handleGroupDeleted(message: string) {
+    returnToGroups();
+    setDeletedNotice(message);
+    await loadGroups(query.trim(), null, 0);
   }
 
   async function refreshSelectedGroup() {
@@ -530,6 +540,7 @@ export function GroupManagement({
               {isGroupsLoading ? null : <Search aria-hidden="true" />} Search
             </Button>
           </form>
+          {deletedNotice ? <Alert variant="success" title="Group deleted">{deletedNotice}</Alert> : null}
           <GroupCreate organizationId={organizationId} canMutate={canMutate} onOpenGroup={(email) => void openRequestedGroup(email)} />
           <section className="groups-results" aria-labelledby="groups-results-heading">
             <div className="groups-results-heading">
@@ -563,6 +574,7 @@ export function GroupManagement({
             </dl>
           </header>
           <GroupDetailsEdit organizationId={organizationId} group={selectedGroup} canMutate={canMutate} onUpdated={refreshSelectedGroup} />
+          <GroupDelete organizationId={organizationId} group={selectedGroup} canMutate={canMutate} onDeleted={handleGroupDeleted} />
           <GroupAliasManagement organizationId={organizationId} group={selectedGroup} canMutate={canMutate} onAliasesChanged={refreshSelectedGroup} />
           {!selectedGroup.membership_mutable && (
             <Alert variant="warning" title="Membership changes unavailable">{selectedGroup.restriction_reason}</Alert>

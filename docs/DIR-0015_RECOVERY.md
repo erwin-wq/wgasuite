@@ -9,7 +9,7 @@
   invalidation, sign-out or 2SV turn-off.
 - Commit split (independently reviewable, each with green checks):
   1. backend: write factory, service, router, schemas, model, migration
-     `0036_user_security_writes`, error codes, lifecycle/removal/replacement coverage and tests
+     `0037_user_security_writes`, error codes, lifecycle/removal/replacement coverage and tests
      (SQLite + PostgreSQL);
   2. frontend: client/types, `UserSecurityWriteDialog.tsx`, Revoke/Delete row actions in
      `UserSecurity.tsx`, vitest and a Playwright/axe release-gate test;
@@ -66,9 +66,8 @@
 - CHECK constraints: status as in sibling tables (including `invalidated`), operation in
   (`oauth_app_revoke`, `app_password_delete`), non-empty `item_key`. `reauthentication_grant_id`
   is NOT NULL with FK `ON DELETE RESTRICT`.
-- Revision `0036_user_security_writes` revises `0035_group_changes`. If another branch also adds a
-  `0036`, renumber this one at merge time and keep `down_revision` pointing at the actual previous
-  head. Downgrade refuses while any row exists.
+- Revision `0037_user_security_writes` revises `0036_group_delete` (renumbered from `0036` when
+  DIR-002.3 merged first). Downgrade refuses while any row exists.
 - Verified on PostgreSQL 16: `alembic upgrade head`, `downgrade -1`, `upgrade head`; constraint
   and concurrency tests in `backend/tests/test_google_workspace_user_security_writes_postgres.py`.
 - Part of tenant lifecycle invalidation, the connection-replacement pending guard and tenant

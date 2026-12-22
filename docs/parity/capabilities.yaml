@@ -248,6 +248,10 @@
       "title": "DIR-002.2 guarded single-group create and name/description update (DIR-002 Groups administration)",
       "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
     },
+    "wgasuite.dir0023.task": {
+      "title": "DIR-002.3 guarded single-group delete (DIR-002 Groups administration)",
+      "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
+    },
     "wgasuite.gw0071.task": {
       "title": "GW-007.1 guarded group member role change",
       "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820063189399"
@@ -33051,11 +33055,17 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_group_delete.py",
+          "backend/app/api/v1/group_delete.py",
+          "frontend/src/features/google-workspace/GroupDelete.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0023.task"
+        ],
+        "limitations": "Single-group guarded delete by immutable ID only (no bulk/CSV/selectors). Refused when the group holds any administrator role assignment, is a dynamic/special group, has an unresolved WGASuite group change, or when members (more than 2,000 direct members), role assignments or parent groups cannot be verified. Requires the admin.directory.group and rolemanagement.readonly DWD grants, password reauthentication and a typed confirmation. Not restorable through WGASuite. Automated evidence uses mocked Google clients and does not establish live acceptance."
       },
       "roadmap": {
         "epic": "DIR-002",
@@ -33063,9 +33073,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.dir0023.task"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",

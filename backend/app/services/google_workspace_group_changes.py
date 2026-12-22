@@ -36,7 +36,7 @@ from typing import Any, Literal, NoReturn
 from uuid import UUID
 
 from googleapiclient.errors import HttpError
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -64,7 +64,9 @@ from app.models import (
 from app.services.google_workspace_address_claims import (
     close_directory_client,
     ensure_no_deleted_user_reserves_address,
+    group_deletion_claim_exists,
 )
+from app.services.google_workspace_admin_roles import GoogleWorkspaceAdminRoles
 from app.services.google_workspace_domains import GoogleWorkspaceDomains
 from app.services.google_workspace_groups import (
     GROUP_FIELDS,
@@ -74,18 +76,23 @@ from app.services.google_workspace_groups import (
 )
 from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
+    PostWriteStatus,
     acquire_mutation_claim_lock,
     aware_utc,
+    conclude_unresolved_confirmation,
     confirmation_claim_is_active,
     confirmation_is_expired,
     confirmation_token_digest,
     consume_confirmation,
+    finish_confirmation_execution,
     is_ambiguous_mutation_error,
     issue_confirmation,
-    transition_confirmation_status,
+    reissue_confirmation,
+    reject_pending_confirmation,
 )
+from app.services.google_workspace_privilege_preflight import granted_customer_privileges
 from app.services.google_workspace_user_lifecycle import (
-    EXECUTION_LEASE,
     authorize_locally,
     canonical_digest,
     confirmation_is_unresolved,
@@ -98,8 +105,10 @@ from app.services.passwords import verify_password
 
 logger = logging.getLogger(__name__)
 
-GroupChangeOperation = Literal["group_create", "group_update"]
-OPERATIONS: frozenset[str] = frozenset({"group_create", "group_update"})
+GroupChangeOperation = Literal["group_create", "group_update", "group_delete"]
+OPERATIONS: frozenset[str] = frozenset({"group_create", "group_update", "group_delete"})
+# Operations that need a consumed, purpose-scoped password reauthentication grant.
+REAUTH_OPERATIONS: frozenset[str] = frozenset({"group_create", "group_delete"})
 # Google Admin limits: a group name holds at most 73 characters and a description at most 4,096.
 GROUP_NAME_MAX_LENGTH = 73
 GROUP_DESCRIPTION_MAX_LENGTH = 4096
@@ -114,6 +123,7 @@ GROUP_DOMAIN_PATTERN = re.compile(
 GROUP_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,255}$")
 GROUP_CHANGE_FIELDS = f"{GROUP_FIELDS},etag"
 CREATE_REAUTH_PURPOSE = "google_workspace_group_create"
+DELETE_REAUTH_PURPOSE = "google_workspace_group_delete"
 CREATE_TYPED_VERB = "CREATE GROUP"
 TYPED_ACKNOWLEDGEMENT = "RESOLVE UNKNOWN"
 STATE_READ_TIMEOUT_SECONDS = 10.0
@@ -128,8 +138,15 @@ CREATE_INELIGIBLE_CODES = frozenset(
 )
 # ``absent`` is only produced for a create whose address shows no group yet. Google can take
 # minutes to show a new group, so absence alone never concludes a create as failed.
-Observation = Literal["applied", "not_applied", "conflicting", "absent"]
+# ``present`` is only produced for a delete whose group is still readable. Google can keep
+# showing a just-deleted group for a short while, so presence concludes a delete as not applied
+# only once the write is older than the same minimum age.
+Observation = Literal["applied", "not_applied", "conflicting", "absent", "present"]
 CREATE_ABSENT_RESOLUTION_MIN_AGE = timedelta(minutes=10)
+DELETE_PRESENT_RESOLUTION_MIN_AGE = timedelta(minutes=10)
+# Customer-scoped Groups read privilege (or its parent) that lets the delegated subject see every
+# group of the customer; a super-administrator role implies it.
+DELETE_OBSERVER_PRIVILEGES = frozenset({"GROUPS_RETRIEVE", "GROUPS_ALL"})
 
 
 @dataclass(frozen=True)
@@ -294,6 +311,13 @@ def create_reauthentication_purpose(intent: GroupCreateIntent) -> str:
     return f"{CREATE_REAUTH_PURPOSE}:{digest[:32]}"
 
 
+def delete_reauthentication_purpose(group_google_id: str) -> str:
+    """Bind the grant to the immutable ID of the one group that may be deleted."""
+
+    digest = canonical_digest({"operation": "group_delete", "group_google_id": group_google_id})
+    return f"{DELETE_REAUTH_PURPOSE}:{digest[:32]}"
+
+
 def create_target_key(email: str) -> str:
     return f"email:{email}"
 
@@ -365,6 +389,7 @@ class GoogleWorkspaceGroupChangeService:
         settings: Settings,
         *,
         reconciliation_window: Callable[[], BoundedReconciliationWindow] | None = None,
+        admin_roles: Any | None = None,
     ) -> None:
         self.db = db
         self.client_factory = client_factory
@@ -373,6 +398,9 @@ class GoogleWorkspaceGroupChangeService:
         self.domains = domains
         self.settings = settings
         self.reconciliation_window = reconciliation_window or BoundedReconciliationWindow
+        # Role reader used to prove the delegated subject's authority before a deletion
+        # observation may close a row (and, in DIR-002.3, for the deletion evidence).
+        self.admin_roles = admin_roles
 
     @classmethod
     def from_settings(cls, db: Session) -> GoogleWorkspaceGroupChangeService:
@@ -385,6 +413,7 @@ class GoogleWorkspaceGroupChangeService:
             lookup,
             GoogleWorkspaceDomains(db, factory, lookup),
             get_settings(),
+            admin_roles=GoogleWorkspaceAdminRoles(db, factory, lookup),
         )
 
     # Domains --------------------------------------------------------------------------------
@@ -560,8 +589,10 @@ class GoogleWorkspaceGroupChangeService:
                 response, email=intent.email, name=intent.name, description=intent.description
             )
         except GoogleWorkspaceError as error:
-            self._raise_write_outcome(confirmation.id, error)
-        self._finish_execution(confirmation.id, "succeeded", group_google_id=created.id)
+            self._raise_write_outcome(confirmation.id, error, token_digest)
+        self._finish_execution(
+            confirmation.id, "succeeded", token_digest=token_digest, group_google_id=created.id
+        )
         return GroupChangeResult(
             operation="group_create",
             group_google_id=created.id,
@@ -705,8 +736,8 @@ class GoogleWorkspaceGroupChangeService:
                 group_google_id=group.id,
             )
         except GoogleWorkspaceError as error:
-            self._raise_write_outcome(confirmation.id, error)
-        self._finish_execution(confirmation.id, "succeeded")
+            self._raise_write_outcome(confirmation.id, error, token_digest)
+        self._finish_execution(confirmation.id, "succeeded", token_digest=token_digest)
         return GroupChangeResult(
             operation="group_update",
             group_google_id=updated.id,
@@ -740,6 +771,8 @@ class GoogleWorkspaceGroupChangeService:
                 GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE
             )
         self._require_same_connector(confirmation, organization_id)
+        if confirmation.operation == "group_delete":
+            self._require_verified_delete_observer(actor, organization_id, confirmation)
         previous = "unknown" if confirmation.status == "unknown" else "executing"
         attempts = 0
         observed: tuple[Observation, str | None] | None = None
@@ -763,7 +796,26 @@ class GoogleWorkspaceGroupChangeService:
         # stays active. Only resolve-unknown can close an absent create, after a minimum age.
         if observed is not None and observed[0] in {"conflicting", "absent"}:
             observed = None
+        if observed is not None and observed[0] == "present":
+            # A deleted group can stay readable for a short while; only an old enough write
+            # whose group is still present is concluded as not applied.
+            observed = (
+                ("not_applied", observed[1]) if self._older_than_min_age(confirmation) else None
+            )
         return self._conclude(confirmation, actor, observed, attempts, previous)
+
+    @staticmethod
+    def _older_than_min_age(confirmation: GoogleWorkspaceGroupChangeConfirmation) -> bool:
+        consumed_at = confirmation.consumed_at
+        minimum = (
+            DELETE_PRESENT_RESOLUTION_MIN_AGE
+            if confirmation.operation == "group_delete"
+            else CREATE_ABSENT_RESOLUTION_MIN_AGE
+        )
+        return (
+            consumed_at is not None
+            and aware_utc(datetime.now(UTC)) - aware_utc(consumed_at) >= minimum
+        )
 
     def resolve_unknown(
         self,
@@ -799,21 +851,19 @@ class GoogleWorkspaceGroupChangeService:
                 GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE
             )
         self._require_same_connector(confirmation, organization_id)
+        if confirmation.operation == "group_delete":
+            self._require_verified_delete_observer(actor, organization_id, confirmation)
         previous = "unknown" if confirmation.status == "unknown" else "executing"
         observed = self._observe(actor, organization_id, confirmation)
-        if observed[0] == "absent":
-            # Google can take minutes to show a new group; an absent create may only be closed
-            # as not applied once enough time has passed since the write was submitted.
-            consumed_at = confirmation.consumed_at
-            if (
-                consumed_at is None
-                or aware_utc(datetime.now(UTC)) - aware_utc(consumed_at)
-                < CREATE_ABSENT_RESOLUTION_MIN_AGE
-            ):
+        if observed[0] in {"absent", "present"}:
+            # Google can take minutes to show a new group, and can keep showing a just-deleted
+            # one briefly. An absent create or a still-present delete may only be closed as not
+            # applied once enough time has passed since the write was submitted.
+            if not self._older_than_min_age(confirmation):
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GROUP_CHANGE_RESOLUTION_TOO_EARLY
                 )
-            observed = ("not_applied", None)
+            observed = ("not_applied", observed[1] if observed[0] == "present" else None)
         return self._conclude(confirmation, actor, observed, 1, previous)
 
     @staticmethod
@@ -843,6 +893,23 @@ class GoogleWorkspaceGroupChangeService:
                 return "applied", group.id
             return "conflicting", group.id
         assert confirmation.group_google_id is not None
+        if confirmation.operation == "group_delete":
+            # By immutable ID inside the verified customer: 404 means the group is gone. A group
+            # that is still readable may be Google's eventual consistency after a delete, so it
+            # is reported as ``present`` and never immediately as not applied.
+            try:
+                self._read_group(
+                    actor,
+                    organization_id,
+                    customer_id,
+                    confirmation.group_google_id,
+                    timeout=timeout,
+                )
+            except GoogleWorkspaceError as error:
+                if error.code == GoogleWorkspaceErrorCode.GOOGLE_GROUP_NOT_FOUND:
+                    return "applied", confirmation.group_google_id
+                raise
+            return "present", confirmation.group_google_id
         try:
             group, _ = self._read_group(
                 actor, organization_id, customer_id, confirmation.group_google_id, timeout=timeout
@@ -887,6 +954,14 @@ class GoogleWorkspaceGroupChangeService:
                     "Reconcile again later, or resolve it by its reference at least 10 minutes "
                     "after submission. WGASuite does not retry the creation."
                 )
+            elif confirmation.operation == "group_delete":
+                message = (
+                    "Google still shows the group, or it could not be read. Google can keep "
+                    "showing a just-deleted group for a few minutes, so the outcome remains "
+                    "unknown and the group and its address stay locked. Reconcile again later, or "
+                    "resolve it by its reference at least 10 minutes after submission. WGASuite "
+                    "does not retry the deletion."
+                )
             return GroupChangeReconciliationResult(
                 status="unknown",
                 group_google_id=confirmation.group_google_id,
@@ -894,11 +969,15 @@ class GoogleWorkspaceGroupChangeService:
                 **base,
             )
         observation, group_google_id = observed
-        final_status = "failed" if observation == "not_applied" else "reconciled"
-        if not self._finalize(confirmation.id, final_status, group_google_id, observation):
+        final_status: Literal["reconciled", "failed"] = (
+            "failed" if observation == "not_applied" else "reconciled"
+        )
+        if not self._finalize(confirmation, final_status, group_google_id, observation):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE
             )
+        if confirmation.operation == "group_delete":
+            return self._conclude_delete(observation, group_google_id, base)
         if observation == "applied":
             return GroupChangeReconciliationResult(
                 status="observed_applied_unattributed",
@@ -931,33 +1010,85 @@ class GoogleWorkspaceGroupChangeService:
             **base,
         )
 
+    @staticmethod
+    def _conclude_delete(
+        observation: Observation, group_google_id: str | None, base: dict[str, Any]
+    ) -> GroupChangeReconciliationResult:
+        if observation == "applied":
+            return GroupChangeReconciliationResult(
+                status="observed_applied_unattributed",
+                group_google_id=group_google_id,
+                message=(
+                    "Google no longer shows the group, so it is recorded as deleted. The uncertain "
+                    "request cannot be conclusively attributed to WGASuite. The address is free "
+                    "again."
+                ),
+                **base,
+            )
+        return GroupChangeReconciliationResult(
+            status="observed_not_applied",
+            group_google_id=group_google_id,
+            message=(
+                "Google still shows the group more than 10 minutes after the request, so the "
+                "deletion is recorded as not applied. Nothing was retried; check the group "
+                "before starting a new deletion."
+            ),
+            **base,
+        )
+
     def _finalize(
         self,
-        confirmation_id: UUID,
-        final_status: str,
+        confirmation: GoogleWorkspaceGroupChangeConfirmation,
+        final_status: Literal["reconciled", "failed"],
         group_google_id: str | None,
         observation: Observation,
     ) -> bool:
-        model = GoogleWorkspaceGroupChangeConfirmation
-        cutoff = aware_utc(datetime.now(UTC)) - EXECUTION_LEASE
-        values: dict[str, Any] = {"status": final_status}
+        """Close the attempt that was read (its token digest), only if it is still unresolved."""
+
+        values: dict[str, Any] = {}
         if observation == "applied" and group_google_id is not None:
             values["group_google_id"] = group_google_id
-        updated_id = self.db.execute(
-            update(model)
-            .where(
-                model.id == confirmation_id,
-                or_(
-                    model.status == "unknown",
-                    and_(model.status == "executing", model.consumed_at <= cutoff),
-                ),
-            )
-            .values(**values)
-            .returning(model.id)
-            .execution_options(synchronize_session=False)
-        ).scalar_one_or_none()
-        self.db.commit()
-        return updated_id is not None
+        return conclude_unresolved_confirmation(
+            self.db,
+            GoogleWorkspaceGroupChangeConfirmation,
+            confirmation.id,
+            final_status,
+            token_digest=confirmation.token_digest,
+            values=values or None,
+        )
+
+    def _require_verified_delete_observer(
+        self,
+        actor: User,
+        organization_id: UUID,
+        confirmation: GoogleWorkspaceGroupChangeConfirmation,
+    ) -> None:
+        """Before a "404 = deleted" observation may close a deletion row.
+
+        A missing group seen through a delegated administrator of another Google customer, or
+        one whose role cannot see every group of the customer, proves nothing. The verified
+        customer must equal the one bound at preview, and the delegated subject must hold a
+        CUSTOMER-scoped super-administrator role or a customer-scoped role with the Groups read
+        privilege (``GROUPS_RETRIEVE`` or its parent ``GROUPS_ALL``); OU-scoped roles never
+        count. Otherwise the row stays unresolved (mirrors DIR-003.7 OU delete reconciliation).
+        """
+
+        unavailable = GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE
+        _, connector, customer_id = self._context(actor, organization_id)
+        if customer_id != confirmation.google_customer_id or self.admin_roles is None:
+            raise GoogleWorkspaceError(unavailable)
+        assert connector.admin_subject_email is not None
+        administrator = self.user_lookup.lookup(
+            actor=actor, organization_id=organization_id, email=connector.admin_subject_email
+        )
+        if administrator.customer_id != confirmation.google_customer_id:
+            raise GoogleWorkspaceError(unavailable)
+        inventory = self.admin_roles.list_user_assignments(
+            actor=actor, organization_id=organization_id, user_id=administrator.id
+        )
+        granted, super_admin = granted_customer_privileges(inventory, ())
+        if not super_admin and not granted & DELETE_OBSERVER_PRIVILEGES:
+            raise GoogleWorkspaceError(unavailable)
 
     def _require_same_connector(
         self, confirmation: GoogleWorkspaceGroupChangeConfirmation, organization_id: UUID
@@ -1208,7 +1339,10 @@ class GoogleWorkspaceGroupChangeService:
                 GoogleWorkspaceGroupAliasConfirmation.alias_key == email,
             )
         ).all()
-        return any(confirmation_claim_is_active(row.status, row.expires_at) for row in alias_rows)
+        if any(confirmation_claim_is_active(row.status, row.expires_at) for row in alias_rows):
+            return True
+        # An unresolved deletion of the group that held this address keeps it reserved.
+        return group_deletion_claim_exists(self.db, organization_id=organization_id, address=email)
 
     # Confirmation lifecycle -----------------------------------------------------------------
 
@@ -1277,9 +1411,18 @@ class GoogleWorkspaceGroupChangeService:
                 )
                 self.db.add(existing)
             else:
-                for key, value in values.items():
-                    setattr(existing, key, value)
+                # Conditional re-issue: only while the row still has the status and token digest
+                # this preview read. Groups have a reconcile/resolve path, so in-flight rows are
+                # never recovered here (no ``recover_stale_in_flight``).
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceGroupChangeConfirmation, existing, values
+                )
             self.db.commit()
+        except ConfirmationReissueConflict:
+            self.db.rollback()
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GROUP_CHANGE_CONFIRMATION_USED
+            ) from None
         except IntegrityError:
             self.db.rollback()
             raise GoogleWorkspaceError(
@@ -1326,7 +1469,12 @@ class GoogleWorkspaceGroupChangeService:
         intent: GroupCreateIntent | None = None,
     ) -> None:
         grant_ok = True
-        if confirmation.operation == "group_create":
+        if confirmation.operation in REAUTH_OPERATIONS:
+            expected_purpose: str | None = None
+            if confirmation.operation == "group_create" and intent is not None:
+                expected_purpose = create_reauthentication_purpose(intent)
+            elif confirmation.operation == "group_delete" and confirmation.group_google_id:
+                expected_purpose = delete_reauthentication_purpose(confirmation.group_google_id)
             grant = (
                 self.db.get(
                     WorkspaceTenantReauthenticationGrant, confirmation.reauthentication_grant_id
@@ -1335,12 +1483,12 @@ class GoogleWorkspaceGroupChangeService:
                 else None
             )
             grant_ok = (
-                intent is not None
+                expected_purpose is not None
                 and grant is not None
                 and grant.consumed_at is not None
                 and grant.actor_user_id == confirmation.actor_user_id
-                and grant.purpose == create_reauthentication_purpose(intent)
-                and grant.operation == "group_create"
+                and grant.purpose == expected_purpose
+                and grant.operation == confirmation.operation
                 and grant.target_google_id == confirmation.target_key
                 and grant.session_binding_digest is not None
                 and bool(session_binding)
@@ -1380,42 +1528,44 @@ class GoogleWorkspaceGroupChangeService:
         pending preview on the same row.
         """
 
-        model = GoogleWorkspaceGroupChangeConfirmation
-        self.db.execute(
-            update(model)
-            .where(
-                model.id == confirmation_id,
-                model.token_digest == token_digest,
-                model.status == "pending",
-            )
-            .values(status=status)
-            .execution_options(synchronize_session=False)
-        )
-        self.db.commit()
-
-    def _finish_execution(
-        self, confirmation_id: UUID, status: str, *, group_google_id: str | None = None
-    ) -> None:
-        transition_confirmation_status(
+        reject_pending_confirmation(
             self.db,
             GoogleWorkspaceGroupChangeConfirmation,
             confirmation_id,
-            expected=("executing",),
-            status=status,  # type: ignore[arg-type]
+            status,
+            token_digest=token_digest,
         )
-        if group_google_id is not None:
-            self.db.execute(
-                update(GoogleWorkspaceGroupChangeConfirmation)
-                .where(GoogleWorkspaceGroupChangeConfirmation.id == confirmation_id)
-                .values(group_google_id=group_google_id)
-            )
-            self.db.commit()
 
-    def _raise_write_outcome(self, confirmation_id: UUID, error: GoogleWorkspaceError) -> NoReturn:
+    def _finish_execution(
+        self,
+        confirmation_id: UUID,
+        status: PostWriteStatus,
+        *,
+        token_digest: str,
+        group_google_id: str | None = None,
+    ) -> bool:
+        """Record this attempt's write outcome; only its own ``executing`` row moves.
+
+        If a resolver already concluded the row (or a later attempt re-issued it) this is a
+        logged no-op; the caller still reports what Google answered to its own request.
+        """
+
+        return finish_confirmation_execution(
+            self.db,
+            GoogleWorkspaceGroupChangeConfirmation,
+            confirmation_id,
+            status,
+            token_digest=token_digest,
+            values={"group_google_id": group_google_id} if group_google_id is not None else None,
+        )
+
+    def _raise_write_outcome(
+        self, confirmation_id: UUID, error: GoogleWorkspaceError, token_digest: str
+    ) -> NoReturn:
         if is_ambiguous_mutation_error(error) or isinstance(error, _UnverifiedWriteResponse):
-            self._finish_execution(confirmation_id, "unknown")
+            self._finish_execution(confirmation_id, "unknown", token_digest=token_digest)
             raise GroupChangeAmbiguousError(error.code, confirmation_id) from None
-        self._finish_execution(confirmation_id, "failed")
+        self._finish_execution(confirmation_id, "failed", token_digest=token_digest)
         raise error
 
     # Google writes --------------------------------------------------------------------------

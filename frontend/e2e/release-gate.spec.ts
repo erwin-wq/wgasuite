@@ -1067,6 +1067,63 @@ test("group details edit shows a diff, and an unknown outcome is resolved read-o
   expect(api.rejectedWrites).toEqual([]);
 });
 
+test("group delete shows evidence, needs reauthentication and typed confirmation, and resolves an unknown outcome read-only", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop", "One desktop browser covers the guarded delete transitions.");
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const api = await installApiHarness(page);
+  await openGroupDetail(page);
+  const panel = page.getByRole("region", { name: "Delete group" });
+  await expect(panel.getByRole("button", { name: /Delete group…/ })).toBeDisabled();
+  await panel.getByRole("button", { name: "Check" }).click();
+  const evidence = panel.getByRole("list", { name: /Deletion checks for/ });
+  await expect(evidence.getByText("Administrator role assignments", { exact: true })).toBeVisible();
+  await expect(evidence.getByText("old-team@northstar.example.invalid")).toBeVisible();
+  await expect(evidence.getByText("all@northstar.example.invalid")).toBeVisible();
+  let accessibility = await new AxeBuilder({ page })
+    .include(".group-delete")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+
+  await panel.getByRole("button", { name: /Delete group…/ }).click();
+  const dialog = page.getByRole("dialog", { name: `Delete ${group.primary_email}` });
+  await dialog.getByLabel(/Your WGASuite password/).fill("fictional-password");
+  await dialog.getByRole("button", { name: "Reauthenticate and review" }).click();
+  const typed = dialog.getByLabel(`Type “DELETE GROUP ${group.primary_email}” to confirm`);
+  await expect(typed).toBeVisible();
+  const confirm = dialog.getByRole("button", { name: "Delete group once" });
+  await expect(confirm).toBeDisabled();
+  accessibility = await new AxeBuilder({ page })
+    .include(".user-lifecycle-modal")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await typed.fill(`DELETE GROUP ${group.primary_email}`);
+  await confirm.dblclick();
+  await expect(dialog).toBeHidden();
+  const resolution = panel.getByRole("region", { name: /Resolve the unknown group deletion/ });
+  await expect(resolution).toBeVisible();
+  accessibility = await new AxeBuilder({ page })
+    .include(".group-delete")
+    .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+    .analyze();
+  expect(accessibility.violations).toEqual([]);
+  await resolution.getByLabel(/Type “RESOLVE UNKNOWN”/).fill("RESOLVE UNKNOWN");
+  await resolution.getByRole("button", { name: "Check Google and resolve" }).click();
+  await expect(page.getByText(/recorded as deleted/)).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Workspace groups", exact: true })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Group deleted" })).toBeVisible();
+
+  expect(api.calls.filter(({ path }) => path.endsWith("/google-workspace/groups/delete/execute")).length).toBe(1);
+  expect(api.calls.filter(({ path }) => path.endsWith("/google-workspace/groups/changes/reconcile")).length).toBe(1);
+  expect(consoleErrors.filter((message) => !message.startsWith("Failed to load resource:"))).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
 const groupRoleMembers = [
   {
     id: "member-fictional",

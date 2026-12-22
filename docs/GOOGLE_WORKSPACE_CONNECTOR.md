@@ -225,6 +225,12 @@ closed with a scope/permission error after its confirmation is consumed and is n
 client ID, each individual scope and one copyable comma-separated scope set. WGASuite never edits
 Google Admin DWD grants and never performs a write to test authorization.
 
+Guarded group create, update (DIR-002.2) and delete (DIR-002.3) use the same
+`admin.directory.group` scope for their single write. Group delete additionally reads the
+administrator role inventory with `admin.directory.rolemanagement.readonly` (already used by the
+DIR-004 admin-role views): without that grant every deletion is refused as unverifiable, because
+WGASuite cannot prove that the group holds no administrator role assignment.
+
 For user suspension and reactivation, add this separate Directory write scope while preserving
 every read-only, Gmail and Groups scope:
 

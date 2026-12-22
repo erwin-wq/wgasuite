@@ -117,13 +117,18 @@ def _base_row(db: Session) -> tuple[dict[str, Any], Any]:
 @pytest.mark.parametrize(
     "mutate",
     [
-        lambda values: values.update(operation="group_delete"),
+        lambda values: values.update(operation="group_rename", group_google_id="g-1"),
         lambda values: values.update(status="done"),
         # Creation always carries a reauthentication grant; update never does.
         lambda values: values.update(reauthentication_grant_id=None),
         lambda values: values.update(operation="group_update", group_google_id="g-1"),
         # An update always names the immutable group.
         lambda values: values.update(operation="group_update", reauthentication_grant_id=None),
+        # DIR-002.3: a deletion always carries a grant and names the immutable group.
+        lambda values: values.update(
+            operation="group_delete", group_google_id="g-1", reauthentication_grant_id=None
+        ),
+        lambda values: values.update(operation="group_delete"),
     ],
     ids=[
         "operation",
@@ -131,6 +136,8 @@ def _base_row(db: Session) -> tuple[dict[str, Any], Any]:
         "create-without-grant",
         "update-with-grant",
         "update-without-group",
+        "delete-without-grant",
+        "delete-without-group",
     ],
 )
 def test_postgres_check_constraints_reject_invalid_rows(
@@ -159,6 +166,15 @@ def test_postgres_valid_rows_and_one_row_per_target(pg: sessionmaker[Session]) -
             "previous_state_digest": "3" * 64,
         }
         db.add(GoogleWorkspaceGroupChangeConfirmation(token_digest="b" * 64, **update_row))
+        db.commit()
+        delete_row = {
+            **values,
+            "operation": "group_delete",
+            "target_key": "group:g-2",
+            "group_google_id": "g-2",
+            "group_email_key": "old@example.invalid",
+        }
+        db.add(GoogleWorkspaceGroupChangeConfirmation(token_digest="d" * 64, **delete_row))
         db.commit()
         db.add(GoogleWorkspaceGroupChangeConfirmation(token_digest="c" * 64, **values))
         with pytest.raises(IntegrityError):
@@ -221,3 +237,99 @@ def test_postgres_concurrent_update_execution_consumes_once_and_writes_once(
         row = db.query(GoogleWorkspaceGroupChangeConfirmation).one()
         assert row.status == "succeeded"
         assert row.group_google_id == EXISTING_ID
+
+
+def test_postgres_concurrent_delete_execution_consumes_once_and_deletes_once(
+    pg: sessionmaker[Session],
+) -> None:
+    from tests.test_google_workspace_group_delete import (
+        GROUP_ID,
+        DeleteFakeFactory,
+        FakeRoles,
+        evidence_script,
+    )
+
+    settings = SimpleNamespace(
+        google_workspace_recovery_lockdown=False,
+        workspace_tenant_removal_reauthentication_minutes=5,
+    )
+
+    def delete_service(db: Session, responses: list[Any]) -> tuple[Any, DeleteFakeFactory]:
+        from app.services.google_workspace_group_delete import GoogleWorkspaceGroupDeleteService
+
+        factory = DeleteFakeFactory(responses)
+        lookup = FakeLookup()
+        lookup.users["admin@example.invalid"] = lookup.users["admin@example.com"]
+        service = GoogleWorkspaceGroupDeleteService(
+            db,
+            factory,  # type: ignore[arg-type]
+            GoogleWorkspaceGroupsService(db, factory, lookup),  # type: ignore[arg-type]
+            lookup,  # type: ignore[arg-type]
+            FakeDomains(),  # type: ignore[arg-type]
+            settings,  # type: ignore[arg-type]
+            FakeRoles(),
+        )
+        return service, factory
+
+    with pg() as db:
+        connector, actor = _connector(db)
+        organization_id = connector.organization_id
+        actor_id = actor.id
+        service, _ = delete_service(db, evidence_script())
+        token = service.reauthenticate_delete(
+            actor=actor,
+            organization_id=organization_id,
+            group_google_id=GROUP_ID,
+            password="UserCreationPostgresPassword123!",
+            session_binding=SESSION,
+        ).reauthentication_token
+        preview = service.preview_delete(
+            actor=actor,
+            organization_id=organization_id,
+            group_google_id=GROUP_ID,
+            reauthentication_token=token,
+            session_binding=SESSION,
+        )
+
+    barrier = threading.Barrier(2)
+    factories: list[Any] = []
+    lock = threading.Lock()
+
+    def execute() -> str:
+        with pg() as db:
+            actor = db.get(User, actor_id)
+            assert actor is not None
+            service, factory = delete_service(db, [*evidence_script(), ""])
+            with lock:
+                factories.append(factory)
+            barrier.wait(timeout=10)
+            try:
+                result = service.execute_delete(
+                    actor=actor,
+                    organization_id=organization_id,
+                    group_google_id=GROUP_ID,
+                    confirmation_token=preview.confirmation_token,
+                    typed_confirmation=preview.typed_confirmation,
+                    session_binding=SESSION,
+                )
+            except GoogleWorkspaceError as error:
+                return error.code.value
+            return result.outcome
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = list(executor.map(lambda _: execute(), range(2)))
+
+    assert sorted(results) == ["deleted", "group_change_confirmation_used"]
+    assert (
+        sum(
+            1
+            for factory in factories
+            for call in factory.calls
+            if call["method"] == "groups.delete"
+        )
+        == 1
+    )
+    with pg() as db:
+        row = db.query(GoogleWorkspaceGroupChangeConfirmation).one()
+        assert row.status == "succeeded"
+        assert row.operation == "group_delete"

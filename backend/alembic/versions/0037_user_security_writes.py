@@ -9,8 +9,8 @@ identity and the exact item state. No token or password material is stored.
 
 The downgrade refuses to run while any row exists so write evidence is never dropped silently.
 
-Revision ID: 0036_user_security_writes
-Revises: 0035_group_changes
+Revision ID: 0037_user_security_writes
+Revises: 0036_group_delete
 """
 
 from collections.abc import Sequence
@@ -19,8 +19,8 @@ import sqlalchemy as sa
 
 from alembic import op
 
-revision: str = "0036_user_security_writes"
-down_revision: str | None = "0035_group_changes"
+revision: str = "0037_user_security_writes"
+down_revision: str | None = "0036_group_delete"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
@@ -103,7 +103,7 @@ def downgrade() -> None:
     if evidence_count:
         raise RuntimeError(
             "Downgrade blocked: retain guarded user-security write evidence before removing "
-            "revision 0036."
+            "revision 0037."
         )
     for column in reversed(INDEXED_COLUMNS):
         op.drop_index(op.f(f"ix_{TABLE}_{column}"), table_name=TABLE)
