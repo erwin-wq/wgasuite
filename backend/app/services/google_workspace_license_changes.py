@@ -67,6 +67,7 @@ from app.services.google_workspace_licensing import (
 )
 from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     aware_utc,
     confirmation_is_expired,
@@ -75,6 +76,7 @@ from app.services.google_workspace_mutation_safety import (
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
+    reissue_confirmation,
     reject_pending_confirmation,
     transition_confirmation_status,
 )
@@ -455,10 +457,11 @@ class GoogleWorkspaceLicenseChangeService:
                 )
                 self.db.add(existing)
             else:
-                for key, value in values.items():
-                    setattr(existing, key, value)
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceLicenseChangeConfirmation, existing, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_USED

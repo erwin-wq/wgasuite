@@ -62,6 +62,7 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     confirmation_blocks_new_preview,
     confirmation_claim_is_active,
@@ -70,6 +71,7 @@ from app.services.google_workspace_mutation_safety import (
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
+    reissue_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookup
@@ -841,10 +843,11 @@ class GoogleWorkspaceGroupAliasService:
                 )
                 self.db.add(existing)
             else:
-                for key, value in values.items():
-                    setattr(existing, key, value)
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceGroupAliasConfirmation, existing, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_CONFIRMATION_USED

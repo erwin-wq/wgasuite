@@ -34,6 +34,7 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     aware_utc,
     confirmation_blocks_new_preview,
@@ -43,6 +44,7 @@ from app.services.google_workspace_mutation_safety import (
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
+    reissue_confirmation,
     reject_pending_confirmation,
     set_confirmation_status,
 )
@@ -333,9 +335,15 @@ class GoogleWorkspaceGroupsService:
             )
             self.db.add(confirmation)
         else:
-            self._rebind_confirmation(
-                confirmation, actor, group, member, grant, binding, session_binding
-            )
+            try:
+                self._rebind_confirmation(
+                    confirmation, actor, group, member, grant, binding, session_binding
+                )
+            except ConfirmationReissueConflict:
+                self.db.rollback()
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED
+                ) from None
         try:
             self.db.commit()
         except IntegrityError:
@@ -345,10 +353,16 @@ class GoogleWorkspaceGroupsService:
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED
                 ) from None
-            self._rebind_confirmation(
-                confirmation, actor, group, member, grant, binding, session_binding
-            )
-            self.db.commit()
+            try:
+                self._rebind_confirmation(
+                    confirmation, actor, group, member, grant, binding, session_binding
+                )
+                self.db.commit()
+            except ConfirmationReissueConflict:
+                self.db.rollback()
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED
+                ) from None
         existing_role: Literal["MEMBER", "MANAGER", "OWNER"] = "MEMBER"
         if existing is not None and existing.role in {"MEMBER", "MANAGER", "OWNER"}:
             existing_role = existing.role
@@ -531,15 +545,22 @@ class GoogleWorkspaceGroupsService:
         binding: _LocalBinding,
         session_binding: str,
     ) -> None:
-        confirmation.actor_user_id = actor.id
-        confirmation.group_primary_email = group.primary_email
-        confirmation.member_primary_email = member.primary_email
-        confirmation.token_digest = grant.token_digest
-        confirmation.status = "pending"
-        confirmation.expires_at = grant.expires_at
-        confirmation.consumed_at = None
-        for key, value in self._binding_values(binding, member, session_binding).items():
-            setattr(confirmation, key, value)
+        # Conditional: never resets a row consumed since this preview read it.
+        reissue_confirmation(
+            self.db,
+            GoogleWorkspaceGroupMembershipConfirmation,
+            confirmation,
+            {
+                "actor_user_id": actor.id,
+                "group_primary_email": group.primary_email,
+                "member_primary_email": member.primary_email,
+                "token_digest": grant.token_digest,
+                "status": "pending",
+                "expires_at": grant.expires_at,
+                "consumed_at": None,
+                **self._binding_values(binding, member, session_binding),
+            },
+        )
 
     def _validate_local_binding(
         self,

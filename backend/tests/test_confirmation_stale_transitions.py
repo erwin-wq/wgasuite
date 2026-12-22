@@ -359,12 +359,10 @@ EXCLUDED_MODULES = {
     "google_workspace_user_security.py",  # user security writes, hardened separately
     "google_workspace_connection.py",  # connector/evidence status, not a confirmation family
 }
-# ``<module>:<function>`` sites that reset an existing row to ``pending`` while issuing a new
-# preview (before any consumption); they are not post-write transitions.
-PREVIEW_RESET_ALLOWLIST = {
-    "google_workspace_gmail_delegation.py:preview_change",
-    "google_workspace_groups.py:_rebind_confirmation",
-}
+# Columns that decide whether a confirmation can be consumed. Writing them on a loaded row (an
+# unconditional ORM UPDATE) could reset a consumed row to ``pending``; previews must re-issue a
+# row through ``reissue_confirmation`` (status and token-digest guarded) instead.
+GUARDED_COLUMNS = {"status", "token_digest", "expires_at", "consumed_at"}
 CONFIRMATION_OUTCOMES = {"succeeded", "failed", "unknown", "reconciled", "executing", "pending"}
 
 
@@ -394,25 +392,27 @@ def test_no_unconditional_confirmation_status_writes_in_services() -> None:
                 continue
             site = f"{path.name}:{function.name}"
             for node in ast.walk(function):
-                # ``row.status = "..."`` on a loaded object.
+                # ``row.status = "..."`` (or token/expiry/consumption) on a loaded object.
                 if isinstance(node, ast.Assign):
                     for target in node.targets:
                         if (
                             isinstance(target, ast.Attribute)
-                            and target.attr == "status"
-                            and site not in PREVIEW_RESET_ALLOWLIST
+                            and target.attr in GUARDED_COLUMNS
+                            # Reauthentication grants are a separate single-use record.
+                            and not (
+                                isinstance(target.value, ast.Name) and target.value.id == "grant"
+                            )
                         ):
-                            problems.append(f"{site}:{node.lineno} assigns .status directly")
-                # ``setattr(row, "status", ...)``.
+                            problems.append(
+                                f"{site}:{node.lineno} assigns .{target.attr} directly"
+                            )
+                # Any ``setattr(row, key, value)``: dynamic re-issue loops bypass the guard.
                 if (
                     isinstance(node, ast.Call)
                     and isinstance(node.func, ast.Name)
                     and node.func.id == "setattr"
-                    and len(node.args) >= 2
-                    and isinstance(node.args[1], ast.Constant)
-                    and node.args[1].value == "status"
                 ):
-                    problems.append(f"{site}:{node.lineno} setattr(..., 'status', ...)")
+                    problems.append(f"{site}:{node.lineno} setattr() on a row")
                 # ``update(...).where(...).values(status=...)`` without a status condition.
                 if (
                     isinstance(node, ast.Call)

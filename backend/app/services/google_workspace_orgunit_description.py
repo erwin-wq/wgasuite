@@ -30,6 +30,7 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     bound_connector_is_current,
     confirmation_blocks_new_preview,
@@ -42,6 +43,7 @@ from app.services.google_workspace_mutation_safety import (
     mark_confirmation_reconciled,
     orgunit_claim,
     orgunit_delete_is_active,
+    reissue_confirmation,
     reject_pending_confirmation,
     set_confirmation_status,
 )
@@ -215,19 +217,20 @@ class GoogleWorkspaceOrgUnitDescriptionService:
             "expires_at": grant.expires_at,
             "consumed_at": None,
         }
-        if confirmation is None:
-            confirmation = GoogleWorkspaceOrgUnitDescriptionConfirmation(
-                organization_id=organization_id,
-                target_org_unit_id=target.id,
-                **values,
-            )
-            self.db.add(confirmation)
-        else:
-            for field, value in values.items():
-                setattr(confirmation, field, value)
         try:
+            if confirmation is None:
+                confirmation = GoogleWorkspaceOrgUnitDescriptionConfirmation(
+                    organization_id=organization_id,
+                    target_org_unit_id=target.id,
+                    **values,
+                )
+                self.db.add(confirmation)
+            else:
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceOrgUnitDescriptionConfirmation, confirmation, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise OrgUnitDescriptionError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_CONFIRMATION_USED, target.id

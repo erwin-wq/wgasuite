@@ -36,6 +36,7 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     confirmation_blocks_new_preview,
     confirmation_claim_is_active,
@@ -47,6 +48,7 @@ from app.services.google_workspace_mutation_safety import (
     issue_confirmation,
     orgunit_claim,
     orgunit_delete_is_active,
+    reissue_confirmation,
     reject_pending_confirmation,
     set_confirmation_status,
 )
@@ -253,10 +255,11 @@ class GoogleWorkspaceUserCreationService:
                 )
                 self.db.add(confirmation)
             else:
-                for field, value in values.items():
-                    setattr(confirmation, field, value)
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceUserCreationConfirmation, confirmation, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise UserCreationError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_CONFIRMATION_USED, email

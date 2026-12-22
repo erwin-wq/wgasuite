@@ -35,6 +35,7 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     confirmation_blocks_new_preview,
     confirmation_is_expired,
     confirmation_token_digest,
@@ -42,6 +43,7 @@ from app.services.google_workspace_mutation_safety import (
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
+    reissue_confirmation,
     reject_pending_confirmation,
     set_confirmation_status,
 )
@@ -188,6 +190,15 @@ class GoogleWorkspaceGmailDelegationService:
         confirmation = self.db.scalar(statement)
         if confirmation is not None and self._confirmation_blocks_new_preview(confirmation):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_USED)
+        reissue_values = {
+            "actor_user_id": actor.id,
+            "owner_primary_email": owner.primary_email,
+            "delegate_primary_email": delegate.primary_email,
+            "token_digest": grant.token_digest,
+            "status": "pending",
+            "expires_at": grant.expires_at,
+            "consumed_at": None,
+        }
         if confirmation is None:
             confirmation = GoogleWorkspaceDelegateConfirmation(
                 organization_id=organization_id,
@@ -202,13 +213,13 @@ class GoogleWorkspaceGmailDelegationService:
             )
             self.db.add(confirmation)
         else:
-            confirmation.actor_user_id = actor.id
-            confirmation.owner_primary_email = owner.primary_email
-            confirmation.delegate_primary_email = delegate.primary_email
-            confirmation.token_digest = grant.token_digest
-            confirmation.status = "pending"
-            confirmation.expires_at = grant.expires_at
-            confirmation.consumed_at = None
+            try:
+                self._reissue(confirmation, reissue_values)
+            except ConfirmationReissueConflict:
+                self.db.rollback()
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_USED
+                ) from None
         try:
             self.db.commit()
         except IntegrityError:
@@ -222,14 +233,14 @@ class GoogleWorkspaceGmailDelegationService:
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_USED
                 ) from None
-            confirmation.actor_user_id = actor.id
-            confirmation.owner_primary_email = owner.primary_email
-            confirmation.delegate_primary_email = delegate.primary_email
-            confirmation.token_digest = grant.token_digest
-            confirmation.status = "pending"
-            confirmation.expires_at = grant.expires_at
-            confirmation.consumed_at = None
-            self.db.commit()
+            try:
+                self._reissue(confirmation, reissue_values)
+                self.db.commit()
+            except ConfirmationReissueConflict:
+                self.db.rollback()
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_USED
+                ) from None
 
         effect = (
             "The delegate will be able to read, send, and delete messages in the mailbox. "
@@ -540,6 +551,12 @@ class GoogleWorkspaceGmailDelegationService:
             primary_email=owner.primary_email,
             customer_id=owner.customer_id,
         )
+
+    def _reissue(
+        self, confirmation: GoogleWorkspaceDelegateConfirmation, values: dict[str, Any]
+    ) -> None:
+        # Conditional: never resets a row consumed since this preview read it.
+        reissue_confirmation(self.db, GoogleWorkspaceDelegateConfirmation, confirmation, values)
 
     def _set_confirmation_status(self, confirmation_id: UUID, status: str) -> None:
         set_confirmation_status(

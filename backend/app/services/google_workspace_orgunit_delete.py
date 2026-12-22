@@ -80,6 +80,7 @@ from app.services.google_workspace_admin_roles import (
 )
 from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     aware_utc,
     confirmation_claim_is_active,
@@ -89,6 +90,7 @@ from app.services.google_workspace_mutation_safety import (
     is_ambiguous_mutation_error,
     issue_confirmation,
     orgunit_claim,
+    reissue_confirmation,
     reject_pending_confirmation,
     transition_confirmation_status,
 )
@@ -399,10 +401,11 @@ class GoogleWorkspaceOrgUnitDeleteService:
                 )
                 self.db.add(existing)
             else:
-                for key, value in values.items():
-                    setattr(existing, key, value)
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceOrgUnitDeleteConfirmation, existing, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_CONFIRMATION_USED

@@ -11,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 from uuid import UUID
 
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session
 
@@ -327,6 +328,54 @@ def mark_confirmation_reconciled(
     """Atomically finalize only an unknown confirmation after read-only observation."""
 
     return conclude_unknown_confirmation(db, model, confirmation_id, "reconciled")
+
+
+ACTIVE_CONFIRMATION_STATUSES: frozenset[str] = frozenset({"executing", "unknown"})
+
+
+class ConfirmationReissueConflict(Exception):
+    """A preview may not re-issue a row that is in flight or changed since it was read."""
+
+
+def reissue_confirmation(
+    db: Session,
+    model: type[Any],
+    row: Any,
+    values: Mapping[str, Any],
+) -> None:
+    """Conditionally overwrite an existing confirmation row for a new preview.
+
+    A preview reuses the one row per target. The overwrite (new token digest, ``pending``) only
+    applies while the row still has the status *and* token digest this preview read, and never
+    to an ``executing``/``unknown`` row. A concurrent execute that consumed the row in between
+    therefore makes this a no-op instead of resetting an in-flight or written row to ``pending``
+    (which could otherwise allow a second write). Raises ``ConfirmationReissueConflict`` when no
+    row matched; callers refuse the preview with their "confirmation in use" error. The caller
+    commits.
+    """
+
+    state = sa_inspect(row)
+    if {"status", "token_digest"} & set(state.expired_attributes):
+        # The row was expired (for example by a commit) after the preview read and checked it.
+        # Reloading it now would replace the state the preview validated with whatever is
+        # current, so refuse instead; the administrator simply previews again.
+        raise ConfirmationReissueConflict
+    read_status = row.status
+    read_digest = row.token_digest
+    if read_status in ACTIVE_CONFIRMATION_STATUSES:
+        raise ConfirmationReissueConflict
+    updated_id = db.execute(
+        update(model)
+        .where(
+            model.id == row.id,
+            model.status == read_status,
+            model.token_digest == read_digest,
+        )
+        .values(**dict(values))
+        .returning(model.id)
+    ).scalar_one_or_none()
+    if updated_id is None:
+        raise ConfirmationReissueConflict
 
 
 def is_ambiguous_mutation_error(error: GoogleWorkspaceError) -> bool:

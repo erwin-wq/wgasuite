@@ -34,6 +34,7 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     aware_utc,
     confirmation_blocks_new_preview,
@@ -44,6 +45,7 @@ from app.services.google_workspace_mutation_safety import (
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
+    reissue_confirmation,
     reject_pending_confirmation,
     set_confirmation_status,
 )
@@ -197,19 +199,24 @@ class GoogleWorkspaceUserStatusService:
             "expires_at": grant.expires_at,
             "consumed_at": None,
         }
-        if confirmation is None:
-            confirmation = GoogleWorkspaceUserStatusConfirmation(
-                organization_id=organization_id,
-                operation=operation,
-                target_google_id=target.id,
-                **values,
-            )
-            self.db.add(confirmation)
-        else:
-            for key, value in values.items():
-                setattr(confirmation, key, value)
+        model = GoogleWorkspaceUserStatusConfirmation
         try:
+            if confirmation is None:
+                confirmation = model(
+                    organization_id=organization_id,
+                    operation=operation,
+                    target_google_id=target.id,
+                    **values,
+                )
+                self.db.add(confirmation)
+            else:
+                reissue_confirmation(self.db, model, confirmation, values)
             self.db.commit()
+        except ConfirmationReissueConflict:
+            self.db.rollback()
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_USED
+            ) from None
         except IntegrityError:
             self.db.rollback()
             confirmation = self.db.scalar(statement)
@@ -217,9 +224,14 @@ class GoogleWorkspaceUserStatusService:
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_USED
                 ) from None
-            for key, value in values.items():
-                setattr(confirmation, key, value)
-            self.db.commit()
+            try:
+                reissue_confirmation(self.db, model, confirmation, values)
+                self.db.commit()
+            except ConfirmationReissueConflict:
+                self.db.rollback()
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GOOGLE_USER_CONFIRMATION_USED
+                ) from None
         return UserStatusChangePreview(
             operation=operation,
             organization_id=organization_id,
@@ -307,6 +319,10 @@ class GoogleWorkspaceUserStatusService:
                 GoogleWorkspaceErrorCode.GOOGLE_USER_STATE_CHANGED,
                 confirmation.target_google_id,
             )
+        # Same per-user claim as the preview, so a preview re-issue and this consume serialize.
+        acquire_mutation_claim_lock(
+            self.db, organization_id, f"user:{confirmation.target_google_id}"
+        )
         if not consume_confirmation(
             self.db,
             GoogleWorkspaceUserStatusConfirmation,

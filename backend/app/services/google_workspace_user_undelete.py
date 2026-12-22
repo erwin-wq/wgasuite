@@ -60,6 +60,7 @@ from app.services.google_workspace_deleted_users import (
 from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_REQUEST_TIMEOUT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     confirmation_blocks_new_preview,
     confirmation_claim_is_active,
@@ -71,6 +72,7 @@ from app.services.google_workspace_mutation_safety import (
     issue_confirmation,
     orgunit_claim,
     orgunit_delete_is_active,
+    reissue_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_orgunits import (
@@ -378,10 +380,11 @@ class GoogleWorkspaceUserUndeleteService:
                 )
                 self.db.add(existing)
             else:
-                for key, value in values.items():
-                    setattr(existing, key, value)
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceUserUpdateConfirmation, existing, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED

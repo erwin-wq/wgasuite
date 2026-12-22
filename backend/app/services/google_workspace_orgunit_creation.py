@@ -31,6 +31,7 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     bound_connector_is_current,
     confirmation_blocks_new_preview,
@@ -44,6 +45,7 @@ from app.services.google_workspace_mutation_safety import (
     mark_confirmation_reconciled,
     orgunit_claim,
     orgunit_delete_is_active,
+    reissue_confirmation,
     reject_pending_confirmation,
     set_confirmation_status,
 )
@@ -229,10 +231,11 @@ class GoogleWorkspaceOrgUnitCreationService:
                 )
                 self.db.add(confirmation)
             else:
-                for field, value in values.items():
-                    setattr(confirmation, field, value)
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceOrgUnitCreationConfirmation, confirmation, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise OrgUnitCreateError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CREATE_CONFIRMATION_USED, expected_path

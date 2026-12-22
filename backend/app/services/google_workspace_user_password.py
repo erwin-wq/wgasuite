@@ -32,6 +32,7 @@ from app.models import (
 from app.schemas.google_workspace_user_password import PasswordOperation, PasswordReason
 from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     confirmation_is_expired,
     confirmation_token_digest,
@@ -40,6 +41,7 @@ from app.services.google_workspace_mutation_safety import (
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
+    reissue_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_privilege_preflight import require_customer_privileges
@@ -249,10 +251,11 @@ class GoogleWorkspaceUserPasswordService:
                 )
                 self.db.add(existing)
             else:
-                for key, value in values.items():
-                    setattr(existing, key, value)
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceUserUpdateConfirmation, existing, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_CONFIRMATION_USED
