@@ -163,6 +163,26 @@ export const group = {
   restriction_reason: null
 };
 
+export const GROUP_DELETE_CORRELATION = "11111111-2222-4333-8444-777777777777";
+
+export const groupDeleteEvidence = {
+  group_google_id: group.id,
+  primary_email: group.primary_email,
+  name: group.name,
+  aliases: ["old-team@northstar.example.invalid"],
+  non_editable_aliases: [],
+  direct_member_count: 1,
+  owner_count: 1,
+  manager_count: 0,
+  nested_group_count: 0,
+  admin_role_assignment_count: 0,
+  admin_role_names: [],
+  parent_group_count: 1,
+  parent_groups: [{ id: "group-parent-fictional", email: "all@northstar.example.invalid", name: "All staff" }],
+  refusals: [],
+  deletable: true
+};
+
 export const hierarchy = {
   total: 3,
   roots: [{
@@ -736,6 +756,70 @@ export async function installApiHarness(
         description: payload.description ?? group.description,
         outcome: "updated",
         message: "The group's details were updated. Nothing else about the group changed."
+      });
+    }
+    if (path.endsWith("/google-workspace/groups/delete/check") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if (payload.group_google_id !== group.id) rejectedWrites.push(`GROUP_DELETE_TARGET_NOT_IMMUTABLE ${path}`);
+      return respond({ evidence: groupDeleteEvidence, typed_confirmation: `DELETE GROUP ${group.primary_email}`, known_limitations: ["WGASuite cannot restore a deleted group."] });
+    }
+    if (path.endsWith("/google-workspace/groups/delete/reauthenticate") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if (!payload.password) rejectedWrites.push(`UNAUTHENTICATED ${path}`);
+      return respond({ reauthentication_token: "fictional-group-delete-reauth-token", expires_at: "2099-11-21T08:05:00Z" });
+    }
+    if (path.endsWith("/google-workspace/groups/delete/preview") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if ("password" in payload) rejectedWrites.push(`SECRET_IN_PREVIEW ${path}`);
+      if (payload.reauthentication_token !== "fictional-group-delete-reauth-token") rejectedWrites.push(`UNAUTHENTICATED ${path}`);
+      return respond({
+        evidence: groupDeleteEvidence,
+        typed_confirmation: `DELETE GROUP ${group.primary_email}`,
+        confirmation_token: "fictional-group-delete-preview-token",
+        expires_at: "2099-11-21T08:05:00Z",
+        effect: "Google permanently deletes this group, its address and all its aliases. WGASuite cannot restore the group.",
+        known_limitations: []
+      });
+    }
+    if (path.endsWith("/google-workspace/groups/delete/execute") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if (payload.typed_confirmation !== `DELETE GROUP ${group.primary_email}`) rejectedWrites.push(`UNCONFIRMED ${path}`);
+      if (payload.group_google_id !== group.id) rejectedWrites.push(`GROUP_DELETE_TARGET_NOT_IMMUTABLE ${path}`);
+      return respond({
+        detail: {
+          code: "google_timeout",
+          message: "Google did not respond in time.",
+          correlation_id: GROUP_DELETE_CORRELATION,
+          reconciliation_available: true
+        }
+      }, 504);
+    }
+    if (path.endsWith("/google-workspace/groups/changes/reconcile") && method === "POST" && (request.postDataJSON() ?? {}).confirmation_token === "fictional-group-delete-preview-token") {
+      return respond({
+        operation: "group_delete",
+        status: "unknown",
+        group_google_id: group.id,
+        primary_email: group.primary_email,
+        attempts: 4,
+        correlation_id: GROUP_DELETE_CORRELATION,
+        previous_status: "unknown",
+        resolved_by_original_actor: true,
+        message: "Google still shows the group, or it could not be read. The outcome remains unknown."
+      });
+    }
+    if (path.endsWith("/google-workspace/groups/changes/resolve-unknown") && method === "POST" && (request.postDataJSON() ?? {}).correlation_id === GROUP_DELETE_CORRELATION) {
+      const payload = request.postDataJSON() ?? {};
+      if (payload.typed_acknowledgement !== "RESOLVE UNKNOWN") rejectedWrites.push(`UNACKNOWLEDGED ${path}`);
+      return respond({
+        operation: "group_delete",
+        status: "observed_applied_unattributed",
+        group_google_id: group.id,
+        primary_email: group.primary_email,
+        attempts: 1,
+        correlation_id: GROUP_DELETE_CORRELATION,
+        previous_status: "unknown",
+        resolved_by_original_actor: true,
+        message: "Google no longer shows the group, so it is recorded as deleted."
       });
     }
     if (path.endsWith("/google-workspace/groups/changes/reconcile") && method === "POST") {

@@ -206,7 +206,7 @@ def transition_confirmation_status(
     *,
     expected: Iterable[ConfirmationStatus],
     status: ConfirmationStatus,
-    token_digest: str | None = None,
+    token_digest: str,
     values: Mapping[str, Any] | None = None,
     extra_conditions: Sequence[Any] = (),
 ) -> bool:
@@ -220,20 +220,20 @@ def transition_confirmation_status(
     never closes a later attempt that re-issued the same row. ``values`` are extra columns
     written in the same conditional update (for example the created object's immutable ID).
 
-    ``token_digest`` is mandatory for every family in this PR's scope (the AST guard in
-    ``tests/test_confirmation_stale_transitions.py`` enforces it). It is only optional so the
-    two families outside that scope (group changes, user security; their PRs #100/#101 adopt
-    the binding) keep working until they pass it; ``None`` falls back to ID + status only.
+    ``token_digest`` is mandatory (the AST guard in
+    ``tests/test_confirmation_stale_transitions.py`` also checks every caller passes it).
     """
 
     expected_statuses = tuple(expected)
     if not expected_statuses:
         raise ValueError("a conditional transition needs at least one expected status")
-    if token_digest is not None and not token_digest:
+    if not token_digest:
         raise ValueError("a conditional transition is bound to the attempt's token digest")
-    conditions = [model.id == confirmation_id, model.status.in_(expected_statuses)]
-    if token_digest is not None:
-        conditions.append(model.token_digest == token_digest)
+    conditions = [
+        model.id == confirmation_id,
+        model.status.in_(expected_statuses),
+        model.token_digest == token_digest,
+    ]
     updated_id = db.execute(
         update(model)
         .where(*conditions, *extra_conditions)

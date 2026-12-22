@@ -24,6 +24,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from app.models import (
     GoogleWorkspaceDelegateConfirmation,
     GoogleWorkspaceGroupAliasConfirmation,
+    GoogleWorkspaceGroupChangeConfirmation,
     GoogleWorkspaceGroupMembershipConfirmation,
     GoogleWorkspaceLicenseChangeConfirmation,
     GoogleWorkspaceUserCreationConfirmation,
@@ -33,6 +34,7 @@ from app.models import (
 from app.services import (
     google_workspace_gmail_delegation,
     google_workspace_group_alias,
+    google_workspace_group_changes,
     google_workspace_group_member_role,
     google_workspace_license_changes,
     google_workspace_orgunit_creation,
@@ -62,6 +64,8 @@ from app.services.google_workspace_mutation_safety import (
 )
 from tests import test_google_workspace_gmail_delegation as gmail_tests
 from tests import test_google_workspace_group_alias as group_alias_tests
+from tests import test_google_workspace_group_changes as group_change_tests
+from tests import test_google_workspace_group_delete as group_delete_tests
 from tests import test_google_workspace_group_member_role as role_tests
 from tests import test_google_workspace_license_changes as license_tests
 from tests import test_google_workspace_user_creation as creation_tests
@@ -593,11 +597,46 @@ def _user_status(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     return raced
 
 
+def _group_create(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    t = group_change_tests
+    setup = t.setup_service(db, [*t.ADDRESS_FREE, *t.ADDRESS_FREE, t.created_group()])
+    preview = t.preview_create(setup)
+    raced = _race_after_consume(monkeypatch, google_workspace_group_changes)
+    t.execute_create(setup, preview)
+    # The late success wrote nothing, not even the created group's ID.
+    row = db.scalar(select(GoogleWorkspaceGroupChangeConfirmation))
+    assert row is not None and row.group_google_id is None
+    return raced
+
+
+def _group_update(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    t = group_change_tests
+    setup = t.setup_service(
+        db, [*t.read_existing(), *t.read_existing(), t.existing_group(name="Team renamed")]
+    )
+    preview = t.preview_update(setup)
+    raced = _race_after_consume(monkeypatch, google_workspace_group_changes)
+    t.execute_update(setup, preview)
+    return raced
+
+
+def _group_delete(db: Session, monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    t = group_delete_tests
+    setup = t.setup_service(db, [*t.evidence_script(), *t.evidence_script(), ""])
+    approved = t.preview(setup)
+    raced = _race_after_consume(monkeypatch, google_workspace_group_changes)
+    t.execute(setup, approved)
+    return raced
+
+
 FAMILIES: dict[str, tuple[Callable[[Session, pytest.MonkeyPatch], list[Any]], Any]] = {
     "user_creation": (_user_creation, GoogleWorkspaceUserCreationConfirmation),
     "user_undelete": (_user_undelete, GoogleWorkspaceUserUpdateConfirmation),
     "user_delete": (_user_delete, GoogleWorkspaceUserUpdateConfirmation),
     "group_alias": (_group_alias, GoogleWorkspaceGroupAliasConfirmation),
+    "group_create": (_group_create, GoogleWorkspaceGroupChangeConfirmation),
+    "group_update": (_group_update, GoogleWorkspaceGroupChangeConfirmation),
+    "group_delete": (_group_delete, GoogleWorkspaceGroupChangeConfirmation),
     "group_member_role": (_group_member_role, GoogleWorkspaceGroupMembershipConfirmation),
     "license_change": (_license_assign, GoogleWorkspaceLicenseChangeConfirmation),
     "gmail_delegation": (_gmail_delegate, GoogleWorkspaceDelegateConfirmation),
@@ -622,7 +661,6 @@ def test_family_success_does_not_overwrite_a_concluded_row(
 # Modules owned by other in-flight work or that are not confirmation families.
 EXCLUDED_MODULES = {
     "google_workspace_mutation_safety.py",  # the kernel itself
-    "google_workspace_group_changes.py",  # DIR-002.x, hardened separately
     "google_workspace_user_security.py",  # user security writes, hardened separately
     "google_workspace_connection.py",  # connector/evidence status, not a confirmation family
 }

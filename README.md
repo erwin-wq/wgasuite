@@ -212,6 +212,15 @@ connector revision, group and alias state, submits exactly one no-retry write wi
 `admin.directory.group` scope, and reconciles ambiguous outcomes read-only. This workflow is
 implemented and mock-tested; no live Google group-alias mutation is claimed.
 
+Customer administrators can delete one group from Group Detail (DIR-002.3). A read-only check
+shows direct members, owners, aliases (deleted with the group), administrator role assignments
+held by the group and the groups it belongs to. A group that holds any administrator role
+assignment, a dynamic/special group, a group with an unresolved WGASuite change, or any check
+that cannot be verified is refused. Deleting requires password reauthentication and the typed
+`DELETE GROUP <address>`; all evidence is re-read under a lock right before exactly one no-retry
+`groups.delete`. Ambiguous outcomes are reconciled read-only. WGASuite cannot restore a deleted
+group. This workflow is implemented and mock-tested; no live Google group delete is claimed.
+
 The **Organizational Units** tool verifies the immutable Google customer ID through the configured
 delegated administrator, then calls `orgunits.list` with `type=allIncludingParent` and the
 least-privilege `admin.directory.orgunit.readonly` scope. It normalizes unordered results into a
@@ -379,8 +388,8 @@ off 2SV are not implemented.
 See [Google Workspace connector](docs/GOOGLE_WORKSPACE_CONNECTOR.md) for setup, scope,
 security and live-verification instructions, and [mutation safety](docs/MUTATION_SAFETY.md) for the
 shared confirmation, single-execution, outcome and audit contract. Gmail delegation cannot read or
-modify messages, and Groups management cannot delete groups, rename group addresses, change group
-settings or perform bulk operations.
+modify messages, and Groups management can delete only one group at a time through the guarded
+DIR-002.3 flow; it cannot rename group addresses, change group settings or perform bulk operations.
 
 After a successful connection, the Google Workspace page shows a compact persisted connection
 status and provides dedicated **Users & aliases**, **Groups**, **Domains**, **Admin roles**, and

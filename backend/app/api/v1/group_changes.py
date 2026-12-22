@@ -1,5 +1,7 @@
 """DIR-002.2 guarded group creation and name/description update endpoints.
 
+Reconciliation and resolve-unknown also serve DIR-002.3 group deletions (``group_delete.py``).
+
 Kept apart from the large ``router`` module so the write family stays small and reviewable.
 Authorization is the customer-administrator rule shared with the other group writes
 (``require_groups_admin``); a rejected actor is audited and never reaches the service. Every
@@ -87,6 +89,8 @@ REJECTION_CODES = frozenset(
         GoogleWorkspaceErrorCode.GROUP_CHANGE_TYPED_CONFIRMATION_INVALID,
         GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE,
         GoogleWorkspaceErrorCode.GROUP_CHANGE_RESOLUTION_TOO_EARLY,
+        GoogleWorkspaceErrorCode.GROUP_DELETE_REFUSED,
+        GoogleWorkspaceErrorCode.GROUP_DELETE_EVIDENCE_UNAVAILABLE,
     }
 )
 

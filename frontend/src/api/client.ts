@@ -25,6 +25,9 @@ import type {
   GoogleWorkspaceGroupChangeResult,
   GoogleWorkspaceGroupCreatePreview,
   GoogleWorkspaceGroupCreateValues,
+  GoogleWorkspaceGroupDeleteCheck,
+  GoogleWorkspaceGroupDeletePreview,
+  GoogleWorkspaceGroupDeleteResult,
   GoogleWorkspaceGroupUpdatePreview,
   GoogleWorkspaceGroupUpdateValues,
   GoogleWorkspaceGroupMemberList,
@@ -2056,6 +2059,67 @@ export function executeGoogleWorkspaceGroupUpdate(
 ): Promise<GoogleWorkspaceGroupChangeResult> {
   return request<GoogleWorkspaceGroupChangeResult>(
     `/api/v1/organizations/${organizationId}/${GROUPS_PATH}/update/execute`,
+    { method: "POST", body: JSON.stringify(payload), cache: "no-store", signal }
+  );
+}
+
+export function checkGoogleWorkspaceGroupDelete(
+  organizationId: string,
+  groupGoogleId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupDeleteCheck> {
+  return request<GoogleWorkspaceGroupDeleteCheck>(
+    `/api/v1/organizations/${organizationId}/${GROUPS_PATH}/delete/check`,
+    {
+      method: "POST",
+      body: JSON.stringify({ group_google_id: groupGoogleId }),
+      cache: "no-store",
+      signal
+    }
+  );
+}
+
+export function reauthenticateGoogleWorkspaceGroupDelete(
+  organizationId: string,
+  payload: { group_google_id: string; password: string },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserLifecycleReauthentication> {
+  return request<GoogleWorkspaceUserLifecycleReauthentication>(
+    `/api/v1/organizations/${organizationId}/${GROUPS_PATH}/delete/reauthenticate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
+  );
+}
+
+export function previewGoogleWorkspaceGroupDelete(
+  organizationId: string,
+  payload: { group_google_id: string; reauthentication_token: string },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupDeletePreview> {
+  return request<GoogleWorkspaceGroupDeletePreview>(
+    `/api/v1/organizations/${organizationId}/${GROUPS_PATH}/delete/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
+  );
+}
+
+export function executeGoogleWorkspaceGroupDelete(
+  organizationId: string,
+  payload: { group_google_id: string; confirmation_token: string; typed_confirmation: string },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceGroupDeleteResult> {
+  return request<GoogleWorkspaceGroupDeleteResult>(
+    `/api/v1/organizations/${organizationId}/${GROUPS_PATH}/delete/execute`,
     { method: "POST", body: JSON.stringify(payload), cache: "no-store", signal }
   );
 }

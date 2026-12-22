@@ -16,8 +16,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Status | Count |
 |---|---:|
-| implemented | 22 |
-| missing | 658 |
+| implemented | 23 |
+| missing | 657 |
 | partial | 5 |
 | verified | 24 |
 
@@ -25,8 +25,8 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 
 | Parity | Count |
 |---|---:|
-| missing | 658 |
-| partial | 51 |
+| missing | 657 |
+| partial | 52 |
 
 ### Access classification
 
@@ -459,7 +459,7 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | `directory.groups.aliases.remove` | directory | `remove` | destructive | direct | implemented | partial | [DIR-002](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110) |
 | `directory.groups.check` | directory | `check` | read | unknown | missing | missing | [DIR-002](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110) |
 | `directory.groups.create` | directory | `create` | write | direct | implemented | partial | [DIR-002](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110) |
-| `directory.groups.delete` | directory | `delete` | destructive | direct | missing | missing | [DIR-002](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110) |
+| `directory.groups.delete` | directory | `delete` | destructive | direct | implemented | partial | [DIR-002](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110) |
 | `directory.groups.get` | directory | `get` | read | direct | verified | partial | [DIR-002](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110) |
 | `directory.groups.list` | directory | `list` | read | direct | verified | partial | [DIR-002](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110) |
 | `directory.groups.members.add` | directory | `add` | write | direct | verified | partial | [DIR-002](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278584110) |

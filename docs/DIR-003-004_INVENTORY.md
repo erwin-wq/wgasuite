@@ -260,7 +260,7 @@ boundary, not another ordinary dialog — consistent with the DIR-001 recommenda
 | Item | Relationship |
 | --- | --- |
 | DIR-001 / GW-006 | User OU move (DIR-003.2) is surfaced in user detail; user creation and GW-006.3 undelete need a verified target OU (reuse `GoogleWorkspaceOrganizationalUnits`). Per-user admin assignments (DIR-004.6) are already shown in user detail and drive protected-account checks. Privilege preflight pattern originates in DIR-001.3. |
-| DIR-002 / GW-007 | Group-derived admin roles (DIR-004.6-A) depend on group membership semantics; role grants to groups require security groups (group labels/settings live in DIR-002). Group domain checks are needed before domain removal. |
+| DIR-002 / GW-007 | Group-derived admin roles (DIR-004.6-A) depend on group membership semantics; role grants to groups require security groups (group labels/settings live in DIR-002). Group domain checks are needed before domain removal. DIR-002.3 group delete reuses the role inventory and refuses any group that holds an administrator role assignment (or whose assignments cannot be read). |
 | LIC-001 | No direct dependency; domain removal and OU deletion must not be confused with license impact. |
 | MT-001 / HARD-001 | Cross-tenant tests for every new endpoint; connector-revision binding retrofit (DIR-003.5) is the concrete MT-001-style hardening for OU writes. |
 | PAR-003 | Confirm exact method/scope for parity rows with `feasibility: unknown` (`orgunits.check`, `usercountsbyorgunit.list`, `privileges.list`, `domains.delete/update`, `roles.update`) and re-home mis-assigned DIR-004 rows. |

@@ -326,6 +326,8 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GROUP_CHANGE_REAUTHENTICATION_REQUIRED = "group_change_reauthentication_required"
     GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE = "group_change_reconciliation_not_available"
     GROUP_CHANGE_RESOLUTION_TOO_EARLY = "group_change_resolution_too_early"
+    GROUP_DELETE_REFUSED = "group_delete_refused"
+    GROUP_DELETE_EVIDENCE_UNAVAILABLE = "group_delete_evidence_unavailable"
     GOOGLE_SUBJECT_NOT_FOUND = "google_subject_not_found"
     GOOGLE_SUBJECT_MISMATCH = "google_subject_mismatch"
     ORGANIZATION_ACCESS_DENIED = "organization_access_denied"
@@ -1168,14 +1170,24 @@ SAFE_ERROR_MESSAGES = {
         "WGASuite password reauthentication failed."
     ),
     GoogleWorkspaceErrorCode.GROUP_CHANGE_REAUTHENTICATION_REQUIRED: (
-        "Recent WGASuite reauthentication for this exact group creation is required."
+        "Recent WGASuite reauthentication for this exact group change is required."
     ),
     GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE: (
         "No unresolved group change is available for reconciliation."
     ),
     GoogleWorkspaceErrorCode.GROUP_CHANGE_RESOLUTION_TOO_EARLY: (
-        "Google can take several minutes to show a new group. Wait at least 10 minutes after "
-        "the creation was submitted before closing it as not applied, then try again."
+        "Google can take several minutes to show a new group or to stop showing a deleted one. "
+        "Wait at least 10 minutes after the change was submitted before closing it as not "
+        "applied, then try again."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_DELETE_REFUSED: (
+        "WGASuite refuses to delete this group: it or a group it belongs to holds administrator "
+        "role assignments, it is too large to verify, it is a special group, or another group "
+        "change is in progress. Review the checks."
+    ),
+    GoogleWorkspaceErrorCode.GROUP_DELETE_EVIDENCE_UNAVAILABLE: (
+        "WGASuite could not verify every deletion check for this group (members, administrator "
+        "roles or parent groups). Nothing was sent to Google; try again later."
     ),
     GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED: (
         "The current actor cannot operate this organization's connector."
