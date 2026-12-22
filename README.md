@@ -89,6 +89,10 @@ Implemented today:
   number of available backup verification codes (never the code values), with a per-section
   "scope missing"/unavailable state (mock-tested only; requires the
   `admin.directory.user.security` DWD grant, which has no read-only variant);
+- guarded revoke of one connected OAuth app and delete of one app-specific password for one
+  verified user (DIR-001.5): reauthentication, preview with a state fingerprint, typed
+  confirmation, exactly one no-retry `tokens.delete`/`asps.delete` and read-only reconciliation of
+  unknown outcomes; administrator targets need the platform administrator role (mock-tested only);
 - read-only, customer-scoped Organizational Units hierarchy and identifier-based details, with
   fail-closed parent/cycle validation and no persisted Directory data;
 - on-demand, read-only OU occupancy for one selected unit (direct and subtree user counts with an
@@ -382,8 +386,11 @@ read-only variant, so WGASuite enforces read-only use in code: only the three `l
 called, as one Directory batch without retries, with explicit field masks. Backup codes are
 requested with `fields=items(kind)` and only counted: code values are never returned, logged or
 audited. Without the grant each of those three sections shows a scope message while 2SV still
-loads. Revoking tokens, deleting app passwords, generating/invalidating codes, sign-out and turning
-off 2SV are not implemented.
+loads. Each connected app row has a **Revoke** action and each app password row a **Delete**
+action (DIR-001.5): a separate guarded flow through its own write factory that removes exactly one
+item and refreshes the panel; revoking does not block the app (see
+[DIR-001.5 recovery](docs/DIR-0015_RECOVERY.md)). Generating/invalidating backup codes, sign-out
+and turning off 2SV are not implemented.
 
 See [Google Workspace connector](docs/GOOGLE_WORKSPACE_CONNECTOR.md) for setup, scope,
 security and live-verification instructions, and [mutation safety](docs/MUTATION_SAFETY.md) for the

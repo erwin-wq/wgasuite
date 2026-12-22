@@ -35,6 +35,7 @@ from app.models import (
     GoogleWorkspaceOrgUnitDeleteConfirmation,
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
     GoogleWorkspaceUserOrgUnitConfirmation,
+    GoogleWorkspaceUserSecurityConfirmation,
     GoogleWorkspaceUserStatusConfirmation,
     GoogleWorkspaceUserUpdateConfirmation,
     User,
@@ -1024,6 +1025,7 @@ class WorkspaceConnectionReplacementService:
             GoogleWorkspaceOrgUnitCreationConfirmation,
             GoogleWorkspaceOrgUnitDeleteConfirmation,
             GoogleWorkspaceOrgUnitDescriptionConfirmation,
+            GoogleWorkspaceUserSecurityConfirmation,
             GoogleWorkspaceUserUpdateConfirmation,
         )
         for model in confirmation_models:

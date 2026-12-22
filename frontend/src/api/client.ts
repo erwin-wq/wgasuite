@@ -126,7 +126,11 @@ import type {
   WorkspaceTenantRemovalApproval,
   WorkspaceTenantRemovalPlan,
   WorkspaceTenantRemovalReceipt,
-  WorkspaceTenantRemovalVariant
+  WorkspaceTenantRemovalVariant,
+  GoogleWorkspaceUserSecurityOperation,
+  GoogleWorkspaceUserSecurityWritePreview,
+  GoogleWorkspaceUserSecurityWriteReconciliationResult,
+  GoogleWorkspaceUserSecurityWriteResult
 } from "../types";
 import type {
   GoogleWorkspaceLicenseChangeIntent,
@@ -1470,6 +1474,94 @@ export function getGoogleWorkspaceUserSecurity(
   return request<GoogleWorkspaceUserSecurity>(
     `/api/v1/organizations/${organizationId}/google-workspace/users/security`,
     { method: "POST", body: JSON.stringify({ user_id: userId }), signal }
+  );
+}
+
+const USER_SECURITY_PATH = "google-workspace/users/security";
+
+export function reauthenticateGoogleWorkspaceUserSecurityWrite(
+  organizationId: string,
+  payload: { user_id: string; operation: GoogleWorkspaceUserSecurityOperation; password: string },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserLifecycleReauthentication> {
+  return request<GoogleWorkspaceUserLifecycleReauthentication>(
+    `/api/v1/organizations/${organizationId}/${USER_SECURITY_PATH}/reauthenticate`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
+  );
+}
+
+export function previewGoogleWorkspaceUserSecurityWrite(
+  organizationId: string,
+  payload: {
+    user_id: string;
+    operation: GoogleWorkspaceUserSecurityOperation;
+    item_key: string;
+    reauthentication_token: string;
+  },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserSecurityWritePreview> {
+  return request<GoogleWorkspaceUserSecurityWritePreview>(
+    `/api/v1/organizations/${organizationId}/${USER_SECURITY_PATH}/preview`,
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+      cache: "no-store",
+      preserveAuthOnUnauthorized: true,
+      signal
+    }
+  );
+}
+
+export function executeGoogleWorkspaceUserSecurityWrite(
+  organizationId: string,
+  payload: { confirmation_token: string; typed_confirmation: string },
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserSecurityWriteResult> {
+  return request<GoogleWorkspaceUserSecurityWriteResult>(
+    `/api/v1/organizations/${organizationId}/${USER_SECURITY_PATH}/execute`,
+    { method: "POST", body: JSON.stringify(payload), cache: "no-store", signal }
+  );
+}
+
+export function reconcileGoogleWorkspaceUserSecurityWrite(
+  organizationId: string,
+  confirmationToken: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserSecurityWriteReconciliationResult> {
+  return request<GoogleWorkspaceUserSecurityWriteReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/${USER_SECURITY_PATH}/reconcile`,
+    {
+      method: "POST",
+      body: JSON.stringify({ confirmation_token: confirmationToken }),
+      cache: "no-store",
+      signal
+    }
+  );
+}
+
+export function resolveGoogleWorkspaceUserSecurityWriteUnknown(
+  organizationId: string,
+  correlationId: string,
+  typedAcknowledgement: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserSecurityWriteReconciliationResult> {
+  return request<GoogleWorkspaceUserSecurityWriteReconciliationResult>(
+    `/api/v1/organizations/${organizationId}/${USER_SECURITY_PATH}/resolve-unknown`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        correlation_id: correlationId,
+        typed_acknowledgement: typedAcknowledgement
+      }),
+      cache: "no-store",
+      signal
+    }
   );
 }
 

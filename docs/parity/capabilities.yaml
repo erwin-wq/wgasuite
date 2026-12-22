@@ -288,6 +288,10 @@
       "title": "DIR-001.4 read-only user security panel (DIR-001 user administration epic)",
       "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
     },
+    "wgasuite.dir0015.task": {
+      "title": "DIR-001.5 guarded revoke of one connected app and delete of one app password (DIR-001 user administration epic)",
+      "url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
+    },
     "google.directory.orgunits.delete": {
       "title": "Admin SDK Directory API orgunits.delete reference",
       "url": "https://developers.google.com/workspace/admin/directory/reference/rest/v1/orgunits/delete"
@@ -31113,11 +31117,19 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_user_security_writes.py",
+          "backend/app/api/v1/user_security_writes.py",
+          "frontend/src/features/google-workspace/UserSecurityWriteDialog.tsx",
+          "frontend/src/features/google-workspace/UserSecurity.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0015.task",
+          "wgasuite.tests"
+        ],
+        "limitations": "Single app-specific password (one code ID) of one user by immutable ID: asps.delete(userKey, codeId), fingerprinted on code ID, name and creation time; typed DELETE APP PASSWORD <codeId>. No password value is ever read. Requires a customer administrator in WGASuite (a platform administrator for targets that hold any admin role), a delegated admin subject with a customer-scoped super-admin role, the admin.directory.user.security DWD grant, purpose-bound WGASuite password reauthentication, a typed confirmation and a single-use digest-only confirmation bound to tenant, connector revision, session, user and a state fingerprint. The delegated subject, the actor's own account, the service account, guests, archived and deleted users are always refused. The item is re-read under an advisory lock on the user immediately before exactly one no-retry delete. Unknown outcomes are reconciled read-only (absent = observed, present = failed) or closed via resolve-unknown after re-verifying customer, user and super-admin role. No bulk, CSV or selectors. Mocked automated evidence only; live acceptance not performed."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -31125,9 +31137,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.tests"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
@@ -31239,7 +31253,7 @@
           "wgasuite.dir0014.task",
           "google.directory.reference"
         ],
-        "limitations": "Single user by immutable ID (verified with users.get): asps.list with an explicit field mask; only codeId, name, creationTime and lastTimeUsed are returned. Deleting an app password is not implemented. Requires a customer administrator and the admin.directory.user.security DWD grant, which has no read-only variant; WGASuite only issues the list methods (guarded by tests) with retries disabled, in one Directory batch together with the other user-security lists. A missing grant or Google error is reported per section as unavailable with a reason instead of failing the panel. Read-only, nothing persisted; audit carries counts and section states only. No bulk, CSV or selectors. Mocked automated evidence only; no live read performed yet."
+        "limitations": "Single user by immutable ID (verified with users.get): asps.list with an explicit field mask; only codeId, name, creationTime and lastTimeUsed are returned. Deleting one app password is the separate guarded DIR-001.5 workflow (directory.asps.delete). Requires a customer administrator and the admin.directory.user.security DWD grant, which has no read-only variant; WGASuite only issues the list methods (guarded by tests) with retries disabled, in one Directory batch together with the other user-security lists. A missing grant or Google error is reported per section as unavailable with a reason instead of failing the panel. Read-only, nothing persisted; audit carries counts and section states only. No bulk, CSV or selectors. Mocked automated evidence only; no live read performed yet."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -37358,7 +37372,7 @@
           "wgasuite.dir0014.task",
           "google.directory.reference"
         ],
-        "limitations": "Single user by immutable ID (verified with users.get): tokens.list with an explicit field mask; only displayText, clientId, anonymous, nativeApp and scopes are returned (no userKey echo, etag or token material). Revocation (tokens.delete) is not implemented. Requires a customer administrator and the admin.directory.user.security DWD grant, which has no read-only variant; WGASuite only issues the list methods (guarded by tests) with retries disabled, in one Directory batch together with the other user-security lists. A missing grant or Google error is reported per section as unavailable with a reason instead of failing the panel. Read-only, nothing persisted; audit carries counts and section states only. No bulk, CSV or selectors. Mocked automated evidence only; no live read performed yet."
+        "limitations": "Single user by immutable ID (verified with users.get): tokens.list with an explicit field mask; only displayText, clientId, anonymous, nativeApp and scopes are returned (no userKey echo, etag or token material). Revoking one grant is the separate guarded DIR-001.5 workflow (directory.tokens.remove). Requires a customer administrator and the admin.directory.user.security DWD grant, which has no read-only variant; WGASuite only issues the list methods (guarded by tests) with retries disabled, in one Directory batch together with the other user-security lists. A missing grant or Google error is reported per section as unavailable with a reason instead of failing the panel. Read-only, nothing persisted; audit carries counts and section states only. No bulk, CSV or selectors. Mocked automated evidence only; no live read performed yet."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -37417,11 +37431,19 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
-        "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "status": "implemented",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "backend/app/services/google_workspace_user_security_writes.py",
+          "backend/app/api/v1/user_security_writes.py",
+          "frontend/src/features/google-workspace/UserSecurityWriteDialog.tsx",
+          "frontend/src/features/google-workspace/UserSecurity.tsx"
+        ],
+        "evidence_refs": [
+          "wgasuite.dir0015.task",
+          "wgasuite.tests"
+        ],
+        "limitations": "Single OAuth grant (one client ID) of one user by immutable ID: tokens.delete(userKey, clientId), fingerprinted on client ID and a digest of its scopes; typed REVOKE APP <clientId>. Revoking removes the existing grant only; it does not block the app (the user can authorize it again, and apps that use domain-wide delegation do not depend on the grant); app access control is not changed. Requires a customer administrator in WGASuite (a platform administrator for targets that hold any admin role), a delegated admin subject with a customer-scoped super-admin role, the admin.directory.user.security DWD grant, purpose-bound WGASuite password reauthentication, a typed confirmation and a single-use digest-only confirmation bound to tenant, connector revision, session, user and a state fingerprint. The delegated subject, the actor's own account, the service account, guests, archived and deleted users are always refused. The item is re-read under an advisory lock on the user immediately before exactly one no-retry delete. Unknown outcomes are reconciled read-only (absent = observed, present = failed) or closed via resolve-unknown after re-verifying customer, user and super-admin role. No bulk, CSV or selectors. Mocked automated evidence only; live acceptance not performed."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -37429,9 +37451,11 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
-        "evidence_refs": []
+        "evidence_refs": [
+          "wgasuite.tests"
+        ]
       },
       "evidence_refs": [
         "upstream.psgsuite.source",

@@ -555,6 +555,41 @@ class GoogleWorkspaceClientFactory:
             )
             raise map_google_api_error(error) from None
 
+    def for_user_security_writes(
+        self,
+        *,
+        actor: User,
+        organization_id: UUID,
+        scopes: Sequence[str],
+        request_timeout_seconds: float | None = None,
+    ) -> Any:
+        """Build a fresh Directory client for one guarded user-security write (DIR-001.5).
+
+        The only factory method that may back ``tokens.delete`` and ``asps.delete``. It uses the
+        same isolated ``admin.directory.user.security`` scope set as ``for_user_security_reads``
+        (Google has no narrower write scope) but is a separate method, so the read path never
+        changes and every write goes through ``google_workspace_user_security_writes`` and the
+        mutation-safety kernel. Customer-administrator access is required before any credential
+        lookup.
+        """
+
+        _, connector_config = self._require_tenant_context(
+            actor=actor,
+            organization_id=organization_id,
+            require_admin=True,
+        )
+        credentials, normalized_scopes = self.credential_factory.create_for_user_security(
+            connector_config, scopes
+        )
+        return self._directory_client(
+            credentials,
+            normalized_scopes,
+            organization_id=organization_id,
+            connector_id=connector_config.id,
+            label="user-security write",
+            request_timeout_seconds=request_timeout_seconds,
+        )
+
     def for_licensing_writes(
         self,
         *,

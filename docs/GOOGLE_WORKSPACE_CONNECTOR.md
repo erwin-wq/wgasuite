@@ -179,6 +179,14 @@ how many are available. Without the grant those three sections report "scope mis
 Verification state (from `users.get` with the read-only user scope) and all other features keep
 working.
 
+The same grant backs the guarded single-item writes of DIR-001.5: revoking one connected app
+(`tokens.delete` by client ID) and deleting one app password (`asps.delete` by code ID). They use
+a separate, customer-admin-gated `for_user_security_writes` factory with the same scope set (Google
+has no narrower write scope); the read factory is unchanged. No new grant is needed. Revoking a
+token removes the user's existing grant only; it does not block the app. Blocking an app is an app
+access control setting (Security > API controls > App access control), which WGASuite does not
+change. See [DIR-001.5 recovery](DIR-0015_RECOVERY.md).
+
 The guarded OU delete (DIR-003.7) needs one additional, optional read-only grant to prove that
 an OU holds no ChromeOS devices:
 

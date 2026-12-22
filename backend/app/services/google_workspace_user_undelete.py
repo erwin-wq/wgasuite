@@ -324,6 +324,9 @@ class GoogleWorkspaceUserUndeleteService:
             ignore_confirmation_id=existing.id
             if existing is not None and replaces_completed_delete
             else None,
+            # A token/app-password delete has no ordering interaction with a restore, and an
+            # unresolved one on a deleted user can only be reconciled after the restore.
+            include_user_security=False,
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED

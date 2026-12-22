@@ -24,6 +24,8 @@ from app.models import (
     ConnectorConfig,
     GoogleWorkspaceGroupAliasConfirmation,
     GoogleWorkspaceUserCreationConfirmation,
+    GoogleWorkspaceUserSecurityConfirmation,
+    GoogleWorkspaceUserStatusConfirmation,
     GoogleWorkspaceUserUpdateConfirmation,
     WorkspaceTenantReauthenticationGrant,
 )
@@ -31,7 +33,10 @@ from app.services.google_workspace_deleted_users import (
     GOOGLE_RESTORE_WINDOW,
     GoogleWorkspaceDeletedUser,
 )
-from app.services.google_workspace_mutation_safety import BoundedReconciliationWindow
+from app.services.google_workspace_mutation_safety import (
+    BoundedReconciliationWindow,
+    conflicting_user_mutation_exists,
+)
 from app.services.google_workspace_orgunits import OrganizationalUnit
 from app.services.google_workspace_user_lifecycle import EXECUTION_LEASE
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
@@ -1572,3 +1577,88 @@ def test_tenant_disable_invalidates_pending_restore_confirmation_and_grants(
     assert confirmation.status == "invalidated"
     assert confirmation.consumed_at is not None
     assert grant.consumed_at is not None
+
+
+# --- DIR-001.5: an unresolved user-security write never blocks a restore ---------------------
+
+
+def _unresolved_security_write(setup: Setup, db: Session, status: str) -> None:
+    """An unknown or crashed executing token/app-password delete on the (now deleted) user."""
+
+    grant = WorkspaceTenantReauthenticationGrant(
+        actor_user_id=setup.actor.id,
+        purpose="google_workspace_user_security_write",
+        token_digest=uuid4().hex + uuid4().hex,
+        expires_at=datetime.now(UTC) - timedelta(minutes=30),
+        created_at=datetime.now(UTC) - timedelta(minutes=35),
+    )
+    db.add(grant)
+    db.flush()
+    db.add(
+        GoogleWorkspaceUserSecurityConfirmation(
+            organization_id=setup.organization.id,
+            customer_id=setup.organization.customer_id,
+            connector_config_id=setup.connector.id,
+            connector_config_revision=setup.connector.connection_config_revision,
+            actor_user_id=setup.actor.id,
+            session_binding_digest="s" * 64,
+            reauthentication_grant_id=grant.id,
+            google_customer_id="C0synthetic",
+            target_google_id=TARGET_ID,
+            expected_primary_email=TARGET_EMAIL,
+            operation="oauth_app_revoke",
+            item_key="123456789-synthetic.apps.googleusercontent.com",
+            item_claim="123456789-synthetic.apps.googleusercontent.com",
+            state_fingerprint="0" * 64,
+            token_digest=uuid4().hex + uuid4().hex,
+            status=status,
+            expires_at=datetime.now(UTC) - timedelta(minutes=25),
+            consumed_at=datetime.now(UTC) - timedelta(minutes=26),
+        )
+    )
+    db.commit()
+
+
+@pytest.mark.parametrize("status", ["unknown", "executing"])
+def test_unresolved_security_write_does_not_block_restore(
+    db_session: Session, status: str
+) -> None:
+    setup = setup_service(db_session, [""])
+    _unresolved_security_write(setup, db_session, status)
+    # It still blocks the other user write families for this user ...
+    assert conflicting_user_mutation_exists(
+        db_session, organization_id=setup.organization.id, target_google_id=TARGET_ID
+    )
+
+    # ... but not the restore, the only way to make it reconcilable again.
+    preview = authorize(setup)
+    assert execute(setup, preview).outcome == "restore_accepted"
+    assert len(setup.factory.write_calls()) == 1
+    security = db_session.scalars(select(GoogleWorkspaceUserSecurityConfirmation)).one()
+    assert security.status == status
+
+
+def test_active_sibling_user_write_still_blocks_restore(db_session: Session) -> None:
+    setup = setup_service(db_session, [""])
+    db_session.add(
+        GoogleWorkspaceUserStatusConfirmation(
+            organization_id=setup.organization.id,
+            customer_id=setup.organization.customer_id,
+            connector_config_id=setup.connector.id,
+            google_customer_id="C0synthetic",
+            actor_user_id=setup.actor.id,
+            operation="suspend",
+            target_google_id=TARGET_ID,
+            target_primary_email=TARGET_EMAIL,
+            expected_suspended=False,
+            requested_suspended=True,
+            token_digest=uuid4().hex + uuid4().hex,
+            status="unknown",
+            expires_at=datetime.now(UTC) - timedelta(minutes=1),
+        )
+    )
+    db_session.commit()
+    with pytest.raises(GoogleWorkspaceError) as blocked:
+        authorize(setup)
+    assert blocked.value.code == GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
+    assert setup.factory.write_calls() == []

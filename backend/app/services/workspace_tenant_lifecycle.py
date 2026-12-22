@@ -33,6 +33,7 @@ from app.models import (
     GoogleWorkspaceOrgUnitDeleteConfirmation,
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
     GoogleWorkspaceUserOrgUnitConfirmation,
+    GoogleWorkspaceUserSecurityConfirmation,
     GoogleWorkspaceUserStatusConfirmation,
     GoogleWorkspaceUserUpdateConfirmation,
     User,
@@ -500,6 +501,7 @@ class WorkspaceTenantLifecycleService:
             GoogleWorkspaceOrgUnitCreationConfirmation,
             GoogleWorkspaceOrgUnitDeleteConfirmation,
             GoogleWorkspaceOrgUnitDescriptionConfirmation,
+            GoogleWorkspaceUserSecurityConfirmation,
             GoogleWorkspaceUserUpdateConfirmation,
         ):
             rows = list(

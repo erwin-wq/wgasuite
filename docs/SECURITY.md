@@ -58,8 +58,18 @@
   Google geen read-only variant heeft. De scope staat in een eigen scope-set met een aparte,
   customer-admin-gated client-factory (`for_user_security_reads`); WGASuite roept alleen
   `tokens.list`, `asps.list` en `verificationCodes.list` aan (één batch, `num_retries=0`, expliciete
-  field masks). Tests bewaken dat nooit een delete/insert/invalidate/generate-methode wordt
-  aangeroepen.
+  field masks). Tests bewaken dat die module nooit een delete/insert/invalidate/generate-methode
+  aanroept.
+- Schrijven met diezelfde scope (DIR-001.5) loopt uitsluitend via een aparte, customer-admin-gated
+  factory (`for_user_security_writes`) en de module `google_workspace_user_security_writes`: per
+  bevestiging precies één `tokens.delete` (één client-ID) of `asps.delete` (één code-ID),
+  `num_retries=0`, na reauthenticatie, preview met state-fingerprint, getypte bevestiging en een
+  herlezing onder een advisory lock op de gebruiker. Doelen met een beheerdersrol vereisen de rol
+  platform-admin; het gedelegeerde subject, de eigen account, het service-account, gasten,
+  gearchiveerde en verwijderde gebruikers zijn altijd beschermd. `verificationCodes.generate/
+  invalidate`, `users.signOut` en `twoStepVerification.turnOff` blijven buiten scope (statische
+  testbewaking). Audits bevatten alleen gebruikers-ID, operatie en het item-ID (client-ID of
+  code-ID, geen geheimen); nooit token- of wachtwoordmateriaal.
 - **Backup-verificatiecodes zijn geheimen.** WGASuite vraagt ze op met `fields=items(kind)`, zodat
   Google de codewaarden niet eens meestuurt, en telt alleen het aantal. Codewaarden worden nooit
   teruggegeven, gelogd, geaudit, opgeslagen of in de UI getoond; een test bewijst dit voor response,

@@ -157,7 +157,8 @@ unknown structured entries during changes and avoid exposing unrelated personal 
 | Require change at next login | **Not implemented** | User update of `changePasswordAtNextLogin`; `admin.directory.user` | Does not apply to third-party IdP sign-in; should be coupled to the password workflow, not a generic profile patch. |
 | Sign out sessions | **Not implemented; defer** | `users.signOut`; broad user scope | Different security result from password reset; deserves a separate impact/acceptance design. |
 | 2SV/token/ASP/backup-code overview | **Implemented read-only, mock-tested (DIR-001.4, 2026-12-20)** | `users.get` (`isEnrolledIn2Sv`/`isEnforcedIn2Sv`, read-only user scope) plus `tokens.list`, `asps.list`, `verificationCodes.list`; `admin.directory.user.security` (no read-only variant) | Per-section "scope missing"/unavailable states; backup codes are only counted, never returned/logged/audited. No live read yet. |
-| 2SV/token/security management | **Not implemented; defer** | `tokens.delete`, `asps.delete`, `verificationCodes.generate/invalidate`, `users.signOut`, `twoStepVerification.turnOff`; `admin.directory.user.security` | High-impact security administration is outside the minimum user release; each needs its own guarded write design. |
+| Revoke one connected app / delete one app password | **Implemented guarded, mock-tested (DIR-001.5, 2026-12-20)** | `tokens.delete(userKey, clientId)`, `asps.delete(userKey, codeId)`; `admin.directory.user.security` via the separate `for_user_security_writes` factory | One item per confirmation; reauthentication, fingerprinted preview, typed `REVOKE APP <clientId>` / `DELETE APP PASSWORD <codeId>`, one no-retry delete, read-only reconciliation. Admin targets need the platform administrator role. Revoking does not block the app. See `docs/DIR-0015_RECOVERY.md`. No live write yet. |
+| Other 2SV/security management | **Not implemented; defer** | `verificationCodes.generate/invalidate`, `users.signOut`, `twoStepVerification.turnOff`; `admin.directory.user.security` | High-impact security administration; each needs its own guarded write design. |
 
 Google's current official references confirm the methods above. `users.insert` requires
 `admin.directory.user`; the User resource includes password, next-login change, profile,
@@ -307,7 +308,8 @@ created until the owner reviews the proposed scope.
 - guest-user creation and guest lifecycle;
 - custom schema editing and schema administration;
 - archive/unarchive until licensing/data effects and desired release role are approved;
-- 2SV reset, OAuth-token revocation, forced sign-out and other security controls;
+- 2SV reset, backup-code generation/invalidation, forced sign-out and other security controls
+  (single-item OAuth-token revocation and app-password delete shipped in DIR-001.5);
 - profile photos, SSH/POSIX fields, IMs, websites, keywords and broad personal-profile editing;
 - super-admin promotion, delegated-role mutation or effective-permission calculation;
 - automatic group-derived administrator expansion;

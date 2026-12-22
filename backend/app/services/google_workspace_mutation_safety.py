@@ -677,6 +677,7 @@ def conflicting_user_mutation_exists(
     target_google_id: str,
     ignore_confirmation_id: UUID | None = None,
     own_model_recovering_stale: type[Any] | None = None,
+    include_user_security: bool = True,
 ) -> bool:
     """Check active cross-workflow claims after acquiring the shared target lock.
 
@@ -685,6 +686,8 @@ def conflicting_user_mutation_exists(
     ``own_model_recovering_stale`` lets a family without a resolver (user status, user OU move)
     skip only its *own* stale in-flight row (``confirmation_is_stale_in_flight``), which its
     preview then re-issues; it is not a release of the claim for any other workflow.
+    ``include_user_security=False`` is only for the DIR-001.5 user-security family itself, which
+    serializes its own items per (operation, item) instead of per user.
     """
 
     from app.models import (  # Imported lazily to keep the kernel dependency-light.
@@ -717,6 +720,20 @@ def conflicting_user_mutation_exists(
             # workflow still treats that row as an active claim until it is replaced.
             continue
         if confirmation_claim_is_active(confirmation.status, confirmation.expires_at):
+            return True
+    if include_user_security:
+        # DIR-001.5 keeps several rows per user (one per item); a write to Google that is still
+        # executing or has an unknown outcome blocks the other user write families.
+        from app.models import GoogleWorkspaceUserSecurityConfirmation
+
+        security = GoogleWorkspaceUserSecurityConfirmation
+        if db.scalars(
+            select(security.id).where(
+                security.organization_id == organization_id,
+                security.target_google_id == target_google_id,
+                security.status.in_(("executing", "unknown")),
+            )
+        ).first() is not None:
             return True
     return False
 
