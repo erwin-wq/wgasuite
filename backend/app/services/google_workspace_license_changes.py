@@ -32,12 +32,12 @@ import secrets
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
 from googleapiclient.errors import HttpError
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -58,23 +58,29 @@ from app.models import (
 )
 from app.services.google_workspace_licensing import (
     CATALOGUE_BY_PRODUCT_ID,
+    UNCHECKED_OUTCOME,
+    GoogleWorkspaceLicensing,
+    LicenseGetOutcome,
+    LicenseLookupBudget,
     LicenseProduct,
+    run_license_get_batches,
 )
 from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
-    aware_utc,
+    conclude_unresolved_confirmation,
     confirmation_is_expired,
     confirmation_token_digest,
     conflicting_user_mutation_exists,
     consume_confirmation,
+    finish_confirmation_execution,
     is_ambiguous_mutation_error,
     issue_confirmation,
+    reissue_confirmation,
     reject_pending_confirmation,
-    transition_confirmation_status,
 )
 from app.services.google_workspace_user_lifecycle import (
-    EXECUTION_LEASE,
     authorize_locally,
     canonical_digest,
     confirmation_is_unresolved,
@@ -450,10 +456,11 @@ class GoogleWorkspaceLicenseChangeService:
                 )
                 self.db.add(existing)
             else:
-                for key, value in values.items():
-                    setattr(existing, key, value)
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceLicenseChangeConfirmation, existing, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_USED
@@ -496,13 +503,17 @@ class GoogleWorkspaceLicenseChangeService:
         intent = self._intent(operation, product_id, sku_id, new_sku_id)
         self._require_acknowledged(impact_acknowledged)
         organization = authorize_locally(self.db, self.settings, actor, organization_id)
+        # Every transition of this request is bound to the attempt its token belongs to.
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self._pending_confirmation(
             actor, organization_id, confirmation_token, intent, impact_acknowledged
         )
         # Local bindings (tenant, connector id/revision, session, reauthentication grant) are
         # re-validated from the database before any Google client is constructed.
         connector = tenant_connector(self.db, organization_id)
-        self._validate_local_bindings(confirmation, organization, connector, session_binding)
+        self._validate_local_bindings(
+            confirmation, organization, connector, session_binding, digest
+        )
         expected_typed = self.typed_confirmation(
             intent.operation, confirmation.expected_primary_email
         )
@@ -524,30 +535,33 @@ class GoogleWorkspaceLicenseChangeService:
             or target.primary_email.casefold() != confirmation.expected_primary_email.casefold()
             or self._state_fingerprint(target, product, held) != confirmation.state_fingerprint
         ):
-            self._reject_pending(confirmation.id, "rejected")
+            self._reject_pending(confirmation.id, "rejected", digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_CHANGE_STATE_CHANGED)
         acquire_mutation_claim_lock(self.db, organization_id, f"user:{target.id}")
         # Repeat the local binding check under the claim lock, in the consuming transaction.
         self.db.refresh(connector)
-        self._validate_local_bindings(confirmation, organization, connector, session_binding)
+        self._validate_local_bindings(
+            confirmation, organization, connector, session_binding, digest
+        )
         if not consume_confirmation(
             self.db,
             GoogleWorkspaceLicenseChangeConfirmation,
             confirmation_id=confirmation.id,
-            token_digest=confirmation_token_digest(confirmation_token),
+            token_digest=digest,
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_USED
             )
+        confirmation_id = confirmation.id
         try:
             self._write(actor, organization_id, intent, target.primary_email)
         except GoogleWorkspaceError as error:
             if is_ambiguous_mutation_error(error) or isinstance(error, _UnverifiedWriteResponse):
-                self._finish_execution(confirmation.id, "unknown")
-                raise LicenseChangeAmbiguousError(error.code, confirmation.id) from None
-            self._finish_execution(confirmation.id, "failed")
+                self._finish_execution(confirmation_id, "unknown", digest)
+                raise LicenseChangeAmbiguousError(error.code, confirmation_id) from None
+            self._finish_execution(confirmation_id, "failed", digest)
             raise
-        self._finish_execution(confirmation.id, "succeeded")
+        self._finish_execution(confirmation_id, "succeeded", digest)
         return LicenseChangeResult(
             operation=intent.operation,
             target_google_id=target.id,
@@ -583,6 +597,8 @@ class GoogleWorkspaceLicenseChangeService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.LICENSE_CHANGE_RECONCILIATION_NOT_AVAILABLE
             )
+        # Bind the conclusion to the attempt this reconcile read and checked.
+        digest = confirmation.token_digest
         self._require_same_connector(confirmation, organization_id)
         previous = "unknown" if confirmation.status == "unknown" else "executing"
         attempts = 0
@@ -599,7 +615,7 @@ class GoogleWorkspaceLicenseChangeService:
                 raise
             if applied:
                 break
-        return self._conclude(confirmation, actor, applied, attempts, previous)
+        return self._conclude(confirmation, digest, actor, applied, attempts, previous)
 
     def resolve_unknown(
         self,
@@ -632,10 +648,11 @@ class GoogleWorkspaceLicenseChangeService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.LICENSE_CHANGE_RECONCILIATION_NOT_AVAILABLE
             )
+        digest = confirmation.token_digest
         self._require_same_connector(confirmation, organization_id)
         previous = "unknown" if confirmation.status == "unknown" else "executing"
         applied = self.observe(actor, organization_id, confirmation)
-        return self._conclude(confirmation, actor, applied, 1, previous)
+        return self._conclude(confirmation, digest, actor, applied, 1, previous)
 
     @staticmethod
     def typed_confirmation(operation: str, primary_email: str) -> str | None:
@@ -677,6 +694,7 @@ class GoogleWorkspaceLicenseChangeService:
     def _conclude(
         self,
         confirmation: GoogleWorkspaceLicenseChangeConfirmation,
+        token_digest: str,
         actor: User,
         applied: bool | None,
         attempts: int,
@@ -704,7 +722,13 @@ class GoogleWorkspaceLicenseChangeService:
             )
         # Conclusive, never a retry: the approved state visible closes the row as reconciled;
         # otherwise it closes as failed so the user is no longer blocked.
-        if not self._finalize(confirmation.id, "reconciled" if applied else "failed"):
+        if not conclude_unresolved_confirmation(
+            self.db,
+            GoogleWorkspaceLicenseChangeConfirmation,
+            confirmation.id,
+            "reconciled" if applied else "failed",
+            token_digest=token_digest,
+        ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.LICENSE_CHANGE_RECONCILIATION_NOT_AVAILABLE
             )
@@ -726,25 +750,6 @@ class GoogleWorkspaceLicenseChangeService:
             ),
             **base,
         )
-
-    def _finalize(self, confirmation_id: UUID, final_status: str) -> bool:
-        model = GoogleWorkspaceLicenseChangeConfirmation
-        cutoff = aware_utc(datetime.now(UTC)) - EXECUTION_LEASE
-        updated_id = self.db.execute(
-            update(model)
-            .where(
-                model.id == confirmation_id,
-                or_(
-                    model.status == "unknown",
-                    and_(model.status == "executing", model.consumed_at <= cutoff),
-                ),
-            )
-            .values(status=final_status)
-            .returning(model.id)
-            .execution_options(synchronize_session=False)
-        ).scalar_one_or_none()
-        self.db.commit()
-        return updated_id is not None
 
     def _require_same_connector(
         self, confirmation: GoogleWorkspaceLicenseChangeConfirmation, organization_id: UUID
@@ -870,7 +875,7 @@ class GoogleWorkspaceLicenseChangeService:
                 GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_USED
             )
         if confirmation_is_expired(confirmation.expires_at):
-            self._reject_pending(confirmation.id, "expired")
+            self._reject_pending(confirmation.id, "expired", confirmation_token_digest(token))
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.LICENSE_CHANGE_CONFIRMATION_EXPIRED
             )
@@ -882,6 +887,7 @@ class GoogleWorkspaceLicenseChangeService:
         organization: Organization,
         connector: ConnectorConfig,
         session_binding: str,
+        token_digest: str,
     ) -> None:
         grant_ok = True
         if confirmation.operation in DROPPING_OPERATIONS:
@@ -916,7 +922,7 @@ class GoogleWorkspaceLicenseChangeService:
             or not secrets.compare_digest(confirmation.session_binding_digest, session_binding)
             or not grant_ok
         ):
-            self._reject_pending(confirmation.id, "rejected")
+            self._reject_pending(confirmation.id, "rejected", token_digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_CHANGE_STATE_CHANGED)
 
     # Google reads ---------------------------------------------------------------------------
@@ -935,22 +941,46 @@ class GoogleWorkspaceLicenseChangeService:
     def _read_product_state(
         self, actor: User, organization_id: UUID, product: LicenseProduct, primary_email: str
     ) -> tuple[str, ...]:
-        """Return the catalogued SKUs of one product the user holds; fail closed when partial."""
+        """Return the catalogued SKUs of one product the user holds; fail closed when partial.
+
+        All catalogued SKUs of the product are read with the LIC-001.1 batch helper (one
+        License Manager batch round trip instead of one ``get`` per SKU) and classified
+        identically: 404 or a 400 on a later SKU is "not held"; a 400/403 on the first SKU means
+        the tenant lacks the product; a 403, rate limit, 5xx or timeout on a later SKU, a budget
+        or deadline overrun, or a missing batch item is incomplete evidence. Writes never proceed
+        on incomplete evidence: preview and execute refuse with ``license_state_incomplete``.
+        """
 
         client: Any | None = None
         held: list[str] = []
-        deadline = self.monotonic() + STATE_READ_MAX_SECONDS
+        outcomes: dict[tuple[int, int], LicenseGetOutcome] = {}
+        keys = [(0, index) for index in range(len(product.skus))]
+        budget = LicenseLookupBudget(
+            deadline=self.monotonic() + STATE_READ_MAX_SECONDS, remaining_requests=len(keys)
+        )
         try:
             client = self._read_client(actor, organization_id, STATE_READ_TIMEOUT_SECONDS)
-            for index, sku in enumerate(product.skus):
-                if self.monotonic() >= deadline:
-                    raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_STATE_INCOMPLETE)
-                if self._holds(
-                    client, product, sku.sku_id, primary_email, first_sku=index == 0
-                ):
-                    held.append(sku.sku_id)
+            run_license_get_batches(
+                client, (product,), keys, primary_email, budget, outcomes, monotonic=self.monotonic
+            )
+        except GoogleWorkspaceError as error:
+            raise _licensing_error(error) from None
+        except Exception as error:
+            raise _licensing_error(map_google_api_error(error)) from None
         finally:
             _close(client, organization_id)
+        if outcomes.get((0, 0), UNCHECKED_OUTCOME).state == "unavailable":
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_PRODUCT_NOT_AVAILABLE)
+        for key, sku in zip(keys, product.skus, strict=True):
+            outcome = outcomes.get(key, UNCHECKED_OUTCOME)
+            if outcome.state in {"unchecked", "unavailable"}:
+                # Never read missing evidence as "not held".
+                raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.LICENSE_STATE_INCOMPLETE)
+            if outcome.state == "assigned":
+                GoogleWorkspaceLicensing._verify_assignment(
+                    outcome.response, product, sku, primary_email
+                )
+                held.append(sku.sku_id)
         return tuple(sorted(held))
 
     def _holds(
@@ -1140,25 +1170,35 @@ class GoogleWorkspaceLicenseChangeService:
         )
 
     def _reject_pending(
-        self, confirmation_id: UUID, status: Literal["rejected", "expired"]
+        self,
+        confirmation_id: UUID,
+        status: Literal["rejected", "expired"],
+        token_digest: str,
     ) -> None:
-        # Compare-and-set from pending: a duplicate execute whose checks fail must never
-        # overwrite a confirmation another request already consumed (executing/unknown/...).
+        # Compare-and-set from this attempt's pending: a duplicate execute whose checks fail
+        # must never overwrite a confirmation another request already consumed or re-issued.
         reject_pending_confirmation(
-            self.db, GoogleWorkspaceLicenseChangeConfirmation, confirmation_id, status
-        )
-
-    def _finish_execution(
-        self, confirmation_id: UUID, status: Literal["unknown", "failed", "succeeded"]
-    ) -> None:
-        # Only the consuming request moves its own executing row; a stale-lease resolution
-        # that already concluded the row is not overwritten.
-        transition_confirmation_status(
             self.db,
             GoogleWorkspaceLicenseChangeConfirmation,
             confirmation_id,
-            expected=("executing",),
-            status=status,
+            status,
+            token_digest=token_digest,
+        )
+
+    def _finish_execution(
+        self,
+        confirmation_id: UUID,
+        status: Literal["unknown", "failed", "succeeded"],
+        token_digest: str,
+    ) -> None:
+        # Only the consuming request moves its own executing row; a stale-lease resolution
+        # that already concluded the row, or a later attempt, is not overwritten.
+        finish_confirmation_execution(
+            self.db,
+            GoogleWorkspaceLicenseChangeConfirmation,
+            confirmation_id,
+            status,
+            token_digest=token_digest,
         )
 
 

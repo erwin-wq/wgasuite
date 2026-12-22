@@ -274,6 +274,7 @@ class GoogleWorkspaceErrorCode(StrEnum):
     GOOGLE_ORGUNIT_DELETE_REJECTED = "google_orgunit_delete_rejected"
     GOOGLE_ORGUNIT_DELETE_IN_PROGRESS = "google_orgunit_delete_in_progress"
     GOOGLE_ORGUNIT_DELETE_UNRESOLVED = "google_orgunit_delete_unresolved"
+    GOOGLE_ORGUNIT_DELETE_PENDING = "google_orgunit_delete_pending"
     GOOGLE_ORGUNIT_DELETE_STATE_CHANGED = "google_orgunit_delete_state_changed"
     GOOGLE_ORGUNIT_DELETE_CONFIRMATION_INVALID = "google_orgunit_delete_confirmation_invalid"
     GOOGLE_ORGUNIT_DELETE_CONFIRMATION_EXPIRED = "google_orgunit_delete_confirmation_expired"
@@ -1014,6 +1015,11 @@ SAFE_ERROR_MESSAGES = {
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_IN_PROGRESS: (
         "Another organizational-unit change that involves this organizational unit is pending "
         "or unresolved. Finish or let it expire before deleting."
+    ),
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING: (
+        "A delete of this organizational unit is pending or has an unresolved outcome. Nothing "
+        "was sent to Google. Finish, reconcile or let the delete expire before adding users or "
+        "units to it or changing it."
     ),
     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_UNRESOLVED: (
         "An earlier delete of this organizational unit has an unresolved outcome. Reconcile or "

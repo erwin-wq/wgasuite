@@ -35,9 +35,10 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     bound_connector_is_current,
-    confirmation_blocks_new_preview,
+    confirmation_blocks_preview_without_resolver,
     confirmation_is_expired,
     confirmation_token_digest,
     conflicting_user_mutation_exists,
@@ -46,6 +47,10 @@ from app.services.google_workspace_mutation_safety import (
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
+    orgunit_claim,
+    orgunit_delete_is_active,
+    reissue_confirmation,
+    reject_pending_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_orgunit_occupancy import (
@@ -243,9 +248,19 @@ class GoogleWorkspaceUserOrgUnitService:
             self.db,
             organization_id=organization_id,
             target_google_id=target.id,
+            own_model_recovering_stale=GoogleWorkspaceUserOrgUnitConfirmation,
         ):
             raise UserOrgUnitTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CONFIRMATION_USED, target.id
+            )
+        # Cross-workflow OU claim (lock order: user < orgunit): no move into an OU whose delete
+        # is pending or unresolved.
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(destination.id))
+        if orgunit_delete_is_active(
+            self.db, organization_id=organization_id, org_unit_id=destination.id
+        ):
+            raise UserOrgUnitTargetError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING, target.id
             )
         source_path = self._required_path(target)
         if source_path == destination.path:
@@ -258,8 +273,8 @@ class GoogleWorkspaceUserOrgUnitService:
             GoogleWorkspaceUserOrgUnitConfirmation.target_google_id == target.id,
         )
         confirmation = self.db.scalar(statement)
-        if confirmation is not None and confirmation_blocks_new_preview(
-            confirmation.status, confirmation.expires_at
+        if confirmation is not None and confirmation_blocks_preview_without_resolver(
+            confirmation.status, confirmation.expires_at, confirmation.consumed_at
         ):
             raise UserOrgUnitTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CONFIRMATION_USED, target.id
@@ -280,17 +295,22 @@ class GoogleWorkspaceUserOrgUnitService:
             "expires_at": grant.expires_at,
             "consumed_at": None,
         }
-        if confirmation is None:
-            confirmation = GoogleWorkspaceUserOrgUnitConfirmation(
-                organization_id=organization_id, target_google_id=target.id, **values
-            )
-            self.db.add(confirmation)
-        else:
-            for key, value in values.items():
-                setattr(confirmation, key, value)
         try:
+            if confirmation is None:
+                confirmation = GoogleWorkspaceUserOrgUnitConfirmation(
+                    organization_id=organization_id, target_google_id=target.id, **values
+                )
+                self.db.add(confirmation)
+            else:
+                reissue_confirmation(
+                    self.db,
+                    GoogleWorkspaceUserOrgUnitConfirmation,
+                    confirmation,
+                    values,
+                    recover_stale_in_flight=True,
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise UserOrgUnitTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CONFIRMATION_USED, target.id
@@ -364,7 +384,11 @@ class GoogleWorkspaceUserOrgUnitService:
             )
         if confirmation_is_expired(confirmation.expires_at):
             set_confirmation_status(
-                self.db, GoogleWorkspaceUserOrgUnitConfirmation, confirmation.id, "expired"
+                self.db,
+                GoogleWorkspaceUserOrgUnitConfirmation,
+                confirmation.id,
+                "expired",
+                token_digest=digest,
             )
             raise UserOrgUnitTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_CONFIRMATION_EXPIRED,
@@ -372,7 +396,7 @@ class GoogleWorkspaceUserOrgUnitService:
             )
         # Connector id/revision and bearer-session bindings are re-validated from the database
         # before any Google client is constructed; legacy unbound rows are refused here.
-        self._require_local_bindings(confirmation, organization_id, session_binding)
+        self._require_local_bindings(confirmation, organization_id, session_binding, digest)
         try:
             organization, connector, target, destination = self._resolve(
                 actor,
@@ -382,7 +406,11 @@ class GoogleWorkspaceUserOrgUnitService:
             )
         except GoogleWorkspaceError:
             set_confirmation_status(
-                self.db, GoogleWorkspaceUserOrgUnitConfirmation, confirmation.id, "rejected"
+                self.db,
+                GoogleWorkspaceUserOrgUnitConfirmation,
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
             )
             raise
         if (
@@ -403,10 +431,32 @@ class GoogleWorkspaceUserOrgUnitService:
             or destination.path != confirmation.destination_path
         ):
             set_confirmation_status(
-                self.db, GoogleWorkspaceUserOrgUnitConfirmation, confirmation.id, "rejected"
+                self.db,
+                GoogleWorkspaceUserOrgUnitConfirmation,
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
             )
             raise UserOrgUnitTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_STATE_CHANGED,
+                confirmation.target_google_id,
+            )
+        # Re-check the destination OU claim in the consuming transaction (lock order: user <
+        # orgunit), so an OU delete cannot be previewed or executed in between.
+        acquire_mutation_claim_lock(self.db, organization_id, f"user:{target.id}")
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(destination.id))
+        if orgunit_delete_is_active(
+            self.db, organization_id=organization_id, org_unit_id=destination.id
+        ):
+            reject_pending_confirmation(
+                self.db,
+                GoogleWorkspaceUserOrgUnitConfirmation,
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
+            )
+            raise UserOrgUnitTargetError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING,
                 confirmation.target_google_id,
             )
         if not consume_confirmation(
@@ -424,7 +474,11 @@ class GoogleWorkspaceUserOrgUnitService:
         except GoogleWorkspaceError as error:
             status = "unknown" if is_ambiguous_mutation_error(error) else "failed"
             set_confirmation_status(
-                self.db, GoogleWorkspaceUserOrgUnitConfirmation, confirmation.id, status
+                self.db,
+                GoogleWorkspaceUserOrgUnitConfirmation,
+                confirmation.id,
+                status,
+                token_digest=digest,
             )
             if status == "unknown":
                 raise UserOrgUnitMutationAmbiguousError(
@@ -445,13 +499,21 @@ class GoogleWorkspaceUserOrgUnitService:
             or self._required_path(updated) != destination.path
         ):
             set_confirmation_status(
-                self.db, GoogleWorkspaceUserOrgUnitConfirmation, confirmation.id, "unknown"
+                self.db,
+                GoogleWorkspaceUserOrgUnitConfirmation,
+                confirmation.id,
+                "unknown",
+                token_digest=digest,
             )
             raise UserOrgUnitMutationAmbiguousError(
                 GoogleWorkspaceErrorCode.GOOGLE_API_ERROR, confirmation.id, target.id
             )
         set_confirmation_status(
-            self.db, GoogleWorkspaceUserOrgUnitConfirmation, confirmation.id, "succeeded"
+            self.db,
+            GoogleWorkspaceUserOrgUnitConfirmation,
+            confirmation.id,
+            "succeeded",
+            token_digest=digest,
         )
         return UserOrgUnitMoveResult(
             target_google_id=target.id,
@@ -467,6 +529,7 @@ class GoogleWorkspaceUserOrgUnitService:
         confirmation: GoogleWorkspaceUserOrgUnitConfirmation,
         organization_id: UUID,
         session_binding: str,
+        digest: str,
     ) -> None:
         connector = self.db.scalar(
             select(ConnectorConfig).where(
@@ -483,7 +546,11 @@ class GoogleWorkspaceUserOrgUnitService:
             session_binding=session_binding,
         ):
             set_confirmation_status(
-                self.db, GoogleWorkspaceUserOrgUnitConfirmation, confirmation.id, "rejected"
+                self.db,
+                GoogleWorkspaceUserOrgUnitConfirmation,
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
             )
             raise UserOrgUnitTargetError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_STATE_CHANGED,
@@ -698,10 +765,10 @@ class GoogleWorkspaceUserOrgUnitReconciliationService:
     def reconcile_move(
         self, *, actor: User, organization_id: UUID, confirmation_token: str
     ) -> UserOrgUnitMoveReconciliationResult:
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
             select(GoogleWorkspaceUserOrgUnitConfirmation).where(
-                GoogleWorkspaceUserOrgUnitConfirmation.token_digest
-                == confirmation_token_digest(confirmation_token),
+                GoogleWorkspaceUserOrgUnitConfirmation.token_digest == digest,
                 GoogleWorkspaceUserOrgUnitConfirmation.organization_id == organization_id,
                 GoogleWorkspaceUserOrgUnitConfirmation.actor_user_id == actor.id,
             )
@@ -784,10 +851,14 @@ class GoogleWorkspaceUserOrgUnitReconciliationService:
             observed = self.service._required_path(current)
             if observed == confirmation.destination_path:
                 if not mark_confirmation_reconciled(
-                    self.db, GoogleWorkspaceUserOrgUnitConfirmation, confirmation.id
+                    self.db,
+                    GoogleWorkspaceUserOrgUnitConfirmation,
+                    confirmation.id,
+                    token_digest=digest,
                 ):
                     self.db.refresh(confirmation)
-                    if confirmation.status != "reconciled":
+                    # Only a concurrent reconcile of this same attempt counts as concluded.
+                    if confirmation.status != "reconciled" or confirmation.token_digest != digest:
                         raise UserOrgUnitReconciliationError(
                             GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_RECONCILIATION_NOT_AVAILABLE,
                             confirmation.id,

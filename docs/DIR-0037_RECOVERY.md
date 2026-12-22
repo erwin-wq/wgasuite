@@ -74,7 +74,9 @@ non-empty OU remains the second line of defence and maps to `google_orgunit_dele
   connector ID + revision, bearer session, grant, OU identity and a state fingerprint that includes
   the emptiness evidence.
 - Pending/executing/unknown sibling writes that touch the OU (user OU move into it, OU creation
-  under it, description change on it) block with `google_orgunit_delete_in_progress`.
+  under it, description change on it, user creation into it) block with
+  `google_orgunit_delete_in_progress`; conversely those workflows refuse with
+  `google_orgunit_delete_pending` while this delete is active (shared `orgunit:<id>` claim).
 - Execute: typed `DELETE OU <path>` → local bindings before any Google client → fresh identity and
   emptiness evidence → fingerprint compare → lock + atomic consume → exactly one
   `orgunits.delete(customerId, orgUnitPath=<id>)` with `num_retries=0`.
@@ -120,10 +122,23 @@ Mock-tested only. Before marking the capability verified:
 2. **mandatory positive control**: put one ChromeOS device in a synthetic test OU and confirm the
    check reports `not_empty` with a count > 0. This proves Google accepts the `id:<id>` filter; a
    zero here means the filter matched nothing and the capability must not be marked verified;
-3. delete one empty synthetic test OU and verify its absence independently in the Admin console.
+3. delete one empty synthetic test OU and verify its absence independently in the Admin console;
+4. cross-workflow claim (2026-12-20 hardening, local only): preview the delete of an empty
+   synthetic test OU, then preview a user OU move into it, an OU create under it, a description
+   change on it and a user creation into it; each must return `google_orgunit_delete_pending`
+   and no Google write may appear in the Admin console audit log. Let the delete preview expire
+   and confirm the same previews succeed again.
 
 ## Follow-ups (out of scope)
 
-- Cross-workflow OU lock: the delete checks pending/executing/unknown sibling OU writes at preview
-  and execute, but the other OU write families (user OU move, OU create, description) do not yet
-  check for a pending OU delete. A shared per-OU claim across families would close that window.
+- ~~Cross-workflow OU lock~~ — **done 2026-12-20 (hardening).** Every workflow that can put
+  something into an OU or change it (user OU move → destination, OU create → parent, OU
+  description → target, standard-user creation and user restore → target OU) takes the same
+  `orgunit:<id>` advisory claim as the delete (`orgunit_claim()`, ID normalized without `id:`)
+  and refuses with `google_orgunit_delete_pending` (409) while a delete of that OU is pending
+  (unexpired), executing or unknown. Previews refuse before persisting; executions re-check
+  under the claim in the consuming transaction and reject their own pending confirmation with no
+  Google write. In the other direction the delete now also counts a pending/unresolved user
+  creation into the OU. User restores bind the OU only in an intent digest, so the delete does
+  not see them; the restore side refuses instead and Google refuses to delete a non-empty OU.
+  Lock order: see `MUTATION_SAFETY.md`.

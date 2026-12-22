@@ -31,7 +31,10 @@ from app.models import (
     AuditEvent,
     ConnectorConfig,
     CustomerMembership,
+    GoogleWorkspaceOrgUnitCreationConfirmation,
     GoogleWorkspaceOrgUnitDeleteConfirmation,
+    GoogleWorkspaceOrgUnitDescriptionConfirmation,
+    GoogleWorkspaceUserCreationConfirmation,
     GoogleWorkspaceUserOrgUnitConfirmation,
     WorkspaceTenantReauthenticationGrant,
 )
@@ -41,7 +44,11 @@ from app.services.google_workspace_admin_roles import (
 )
 from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
+    conclude_unresolved_confirmation,
+    confirmation_token_digest,
+    finish_confirmation_execution,
     issue_confirmation,
+    reject_pending_confirmation,
 )
 from app.services.google_workspace_orgunit_delete import (
     TYPED_ACKNOWLEDGEMENT,
@@ -910,6 +917,107 @@ def test_active_ou_write_into_the_target_blocks_the_delete(db_session: Session) 
     preview(setup)
 
 
+def _in_flight_ou_write(setup: Setup, kind: str, status: str, *, aged: bool) -> Any:
+    """An executing/unknown OU write into the delete target, fresh or past its recovery age."""
+
+    now = datetime.now(UTC)
+    # unknown recovers once its 5-minute window expired; executing once past the lease.
+    expires_at = now - timedelta(seconds=1) if aged else now + timedelta(minutes=5)
+    consumed_at = (
+        now - EXECUTION_LEASE - timedelta(seconds=1) if aged else now - timedelta(seconds=5)
+    )
+    common: dict[str, Any] = {
+        "organization_id": setup.organization.id,
+        "customer_id": setup.organization.customer_id,
+        "connector_config_id": setup.connector.id,
+        "actor_user_id": setup.actor.id,
+        "google_customer_id": CUSTOMER,
+        "token_digest": uuid4().hex + uuid4().hex,
+        "status": status,
+        "expires_at": expires_at,
+        "consumed_at": consumed_at,
+    }
+    if kind == "move":
+        return GoogleWorkspaceUserOrgUnitConfirmation(
+            target_google_id="100000000000000000005",
+            target_primary_email="synthetic.user@example.com",
+            expected_source_path="/",
+            destination_org_unit_id=TARGET.id,
+            destination_path=TARGET.path,
+            **common,
+        )
+    if kind == "create":
+        return GoogleWorkspaceOrgUnitCreationConfirmation(
+            parent_org_unit_id=TARGET.id,
+            parent_path=TARGET.path,
+            requested_name="Synthetic child",
+            expected_path=f"{TARGET.path}/Synthetic child",
+            expected_path_key=f"{TARGET.path}/synthetic child".casefold(),
+            **common,
+        )
+    return GoogleWorkspaceOrgUnitDescriptionConfirmation(
+        target_org_unit_id=TARGET.id,
+        target_name=TARGET.name,
+        target_path=TARGET.path,
+        requested_description="Synthetic description",
+        **common,
+    )
+
+
+@pytest.mark.parametrize("kind", ["move", "create", "description"])
+@pytest.mark.parametrize("status", ["unknown", "executing"])
+def test_fresh_in_flight_ou_write_blocks_the_delete_but_an_aged_one_does_not(
+    db_session: Session, kind: str, status: str
+) -> None:
+    setup = setup_service(db_session)
+    fresh = _in_flight_ou_write(setup, kind, status, aged=False)
+    db_session.add(fresh)
+    db_session.commit()
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        preview(setup)
+    assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_IN_PROGRESS
+
+    # The owning family recovers such a row by a new preview once it is stale in flight, so
+    # the delete must agree and no longer treat it as active forever.
+    aged = _in_flight_ou_write(setup, kind, status, aged=True)
+    fresh.expires_at = aged.expires_at
+    fresh.consumed_at = aged.consumed_at
+    db_session.commit()
+    assert preview(setup).org_unit_id == TARGET.id
+
+
+@pytest.mark.parametrize("status", ["unknown", "executing"])
+def test_user_creation_in_flight_row_stays_strict_for_the_delete(
+    db_session: Session, status: str
+) -> None:
+    setup = setup_service(db_session)
+    now = datetime.now(UTC)
+    creation = GoogleWorkspaceUserCreationConfirmation(
+        organization_id=setup.organization.id,
+        customer_id=setup.organization.customer_id,
+        connector_config_id=setup.connector.id,
+        connector_config_revision=setup.connector.connection_config_revision,
+        actor_user_id=setup.actor.id,
+        google_customer_id=CUSTOMER,
+        target_primary_email="synthetic.new@example.com",
+        target_email_key="synthetic.new@example.com",
+        given_name="Synthetic",
+        family_name="User",
+        domain_name="example.com",
+        org_unit_id=TARGET.id,
+        org_unit_path=TARGET.path,
+        token_digest=uuid4().hex + uuid4().hex,
+        status=status,
+        expires_at=now - timedelta(seconds=1),
+        consumed_at=now - EXECUTION_LEASE - timedelta(seconds=1),
+    )
+    db_session.add(creation)
+    db_session.commit()
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        preview(setup)
+    assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_IN_PROGRESS
+
+
 # --- reconciliation ------------------------------------------------------------------------
 
 
@@ -1398,3 +1506,120 @@ def _reconcile_or_resolve(setup: Setup, path: str, result: OrgUnitDeletePreview)
         correlation_id=confirmation(setup.service.db).id,
         typed_acknowledgement=TYPED_ACKNOWLEDGEMENT,
     )
+
+
+# --- attempt binding ------------------------------------------------------------------------
+
+
+def test_late_outcome_reconcile_and_reject_of_an_earlier_attempt_never_close_a_later_one(
+    db_session: Session,
+) -> None:
+    """The row is reused per OU; every transition is bound to its own attempt's digest."""
+
+    setup = setup_service(db_session)
+    first = _unknown(setup)
+    first_digest = confirmation_token_digest(first.confirmation_token)
+    row = confirmation(db_session)
+    row_id = row.id
+    # Attempt 1 is concluded (Google still shows the OU), then attempt 2 re-issues the row
+    # and consumes it.
+    setup.service.reconcile(
+        actor=setup.actor,
+        organization_id=setup.organization.id,
+        confirmation_token=first.confirmation_token,
+    )
+    assert confirmation(db_session).status == "failed"
+    second = preview(setup)
+    second_digest = confirmation_token_digest(second.confirmation_token)
+    db_session.expire_all()
+    assert confirmation(db_session).token_digest == second_digest
+
+    # Stale rejection of attempt 1 against the pending attempt 2.
+    assert not reject_pending_confirmation(
+        db_session,
+        GoogleWorkspaceOrgUnitDeleteConfirmation,
+        row_id,
+        "rejected",
+        token_digest=first_digest,
+    )
+    db_session.expire_all()
+    assert confirmation(db_session).status == "pending"
+
+    row = confirmation(db_session)
+    row.status = "executing"
+    row.consumed_at = datetime.now(UTC) - EXECUTION_LEASE - timedelta(seconds=1)
+    db_session.commit()
+    # Late post-write outcome of attempt 1.
+    assert not finish_confirmation_execution(
+        db_session,
+        GoogleWorkspaceOrgUnitDeleteConfirmation,
+        row_id,
+        "succeeded",
+        token_digest=first_digest,
+    )
+    # Late reconcile of attempt 1 (by its token) is refused, not reported as concluded.
+    with pytest.raises(GoogleWorkspaceError) as refused:
+        setup.service.reconcile(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            confirmation_token=first.confirmation_token,
+        )
+    assert (
+        refused.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE
+    )
+    assert not conclude_unresolved_confirmation(
+        db_session,
+        GoogleWorkspaceOrgUnitDeleteConfirmation,
+        row_id,
+        "failed",
+        token_digest=first_digest,
+    )
+    db_session.expire_all()
+    current = confirmation(db_session)
+    assert (current.status, current.token_digest) == ("executing", second_digest)
+    # The later attempt's own conclusion still applies.
+    assert conclude_unresolved_confirmation(
+        db_session,
+        GoogleWorkspaceOrgUnitDeleteConfirmation,
+        row_id,
+        "failed",
+        token_digest=second_digest,
+    )
+
+
+def test_resolve_unknown_reports_nothing_when_a_later_attempt_reissued_the_row(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A resolver binds to the attempt it read; a re-issue in between makes it a no-op."""
+
+    setup = setup_service(db_session)
+    _unknown(setup)
+    row = confirmation(db_session)
+    service = setup.service
+    original_observe = service.observe_absent
+
+    def reissue_while_observing(*args: Any, **kwargs: Any) -> bool:
+        absent = original_observe(*args, **kwargs)
+        # Another request concluded attempt 1 and a new preview re-issued the row.
+        db_session.execute(
+            update(GoogleWorkspaceOrgUnitDeleteConfirmation)
+            .where(GoogleWorkspaceOrgUnitDeleteConfirmation.id == row.id)
+            .values(status="unknown", token_digest=uuid4().hex + uuid4().hex)
+        )
+        return absent
+
+    monkeypatch.setattr(service, "observe_absent", reissue_while_observing)
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        service.resolve_unknown(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            correlation_id=row.id,
+            typed_acknowledgement=TYPED_ACKNOWLEDGEMENT,
+        )
+    assert (
+        raised.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE
+    )
+    db_session.expire_all()
+    assert confirmation(db_session).status == "unknown"

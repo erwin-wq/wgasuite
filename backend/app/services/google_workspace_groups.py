@@ -5,7 +5,7 @@ import logging
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -34,15 +34,18 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     aware_utc,
-    confirmation_blocks_new_preview,
+    confirmation_blocks_preview_without_resolver,
     confirmation_is_expired,
+    confirmation_is_stale_in_flight,
     confirmation_token_digest,
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
+    reissue_confirmation,
     reject_pending_confirmation,
     set_confirmation_status,
 )
@@ -170,24 +173,30 @@ def group_member_mutation_in_flight(
 ) -> bool:
     """Report whether another operation on the same direct membership awaits an outcome.
 
-    Uses the same five-minute window as ``confirmation_blocks_new_preview`` so an unresolved
-    outcome never blocks the membership indefinitely.
+    Uses the same rule as the membership preview gate
+    (``confirmation_blocks_preview_without_resolver``): a fresh ``executing``/``unknown`` row
+    blocks, an aged one (``unknown`` past its window, ``executing`` past the execution lease)
+    does not, so an unresolved outcome never blocks the membership indefinitely.
     """
 
-    return (
-        db.scalar(
-            select(GoogleWorkspaceGroupMembershipConfirmation.id).where(
-                GoogleWorkspaceGroupMembershipConfirmation.organization_id == organization_id,
-                GoogleWorkspaceGroupMembershipConfirmation.group_google_id == group_google_id,
-                GoogleWorkspaceGroupMembershipConfirmation.member_google_id == member_google_id,
-                GoogleWorkspaceGroupMembershipConfirmation.operation != exclude_operation,
-                GoogleWorkspaceGroupMembershipConfirmation.status.in_(
-                    IN_FLIGHT_CONFIRMATION_STATUSES
-                ),
-                GoogleWorkspaceGroupMembershipConfirmation.expires_at > datetime.now(UTC),
-            )
+    rows = db.execute(
+        select(
+            GoogleWorkspaceGroupMembershipConfirmation.status,
+            GoogleWorkspaceGroupMembershipConfirmation.expires_at,
+            GoogleWorkspaceGroupMembershipConfirmation.consumed_at,
+        ).where(
+            GoogleWorkspaceGroupMembershipConfirmation.organization_id == organization_id,
+            GoogleWorkspaceGroupMembershipConfirmation.group_google_id == group_google_id,
+            GoogleWorkspaceGroupMembershipConfirmation.member_google_id == member_google_id,
+            GoogleWorkspaceGroupMembershipConfirmation.operation != exclude_operation,
+            GoogleWorkspaceGroupMembershipConfirmation.status.in_(
+                IN_FLIGHT_CONFIRMATION_STATUSES
+            ),
         )
-        is not None
+    ).all()
+    return any(
+        not confirmation_is_stale_in_flight(status, expires_at, consumed_at)
+        for status, expires_at, consumed_at in rows
     )
 
 
@@ -333,9 +342,15 @@ class GoogleWorkspaceGroupsService:
             )
             self.db.add(confirmation)
         else:
-            self._rebind_confirmation(
-                confirmation, actor, group, member, grant, binding, session_binding
-            )
+            try:
+                self._rebind_confirmation(
+                    confirmation, actor, group, member, grant, binding, session_binding
+                )
+            except ConfirmationReissueConflict:
+                self.db.rollback()
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED
+                ) from None
         try:
             self.db.commit()
         except IntegrityError:
@@ -345,10 +360,16 @@ class GoogleWorkspaceGroupsService:
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED
                 ) from None
-            self._rebind_confirmation(
-                confirmation, actor, group, member, grant, binding, session_binding
-            )
-            self.db.commit()
+            try:
+                self._rebind_confirmation(
+                    confirmation, actor, group, member, grant, binding, session_binding
+                )
+                self.db.commit()
+            except ConfirmationReissueConflict:
+                self.db.rollback()
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED
+                ) from None
         existing_role: Literal["MEMBER", "MANAGER", "OWNER"] = "MEMBER"
         if existing is not None and existing.role in {"MEMBER", "MANAGER", "OWNER"}:
             existing_role = existing.role
@@ -391,12 +412,16 @@ class GoogleWorkspaceGroupsService:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED)
         if confirmation_is_expired(confirmation.expires_at):
             reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "expired"
+                self.db,
+                type(confirmation),
+                confirmation.id,
+                "expired",
+                token_digest=digest,
             )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_EXPIRED)
         # Local bindings first: no Google request (read or write) for an approval issued under
         # another connector configuration or bearer session, or for a legacy unbound row.
-        self._validate_local_binding(confirmation, organization_id, session_binding)
+        self._validate_local_binding(confirmation, organization_id, session_binding, digest)
         group, member = self._resolve_change_identities(
             actor,
             organization_id,
@@ -412,14 +437,22 @@ class GoogleWorkspaceGroupsService:
             or member.primary_email.casefold() != confirmation.member_primary_email.casefold()
         ):
             reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "rejected"
+                self.db,
+                type(confirmation),
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
             )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID)
         current = self._all_direct_members(actor, organization_id, group)
         existing = self._find_member(current, member.id, member.primary_email)
         if operation == "add" and existing is not None:
             reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "rejected"
+                self.db,
+                type(confirmation),
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
             )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_MEMBER_ALREADY_EXISTS)
         if operation == "remove":
@@ -427,7 +460,11 @@ class GoogleWorkspaceGroupsService:
                 self._validate_removal(existing)
             except GoogleWorkspaceError:
                 reject_pending_confirmation(
-                    self.db, type(confirmation), confirmation.id, "rejected"
+                    self.db,
+                    type(confirmation),
+                    confirmation.id,
+                    "rejected",
+                    token_digest=digest,
                 )
                 raise
         # Re-check, under the membership lock and in the transaction that consumes the
@@ -443,12 +480,16 @@ class GoogleWorkspaceGroupsService:
             exclude_operation=operation,
         ):
             reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "rejected"
+                self.db,
+                type(confirmation),
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
             )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_USED)
         # Fresh re-read in the consuming transaction: a reconfiguration committed while the
         # Directory reads above were running must still invalidate the approval.
-        self._validate_local_binding(confirmation, organization_id, session_binding)
+        self._validate_local_binding(confirmation, organization_id, session_binding, digest)
         if not consume_confirmation(
             self.db,
             GoogleWorkspaceGroupMembershipConfirmation,
@@ -460,18 +501,18 @@ class GoogleWorkspaceGroupsService:
             self._execute_google_change(actor, organization_id, operation, group, member)
         except GoogleWorkspaceError as error:
             if is_ambiguous_mutation_error(error):
-                self._set_confirmation_status(confirmation.id, "unknown")
+                self._set_confirmation_status(confirmation.id, "unknown", digest)
                 raise GroupMembershipMutationAmbiguousError(error.code, confirmation.id) from None
-            self._set_confirmation_status(confirmation.id, "failed")
+            self._set_confirmation_status(confirmation.id, "failed", digest)
             raise
         except Exception as error:
             mapped = self._map_group_error(error, operation=operation)
             if is_ambiguous_mutation_error(mapped):
-                self._set_confirmation_status(confirmation.id, "unknown")
+                self._set_confirmation_status(confirmation.id, "unknown", digest)
                 raise GroupMembershipMutationAmbiguousError(mapped.code, confirmation.id) from None
-            self._set_confirmation_status(confirmation.id, "failed")
+            self._set_confirmation_status(confirmation.id, "failed", digest)
             raise mapped from None
-        self._set_confirmation_status(confirmation.id, "succeeded")
+        self._set_confirmation_status(confirmation.id, "succeeded", digest)
         outcome: Literal["added", "removed"] = "added" if operation == "add" else "removed"
         return GroupMembershipMutationResult(
             operation=operation,
@@ -531,21 +572,30 @@ class GoogleWorkspaceGroupsService:
         binding: _LocalBinding,
         session_binding: str,
     ) -> None:
-        confirmation.actor_user_id = actor.id
-        confirmation.group_primary_email = group.primary_email
-        confirmation.member_primary_email = member.primary_email
-        confirmation.token_digest = grant.token_digest
-        confirmation.status = "pending"
-        confirmation.expires_at = grant.expires_at
-        confirmation.consumed_at = None
-        for key, value in self._binding_values(binding, member, session_binding).items():
-            setattr(confirmation, key, value)
+        # Conditional: never resets a row consumed since this preview read it.
+        reissue_confirmation(
+            self.db,
+            GoogleWorkspaceGroupMembershipConfirmation,
+            confirmation,
+            {
+                "actor_user_id": actor.id,
+                "group_primary_email": group.primary_email,
+                "member_primary_email": member.primary_email,
+                "token_digest": grant.token_digest,
+                "status": "pending",
+                "expires_at": grant.expires_at,
+                "consumed_at": None,
+                **self._binding_values(binding, member, session_binding),
+            },
+            recover_stale_in_flight=True,
+        )
 
     def _validate_local_binding(
         self,
         confirmation: GoogleWorkspaceGroupMembershipConfirmation,
         organization_id: UUID,
         session_binding: str,
+        digest: str,
     ) -> None:
         """Reject an add/remove approval whose connector, tenant or session binding differs.
 
@@ -570,7 +620,11 @@ class GoogleWorkspaceGroupsService:
             or not hmac.compare_digest(bound_session, session_binding)
         ):
             reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "rejected"
+                self.db,
+                type(confirmation),
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
             )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GROUP_CONFIRMATION_INVALID)
 
@@ -939,16 +993,21 @@ class GoogleWorkspaceGroupsService:
     def _confirmation_blocks_new_preview(
         confirmation: GoogleWorkspaceGroupMembershipConfirmation,
     ) -> bool:
-        return confirmation_blocks_new_preview(
-            confirmation.status, confirmation.expires_at
+        # No resolver exists for this family: an aged in-flight row is recoverable by a new
+        # preview, a fresh one blocks (same rule as reissue_confirmation's opt-in).
+        return confirmation_blocks_preview_without_resolver(
+            confirmation.status, confirmation.expires_at, confirmation.consumed_at
         )
 
-    def _set_confirmation_status(self, confirmation_id: UUID, status: str) -> None:
+    def _set_confirmation_status(self, confirmation_id: UUID, status: str, digest: str) -> None:
+        # Post-write outcome of this attempt only; a stale outcome is a logged no-op and the
+        # caller still reports what Google answered to its own request.
         set_confirmation_status(
             self.db,
             GoogleWorkspaceGroupMembershipConfirmation,
             confirmation_id,
             status,  # type: ignore[arg-type]
+            token_digest=digest,
         )
 
     @staticmethod
@@ -1019,10 +1078,10 @@ class GoogleWorkspaceGroupReconciliationService:
         operation: GroupMembershipOperation,
         confirmation_token: str,
     ) -> GroupMembershipReconciliationResult:
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
             select(GoogleWorkspaceGroupMembershipConfirmation).where(
-                GoogleWorkspaceGroupMembershipConfirmation.token_digest
-                == confirmation_token_digest(confirmation_token),
+                GoogleWorkspaceGroupMembershipConfirmation.token_digest == digest,
                 GoogleWorkspaceGroupMembershipConfirmation.organization_id == organization_id,
                 GoogleWorkspaceGroupMembershipConfirmation.operation == operation,
                 GoogleWorkspaceGroupMembershipConfirmation.actor_user_id == actor.id,
@@ -1115,9 +1174,11 @@ class GoogleWorkspaceGroupReconciliationService:
                     self.db,
                     GoogleWorkspaceGroupMembershipConfirmation,
                     confirmation.id,
+                    token_digest=digest,
                 ):
                     self.db.refresh(confirmation)
-                    if confirmation.status != "reconciled":
+                    # Only a concurrent reconcile of this same attempt counts as concluded.
+                    if confirmation.status != "reconciled" or confirmation.token_digest != digest:
                         raise GroupMembershipReconciliationError(
                             GoogleWorkspaceErrorCode.GROUP_RECONCILIATION_NOT_AVAILABLE,
                             confirmation.id,

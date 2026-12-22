@@ -43,12 +43,12 @@ import logging
 import secrets
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
 from googleapiclient.errors import HttpError
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -68,6 +68,7 @@ from app.models import (
     GoogleWorkspaceOrgUnitCreationConfirmation,
     GoogleWorkspaceOrgUnitDeleteConfirmation,
     GoogleWorkspaceOrgUnitDescriptionConfirmation,
+    GoogleWorkspaceUserCreationConfirmation,
     GoogleWorkspaceUserOrgUnitConfirmation,
     Organization,
     User,
@@ -79,16 +80,20 @@ from app.services.google_workspace_admin_roles import (
 )
 from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
-    aware_utc,
+    conclude_unresolved_confirmation,
     confirmation_claim_is_active,
     confirmation_is_expired,
+    confirmation_is_stale_in_flight,
     confirmation_token_digest,
     consume_confirmation,
+    finish_confirmation_execution,
     is_ambiguous_mutation_error,
     issue_confirmation,
+    orgunit_claim,
+    reissue_confirmation,
     reject_pending_confirmation,
-    transition_confirmation_status,
 )
 from app.services.google_workspace_orgunit_occupancy import GoogleWorkspaceOrgUnitOccupancy
 from app.services.google_workspace_orgunits import (
@@ -100,7 +105,6 @@ from app.services.google_workspace_orgunits import (
 )
 from app.services.google_workspace_privilege_preflight import require_customer_super_admin
 from app.services.google_workspace_user_lifecycle import (
-    EXECUTION_LEASE,
     authorize_locally,
     canonical_digest,
     confirmation_is_unresolved,
@@ -347,7 +351,7 @@ class GoogleWorkspaceOrgUnitDeleteService:
         # Evidence first: a refused preview must not burn the reauthentication grant.
         evidence = self._gather(actor, organization_id, customer_id, target)
         self._require_deletable(evidence)
-        acquire_mutation_claim_lock(self.db, organization_id, f"orgunit:{target.id}")
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(target.id))
         existing = self.db.scalar(
             select(GoogleWorkspaceOrgUnitDeleteConfirmation).where(
                 GoogleWorkspaceOrgUnitDeleteConfirmation.organization_id == organization_id,
@@ -397,10 +401,11 @@ class GoogleWorkspaceOrgUnitDeleteService:
                 )
                 self.db.add(existing)
             else:
-                for key, value in values.items():
-                    setattr(existing, key, value)
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceOrgUnitDeleteConfirmation, existing, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_CONFIRMATION_USED
@@ -432,11 +437,15 @@ class GoogleWorkspaceOrgUnitDeleteService:
         session_binding: str,
     ) -> OrgUnitDeleteResult:
         organization = authorize_locally(self.db, self.settings, actor, organization_id)
+        # Every transition of this request is bound to the attempt its token belongs to.
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self._pending_confirmation(actor, organization_id, confirmation_token)
         # Local bindings (tenant, connector id/revision, session, reauthentication grant) are
         # re-validated from the database before any Google client is constructed.
         connector = tenant_connector(self.db, organization_id)
-        self._validate_local_bindings(confirmation, organization, connector, session_binding)
+        self._validate_local_bindings(
+            confirmation, organization, connector, session_binding, digest
+        )
         if not isinstance(
             typed_confirmation, str
         ) or typed_confirmation.strip() != typed_confirmation_for(confirmation.target_path):
@@ -448,54 +457,57 @@ class GoogleWorkspaceOrgUnitDeleteService:
                 actor, organization_id, confirmation.target_org_unit_id
             )
         except GoogleWorkspaceError:
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, digest)
             raise
         if customer_id != confirmation.google_customer_id or not self._identity_matches(
             target, confirmation
         ):
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_STATE_CHANGED)
         # Emptiness is proven again immediately before the single delete call.
         try:
             evidence = self._gather(actor, organization_id, customer_id, target)
         except GoogleWorkspaceError:
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, digest)
             raise
         if not evidence.deletable:
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, digest)
             self._require_deletable(evidence)
         if not secrets.compare_digest(
             self._state_fingerprint(customer_id, target, evidence), confirmation.state_fingerprint
         ):
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_STATE_CHANGED)
-        acquire_mutation_claim_lock(self.db, organization_id, f"orgunit:{target.id}")
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(target.id))
         if self._conflicting_orgunit_write_exists(organization_id, target.id):
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_IN_PROGRESS)
         # Repeat the local binding check under the claim lock, in the consuming transaction.
         self.db.refresh(connector)
-        self._validate_local_bindings(confirmation, organization, connector, session_binding)
+        self._validate_local_bindings(
+            confirmation, organization, connector, session_binding, digest
+        )
         if not consume_confirmation(
             self.db,
             GoogleWorkspaceOrgUnitDeleteConfirmation,
             confirmation_id=confirmation.id,
-            token_digest=confirmation_token_digest(confirmation_token),
+            token_digest=digest,
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_CONFIRMATION_USED
             )
+        confirmation_id = confirmation.id
         try:
             self._write_delete(actor, organization_id, customer_id, target)
         except GoogleWorkspaceError as error:
             if is_ambiguous_mutation_error(error):
-                self._finish_execution(confirmation.id, "unknown")
+                self._finish_execution(confirmation_id, "unknown", digest)
                 raise OrgUnitDeleteAmbiguousError(
-                    error.code, confirmation.id, google_reason=error.google_reason
+                    error.code, confirmation_id, google_reason=error.google_reason
                 ) from None
-            self._finish_execution(confirmation.id, "failed")
+            self._finish_execution(confirmation_id, "failed", digest)
             raise
-        self._finish_execution(confirmation.id, "succeeded")
+        self._finish_execution(confirmation_id, "succeeded", digest)
         return OrgUnitDeleteResult(
             org_unit_id=target.id,
             path=target.path,
@@ -523,6 +535,8 @@ class GoogleWorkspaceOrgUnitDeleteService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE
             )
+        # Bind the conclusion to the attempt this request read and checked.
+        digest = confirmation.token_digest
         self._require_same_connector(confirmation, organization_id)
         self._require_verified_observer(actor, organization_id, confirmation)
         previous = "unknown" if confirmation.status == "unknown" else "executing"
@@ -540,7 +554,7 @@ class GoogleWorkspaceOrgUnitDeleteService:
                 raise
             if absent:
                 break
-        return self._conclude(confirmation, actor, absent, attempts, previous)
+        return self._conclude(confirmation, digest, actor, absent, attempts, previous)
 
     def resolve_unknown(
         self,
@@ -573,11 +587,13 @@ class GoogleWorkspaceOrgUnitDeleteService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE
             )
+        # Bind the conclusion to the attempt this request read and checked.
+        digest = confirmation.token_digest
         self._require_same_connector(confirmation, organization_id)
         self._require_verified_observer(actor, organization_id, confirmation)
         previous = "unknown" if confirmation.status == "unknown" else "executing"
         absent = self.observe_absent(actor, organization_id, confirmation)
-        return self._conclude(confirmation, actor, absent, 1, previous)
+        return self._conclude(confirmation, digest, actor, absent, 1, previous)
 
     # Observation ----------------------------------------------------------------------------
 
@@ -607,6 +623,7 @@ class GoogleWorkspaceOrgUnitDeleteService:
     def _conclude(
         self,
         confirmation: GoogleWorkspaceOrgUnitDeleteConfirmation,
+        token_digest: str,
         actor: User,
         absent: bool | None,
         attempts: int,
@@ -631,7 +648,13 @@ class GoogleWorkspaceOrgUnitDeleteService:
             )
         # Conclusive, never a retry: absent closes the row as reconciled; present closes it as
         # failed so the OU is no longer blocked.
-        if not self._finalize(confirmation.id, "reconciled" if absent else "failed"):
+        if not conclude_unresolved_confirmation(
+            self.db,
+            GoogleWorkspaceOrgUnitDeleteConfirmation,
+            confirmation.id,
+            "reconciled" if absent else "failed",
+            token_digest=token_digest,
+        ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_RECONCILIATION_NOT_AVAILABLE
             )
@@ -652,25 +675,6 @@ class GoogleWorkspaceOrgUnitDeleteService:
             ),
             **base,
         )
-
-    def _finalize(self, confirmation_id: UUID, final_status: str) -> bool:
-        model = GoogleWorkspaceOrgUnitDeleteConfirmation
-        cutoff = aware_utc(datetime.now(UTC)) - EXECUTION_LEASE
-        updated_id = self.db.execute(
-            update(model)
-            .where(
-                model.id == confirmation_id,
-                or_(
-                    model.status == "unknown",
-                    and_(model.status == "executing", model.consumed_at <= cutoff),
-                ),
-            )
-            .values(status=final_status)
-            .returning(model.id)
-            .execution_options(synchronize_session=False)
-        ).scalar_one_or_none()
-        self.db.commit()
-        return updated_id is not None
 
     def _require_same_connector(
         self, confirmation: GoogleWorkspaceOrgUnitDeleteConfirmation, organization_id: UUID
@@ -760,27 +764,43 @@ class GoogleWorkspaceOrgUnitDeleteService:
         raise OrgUnitDeleteBlockedError(code, evidence)
 
     def _conflicting_orgunit_write_exists(self, organization_id: UUID, org_unit_id: str) -> bool:
-        """Another OU write that would add to, describe or move into this OU is still active."""
+        """Another OU write that would add to, describe or move into this OU is still active.
+
+        User restores bind their destination OU only inside an intent digest, so they are not
+        listed here; the restore side refuses while this delete is active instead (both sides
+        serialize on ``orgunit_claim``) and Google refuses to delete a non-empty OU.
+        """
 
         wanted = normalize_orgunit_id(org_unit_id)
-        for model, column in (
-            (GoogleWorkspaceUserOrgUnitConfirmation, "destination_org_unit_id"),
-            (GoogleWorkspaceOrgUnitCreationConfirmation, "parent_org_unit_id"),
-            (GoogleWorkspaceOrgUnitDescriptionConfirmation, "target_org_unit_id"),
+        for model, column, recover_by_preview in (
+            (GoogleWorkspaceUserOrgUnitConfirmation, "destination_org_unit_id", True),
+            (GoogleWorkspaceOrgUnitCreationConfirmation, "parent_org_unit_id", True),
+            (GoogleWorkspaceOrgUnitDescriptionConfirmation, "target_org_unit_id", True),
+            (GoogleWorkspaceUserCreationConfirmation, "org_unit_id", False),
         ):
             rows = self.db.execute(
-                select(getattr(model, column), model.status, model.expires_at).where(
+                select(
+                    getattr(model, column), model.status, model.expires_at, model.consumed_at
+                ).where(
                     model.organization_id == organization_id,
                     model.status.in_(("pending", "executing", "unknown")),
                 )
             ).all()
-            for value, status, expires_at in rows:
-                if (
+            for value, status, expires_at, consumed_at in rows:
+                if not (
                     isinstance(value, str)
                     and normalize_orgunit_id(value) == wanted
                     and confirmation_claim_is_active(status, expires_at)
                 ):
-                    return True
+                    continue
+                # Families without a resolver recover a stale in-flight row by a new preview
+                # (``reissue_confirmation(recover_stale_in_flight=True)``); such a row no longer
+                # blocks this delete either. Google still refuses to delete a non-empty OU.
+                if recover_by_preview and confirmation_is_stale_in_flight(
+                    status, expires_at, consumed_at
+                ):
+                    continue
+                return True
         return False
 
     def _pending_confirmation(
@@ -804,7 +824,11 @@ class GoogleWorkspaceOrgUnitDeleteService:
             )
         if confirmation_is_expired(confirmation.expires_at):
             reject_pending_confirmation(
-                self.db, GoogleWorkspaceOrgUnitDeleteConfirmation, confirmation.id, "expired"
+                self.db,
+                GoogleWorkspaceOrgUnitDeleteConfirmation,
+                confirmation.id,
+                "expired",
+                token_digest=confirmation_token_digest(token),
             )
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_CONFIRMATION_EXPIRED
@@ -817,6 +841,7 @@ class GoogleWorkspaceOrgUnitDeleteService:
         organization: Organization,
         connector: ConnectorConfig,
         session_binding: str,
+        digest: str,
     ) -> None:
         grant = self.db.get(
             WorkspaceTenantReauthenticationGrant, confirmation.reauthentication_grant_id
@@ -840,7 +865,7 @@ class GoogleWorkspaceOrgUnitDeleteService:
             or not secrets.compare_digest(confirmation.session_binding_digest, session_binding)
             or not grant_ok
         ):
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_STATE_CHANGED)
 
     @staticmethod
@@ -1117,22 +1142,29 @@ class GoogleWorkspaceOrgUnitDeleteService:
 
     # Status helpers -------------------------------------------------------------------------
 
-    def _reject_pending(self, confirmation_id: UUID) -> None:
-        # Compare-and-set from pending: a duplicate execute whose checks fail must never
-        # overwrite a confirmation another request already consumed (executing/unknown/...).
+    def _reject_pending(self, confirmation_id: UUID, token_digest: str) -> None:
+        # Compare-and-set from this attempt's pending: a duplicate execute whose checks fail
+        # must never overwrite a confirmation another request already consumed or re-issued.
         reject_pending_confirmation(
-            self.db, GoogleWorkspaceOrgUnitDeleteConfirmation, confirmation_id, "rejected"
-        )
-
-    def _finish_execution(
-        self, confirmation_id: UUID, status: Literal["unknown", "failed", "succeeded"]
-    ) -> None:
-        transition_confirmation_status(
             self.db,
             GoogleWorkspaceOrgUnitDeleteConfirmation,
             confirmation_id,
-            expected=("executing",),
-            status=status,
+            "rejected",
+            token_digest=token_digest,
+        )
+
+    def _finish_execution(
+        self,
+        confirmation_id: UUID,
+        status: Literal["unknown", "failed", "succeeded"],
+        token_digest: str,
+    ) -> None:
+        finish_confirmation_execution(
+            self.db,
+            GoogleWorkspaceOrgUnitDeleteConfirmation,
+            confirmation_id,
+            status,
+            token_digest=token_digest,
         )
 
 

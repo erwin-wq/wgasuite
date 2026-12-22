@@ -164,6 +164,7 @@ DELETE_REJECTION_CODES = PROTECTED_TARGET_CODES | frozenset(
 )
 UNDELETE_REJECTION_CODES = frozenset(
     {
+        GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING,
         GoogleWorkspaceErrorCode.GOOGLE_USER_LOOKUP_MISMATCH,
         GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH,
         GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_GUEST_PROTECTED,

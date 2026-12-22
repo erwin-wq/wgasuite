@@ -42,6 +42,7 @@ from app.services.google_workspace_deleted_users import (
 from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_REQUEST_TIMEOUT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     confirmation_blocks_new_preview,
     confirmation_is_expired,
@@ -50,6 +51,7 @@ from app.services.google_workspace_mutation_safety import (
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
+    reissue_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_privilege_preflight import require_customer_privileges
@@ -259,10 +261,11 @@ class GoogleWorkspaceUserDeleteService:
                 )
                 self.db.add(existing)
             else:
-                for key, value in values.items():
-                    setattr(existing, key, value)
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceUserUpdateConfirmation, existing, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_USED
@@ -297,13 +300,16 @@ class GoogleWorkspaceUserDeleteService:
         session_binding: str,
     ) -> UserDeleteResult:
         self._validate_intent(reason, data_impact_acknowledged)
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self._pending_confirmation(
             actor, organization_id, confirmation_token, reason, data_impact_acknowledged
         )
         organization, connector, target = self._resolve(
             actor, organization_id, confirmation.target_google_id
         )
-        self._validate_bound_state(confirmation, organization, connector, target, session_binding)
+        self._validate_bound_state(
+            confirmation, organization, connector, target, session_binding, digest
+        )
         if typed_confirmation.strip().casefold() != self.typed_confirmation(
             target.primary_email
         ).casefold():
@@ -314,7 +320,7 @@ class GoogleWorkspaceUserDeleteService:
             self.db,
             GoogleWorkspaceUserUpdateConfirmation,
             confirmation_id=confirmation.id,
-            token_digest=confirmation_token_digest(confirmation_token),
+            token_digest=digest,
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_USED
@@ -323,11 +329,11 @@ class GoogleWorkspaceUserDeleteService:
             self._write(actor, organization_id, target.id)
         except GoogleWorkspaceError as error:
             if is_ambiguous_mutation_error(error):
-                self._status(confirmation.id, "unknown")
+                self._status(confirmation.id, "unknown", digest)
                 raise UserDeleteAmbiguousError(error.code, confirmation.id) from None
-            self._status(confirmation.id, "failed")
+            self._status(confirmation.id, "failed", digest)
             raise
-        self._status(confirmation.id, "succeeded")
+        self._status(confirmation.id, "succeeded", digest)
         return UserDeleteResult(
             target_google_id=target.id,
             primary_email=target.primary_email,
@@ -349,10 +355,10 @@ class GoogleWorkspaceUserDeleteService:
         data_impact_acknowledged: bool,
     ) -> UserDeleteReconciliationResult:
         authorize_locally(self.db, self.settings, actor, organization_id)
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
             select(GoogleWorkspaceUserUpdateConfirmation).where(
-                GoogleWorkspaceUserUpdateConfirmation.token_digest
-                == confirmation_token_digest(confirmation_token),
+                GoogleWorkspaceUserUpdateConfirmation.token_digest == digest,
                 GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
                 GoogleWorkspaceUserUpdateConfirmation.actor_user_id == actor.id,
                 GoogleWorkspaceUserUpdateConfirmation.operation == OPERATION,
@@ -392,7 +398,7 @@ class GoogleWorkspaceUserDeleteService:
         # target is no longer blocked and any new deletion needs a fresh review.
         reached = observed != "active"
         if not finalize_unresolved_confirmation(
-            self.db, confirmation.id, "reconciled" if reached else "failed"
+            self.db, confirmation.id, "reconciled" if reached else "failed", token_digest=digest
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_RECONCILIATION_NOT_AVAILABLE
@@ -478,7 +484,7 @@ class GoogleWorkspaceUserDeleteService:
                 GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_USED
             )
         if confirmation_is_expired(confirmation.expires_at):
-            self._status(confirmation.id, "expired")
+            self._status(confirmation.id, "expired", confirmation_token_digest(token))
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_CONFIRMATION_EXPIRED
             )
@@ -491,6 +497,7 @@ class GoogleWorkspaceUserDeleteService:
         connector: ConnectorConfig,
         target: GoogleWorkspaceUserLookupResult,
         session_binding: str,
+        token_digest: str,
     ) -> None:
         grant = (
             self.db.get(
@@ -512,7 +519,7 @@ class GoogleWorkspaceUserDeleteService:
             or grant.operation != OPERATION
             or grant.session_binding_digest != session_binding
         ):
-            self._status(confirmation.id, "rejected")
+            self._status(confirmation.id, "rejected", token_digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_STATE_CHANGED)
 
     def _write(self, actor: User, organization_id: UUID, user_id: str) -> None:
@@ -592,12 +599,13 @@ class GoogleWorkspaceUserDeleteService:
         if reason not in REASONS or data_impact_acknowledged is not True:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_DELETE_INPUT_INVALID)
 
-    def _status(self, confirmation_id: UUID, status: str) -> None:
-        set_confirmation_status(
+    def _status(self, confirmation_id: UUID, status: str, token_digest: str) -> bool:
+        return set_confirmation_status(
             self.db,
             GoogleWorkspaceUserUpdateConfirmation,
             confirmation_id,
             status,  # type: ignore[arg-type]
+            token_digest=token_digest,
         )
 
 
