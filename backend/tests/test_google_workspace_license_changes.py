@@ -175,6 +175,34 @@ class LicenseState:
     errors: dict[tuple[str, str], Exception] = field(default_factory=dict)
 
 
+class FakeBatch:
+    """Mimics googleapiclient BatchHttpRequest: one callback per item, in request order."""
+
+    def __init__(self, client: FakeLicensingClient, callback: Any) -> None:
+        self.client = client
+        self.callback = callback
+        self.items: list[tuple[str, FakeRequest]] = []
+
+    def add(
+        self, request: FakeRequest, callback: Any = None, request_id: str | None = None
+    ) -> None:
+        assert callback is None and request_id is not None
+        self.items.append((request_id, request))
+
+    def execute(self, http: Any = None) -> None:
+        self.client.batch_executions += 1
+        if self.client.batch_error is not None:
+            raise self.client.batch_error
+        for request_id, request in self.items:
+            if request_id in self.client.drop_request_ids:
+                continue
+            request.call["batched"] = True
+            if isinstance(request.response, Exception):
+                self.callback(request_id, None, request.response)
+            else:
+                self.callback(request_id, request.response, None)
+
+
 class FakeLicensingClient:
     def __init__(self, state: LicenseState, write_response: Any = None) -> None:
         self.state = state
@@ -182,6 +210,12 @@ class FakeLicensingClient:
         self.get_error: Exception | None = None
         self.calls: list[dict[str, Any]] = []
         self.closed = False
+        self.batch_executions = 0
+        self.batch_error: Exception | None = None
+        self.drop_request_ids: set[str] = set()
+
+    def new_batch_http_request(self, callback: Any = None) -> FakeBatch:
+        return FakeBatch(self, callback)
 
     def licenseAssignments(self) -> FakeLicenseAssignments:  # noqa: N802 - Google client
         return FakeLicenseAssignments(self)
@@ -198,11 +232,15 @@ class FakeFactory:
         self.write_factory_calls: list[dict[str, Any]] = []
         self.clients: list[FakeLicensingClient] = []
         self.get_error: Exception | None = None
+        self.batch_error: Exception | None = None
+        self.drop_request_ids: set[str] = set()
 
     def for_licensing_reads(self, **kwargs: Any) -> FakeLicensingClient:
         self.read_calls.append(kwargs)
         client = FakeLicensingClient(self.state)
         client.get_error = self.get_error
+        client.batch_error = self.batch_error
+        client.drop_request_ids = self.drop_request_ids
         self.clients.append(client)
         return client
 
@@ -362,7 +400,9 @@ def test_assign_preview_is_digest_only_bound_and_reads_only_the_product(
     gets = setup.factory.get_calls()
     assert [call["kwargs"]["skuId"] for call in gets] == PRODUCT_SKUS
     assert all(call["kwargs"]["productId"] == PRODUCT for call in gets)
-    assert all(call["execute_kwargs"] == {"num_retries": 0} for call in gets)
+    # The state read is one License Manager batch (no per-request retries), not a get per SKU.
+    assert all(call.get("batched") is True for call in gets)
+    assert all(client.batch_executions <= 1 for client in setup.factory.clients)
     assert setup.factory.read_calls[0]["scopes"] == (LICENSING_SCOPE,)
 
 
@@ -828,6 +868,67 @@ def test_state_read_over_budget_is_incomplete(db_session: Session) -> None:
     assert raised.value.code == GoogleWorkspaceErrorCode.LICENSE_STATE_INCOMPLETE
 
 
+def test_state_read_is_one_batch_round_trip_for_the_whole_product(db_session: Session) -> None:
+    setup = setup_service(db_session, held={(PRODUCT, STARTER)})
+    preview(setup, intent("license_remove", STARTER))
+    read_clients = [client for client in setup.factory.clients if client.calls]
+    assert len(read_clients) == 1
+    assert read_clients[0].batch_executions == 1
+    assert sorted(call["kwargs"]["skuId"] for call in read_clients[0].calls) == sorted(PRODUCT_SKUS)
+
+
+@pytest.mark.parametrize("status", [429, 500, 503])
+def test_later_sku_transient_item_error_is_incomplete(db_session: Session, status: int) -> None:
+    setup = setup_service(db_session)
+    setup.state.errors[(PRODUCT, PRODUCT_SKUS[-1])] = http_error(status)
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        preview(setup, intent("license_assign"))
+    assert raised.value.code == GoogleWorkspaceErrorCode.LICENSE_STATE_INCOMPLETE
+    assert db_session.scalar(select(GoogleWorkspaceLicenseChangeConfirmation)) is None
+    assert setup.factory.write_factory_calls == []
+
+
+def test_later_sku_404_is_not_held(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    setup.state.errors[(PRODUCT, PRODUCT_SKUS[-1])] = http_error(404)
+    result = preview(setup, intent("license_assign"))
+    assert result.confirmation_token
+
+
+def test_missing_batch_item_fails_closed(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    setup.factory.drop_request_ids = {"1"}
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        preview(setup, intent("license_assign"))
+    assert raised.value.code == GoogleWorkspaceErrorCode.GOOGLE_API_ERROR
+    assert db_session.scalar(select(GoogleWorkspaceLicenseChangeConfirmation)) is None
+
+
+def test_batch_level_failure_fails_closed(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    setup.factory.batch_error = http_error(503)
+    with pytest.raises(GoogleWorkspaceError):
+        preview(setup, intent("license_assign"))
+    assert db_session.scalar(select(GoogleWorkspaceLicenseChangeConfirmation)) is None
+    assert setup.factory.write_factory_calls == []
+
+
+def test_incomplete_state_at_execute_refuses_without_write(db_session: Session) -> None:
+    setup = setup_service(db_session, held={(PRODUCT, STARTER)})
+    values = intent("license_remove", STARTER)
+    result = preview(setup, values)
+    setup.state.errors[(PRODUCT, PRODUCT_SKUS[-1])] = http_error(403, "forbidden")
+
+    with pytest.raises(GoogleWorkspaceError) as raised:
+        execute(setup, result, values)
+
+    assert raised.value.code == GoogleWorkspaceErrorCode.LICENSE_STATE_INCOMPLETE
+    assert setup.factory.write_calls() == []
+    assert setup.factory.write_factory_calls == []
+    # Never consumed: incomplete evidence is a transient read failure before the write.
+    assert confirmation(db_session).status == "pending"
+
+
 # --- bindings ------------------------------------------------------------------------------
 
 
@@ -885,12 +986,21 @@ def test_kernel_rejection_only_applies_to_pending_rows(db_session: Session, stat
     row = confirmation(db_session)
     row.status = status
     db_session.commit()
+    digest = row.token_digest
 
     applied = reject_pending_confirmation(
-        db_session, GoogleWorkspaceLicenseChangeConfirmation, row.id, "rejected"
+        db_session,
+        GoogleWorkspaceLicenseChangeConfirmation,
+        row.id,
+        "rejected",
+        token_digest=digest,
     )
     set_confirmation_status(
-        db_session, GoogleWorkspaceLicenseChangeConfirmation, row.id, "expired"
+        db_session,
+        GoogleWorkspaceLicenseChangeConfirmation,
+        row.id,
+        "expired",
+        token_digest=digest,
     )
 
     assert applied is False
@@ -901,15 +1011,21 @@ def test_kernel_rejection_only_applies_to_pending_rows(db_session: Session, stat
 def test_kernel_conditional_transition_applies_from_expected_status(db_session: Session) -> None:
     setup = setup_service(db_session)
     preview(setup, intent("license_assign"))
-    row_id = confirmation(db_session).id
+    row = confirmation(db_session)
+    row_id, digest = row.id, row.token_digest
 
     assert reject_pending_confirmation(
-        db_session, GoogleWorkspaceLicenseChangeConfirmation, row_id, "rejected"
+        db_session,
+        GoogleWorkspaceLicenseChangeConfirmation,
+        row_id,
+        "rejected",
+        token_digest=digest,
     )
     assert not transition_confirmation_status(
         db_session,
         GoogleWorkspaceLicenseChangeConfirmation,
         row_id,
+        token_digest=digest,
         expected=("executing",),
         status="succeeded",
     )

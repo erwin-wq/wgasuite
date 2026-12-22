@@ -41,7 +41,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       aria-busy={loading || undefined}
     >
       {loading ? <LoaderCircle className="ui-spin" aria-hidden="true" /> : null}
-      {loading ? <span className="sr-only">{loadingLabel}</span> : null}
+      {loading ? <><span className="sr-only">{loadingLabel}</span>{" "}</> : null}
       {children}
     </button>
   );

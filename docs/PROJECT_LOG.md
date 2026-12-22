@@ -5,6 +5,52 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-20 — Hardening: cross-workflow OU claim, lock order, conditional transitions
+
+- Closed the DIR-003.7 follow-up: user OU move, OU create, OU description, standard-user creation
+  and user restore take the same `orgunit:<id>` advisory claim as the OU delete and refuse with
+  the new `google_orgunit_delete_pending` (409) while a delete of that OU is pending, executing or
+  unknown, at preview and again under the claim before consumption (no Google write). The delete
+  now also sees a pending user creation into the OU.
+- Decision: one global claim-lock order `user < group < group-member < group-owners < address <
+  orgunit`, enforced fail-closed by the kernel before locking (all dialects) and by a static AST
+  test. It follows the existing user/group-before-address pattern instead of an address-first
+  order, so no existing workflow had to be reordered.
+- Decision: no unconditional confirmation status writes. `set_confirmation_status` is now a
+  compare-and-set from the legal prior state (post-write only from `executing`, `reconciled` only
+  from `unknown`, rejections only from `pending`); new kernel helpers
+  `finish_confirmation_execution` and `conclude_unknown_confirmation`. A concurrent
+  reconcile/resolve can no longer be overwritten by a late post-write outcome. Per-family race
+  tests and an AST guard cover it (group changes and user security writes are hardened in their
+  own branches).
+- Decision: a preview re-issues an existing confirmation row only through the conditional
+  kernel helper `reissue_confirmation` (same status and token digest as read, never
+  `executing`/`unknown`, never a row refreshed since the read). This closes a lost-update race in
+  all 16 families that, with conditional post-write transitions, could otherwise have left a
+  written row `pending` with a fresh token and allowed a second write. User status execute now
+  also takes the per-user claim.
+- Decision (review follow-up): every kernel transition is bound to the token digest of the
+  attempt the caller holds, so a late outcome, reconcile or rejection of an earlier attempt can
+  never close a later attempt that re-issued the same per-target row. Concluding transitions must
+  check their result: user alias reconcile now concludes only `unknown` or lease-expired
+  `executing` rows and refuses instead of reporting a conclusion it did not write; user password
+  no longer turns a live `executing` row into `unknown`. Stale-lease finalizers (license, OU
+  delete, user lifecycle, group alias) use one kernel helper, `conclude_unresolved_confirmation`.
+- Decision: the seven families without a resolver (Gmail delegation, group membership, group
+  member role, OU create, OU description, user OU move, user status) recover from a timeout by a
+  new preview again, via an explicit opt-in: an `unknown` row once its five-minute window expired,
+  an `executing` row only past the 10-minute execution lease. Without it, the strict re-issue rule
+  would have blocked such a target (and an OU delete) forever. Families with a resolver stay
+  strict. Alias operations were not added to the platform-admin user mutation resolver: its
+  result contract (`observed_state`) and UI are lifecycle-specific; that is a separate story.
+- The claim-lock order check now tracks the set of held keys (any held key may be re-acquired;
+  a new lower key is still refused). Known limit: the static lock-order test is per function.
+- LIC-001.2's per-product state read now reuses the LIC-001.1 License Manager batch helper (one
+  round trip instead of one `get` per SKU) with identical classification; any incomplete evidence
+  still refuses preview and execute.
+- No migration, scope or parity change. Mock-tested only (backend incl. PostgreSQL); no live
+  Google call was made.
+
 ## 2026-12-20 — DIR-002.3 guarded delete of one Google group
 
 - Added a guarded single-group delete (`groups.delete` by immutable ID) on the DIR-002.2

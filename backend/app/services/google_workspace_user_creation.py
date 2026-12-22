@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -36,14 +36,20 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     confirmation_blocks_new_preview,
     confirmation_claim_is_active,
     confirmation_is_expired,
     confirmation_token_digest,
     consume_confirmation,
+    finish_confirmation_execution,
     is_ambiguous_mutation_error,
     issue_confirmation,
+    orgunit_claim,
+    orgunit_delete_is_active,
+    reissue_confirmation,
+    reject_pending_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_orgunits import (
@@ -214,6 +220,13 @@ class GoogleWorkspaceUserCreationService:
                 GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_DOMAIN_INVALID, email
             )
         self._ensure_address_available(actor, organization_id, google_customer_id, email)
+        # Cross-workflow OU claim (lock order: address < orgunit): no new user in an OU whose
+        # delete is pending or unresolved.
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(orgunit.id))
+        if orgunit_delete_is_active(
+            self.db, organization_id=organization_id, org_unit_id=orgunit.id
+        ):
+            raise UserCreationError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING, email)
 
         grant = issue_confirmation()
         values = {
@@ -242,10 +255,11 @@ class GoogleWorkspaceUserCreationService:
                 )
                 self.db.add(confirmation)
             else:
-                for field, value in values.items():
-                    setattr(confirmation, field, value)
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceUserCreationConfirmation, confirmation, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise UserCreationError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_CONFIRMATION_USED, email
@@ -296,7 +310,11 @@ class GoogleWorkspaceUserCreationService:
             )
         if confirmation_is_expired(confirmation.expires_at):
             set_confirmation_status(
-                self.db, GoogleWorkspaceUserCreationConfirmation, confirmation.id, "expired"
+                self.db,
+                GoogleWorkspaceUserCreationConfirmation,
+                confirmation.id,
+                "expired",
+                token_digest=digest,
             )
             raise UserCreationError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_CONFIRMATION_EXPIRED,
@@ -315,7 +333,11 @@ class GoogleWorkspaceUserCreationService:
             )
         except GoogleWorkspaceError:
             set_confirmation_status(
-                self.db, GoogleWorkspaceUserCreationConfirmation, confirmation.id, "rejected"
+                self.db,
+                GoogleWorkspaceUserCreationConfirmation,
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
             )
             raise
         if (
@@ -327,10 +349,32 @@ class GoogleWorkspaceUserCreationService:
             or orgunit.path != confirmation.org_unit_path
         ):
             set_confirmation_status(
-                self.db, GoogleWorkspaceUserCreationConfirmation, confirmation.id, "rejected"
+                self.db,
+                GoogleWorkspaceUserCreationConfirmation,
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
             )
             raise UserCreationError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_STATE_CHANGED,
+                confirmation.target_primary_email,
+            )
+        acquire_mutation_claim_lock(
+            self.db, organization_id, f"address:{confirmation.target_email_key}"
+        )
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(orgunit.id))
+        if orgunit_delete_is_active(
+            self.db, organization_id=organization_id, org_unit_id=orgunit.id
+        ):
+            reject_pending_confirmation(
+                self.db,
+                GoogleWorkspaceUserCreationConfirmation,
+                confirmation.id,
+                "rejected",
+                token_digest=digest,
+            )
+            raise UserCreationError(
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING,
                 confirmation.target_primary_email,
             )
         if not consume_confirmation(
@@ -348,7 +392,11 @@ class GoogleWorkspaceUserCreationService:
         except GoogleWorkspaceError as error:
             outcome = "unknown" if is_ambiguous_mutation_error(error) else "failed"
             set_confirmation_status(
-                self.db, GoogleWorkspaceUserCreationConfirmation, confirmation.id, outcome
+                self.db,
+                GoogleWorkspaceUserCreationConfirmation,
+                confirmation.id,
+                outcome,
+                token_digest=digest,
             )
             if outcome == "unknown":
                 raise UserCreationAmbiguousError(
@@ -364,7 +412,11 @@ class GoogleWorkspaceUserCreationService:
             google_user_id = self._validate_insert_response(response, confirmation)
         except UserCreationAmbiguousError:
             set_confirmation_status(
-                self.db, GoogleWorkspaceUserCreationConfirmation, confirmation.id, "unknown"
+                self.db,
+                GoogleWorkspaceUserCreationConfirmation,
+                confirmation.id,
+                "unknown",
+                token_digest=digest,
             )
             raise
         try:
@@ -373,7 +425,11 @@ class GoogleWorkspaceUserCreationService:
             )
         except GoogleWorkspaceError:
             set_confirmation_status(
-                self.db, GoogleWorkspaceUserCreationConfirmation, confirmation.id, "unknown"
+                self.db,
+                GoogleWorkspaceUserCreationConfirmation,
+                confirmation.id,
+                "unknown",
+                token_digest=digest,
             )
             raise UserCreationAmbiguousError(
                 GoogleWorkspaceErrorCode.GOOGLE_API_ERROR,
@@ -382,19 +438,25 @@ class GoogleWorkspaceUserCreationService:
             ) from None
         if not self._matches_verified_user(verified, confirmation):
             set_confirmation_status(
-                self.db, GoogleWorkspaceUserCreationConfirmation, confirmation.id, "unknown"
+                self.db,
+                GoogleWorkspaceUserCreationConfirmation,
+                confirmation.id,
+                "unknown",
+                token_digest=digest,
             )
             raise UserCreationAmbiguousError(
                 GoogleWorkspaceErrorCode.GOOGLE_API_ERROR,
                 confirmation.id,
                 confirmation.target_primary_email,
             )
-        self.db.execute(
-            update(GoogleWorkspaceUserCreationConfirmation)
-            .where(GoogleWorkspaceUserCreationConfirmation.id == confirmation.id)
-            .values(status="succeeded", created_google_user_id=verified.id)
+        finish_confirmation_execution(
+            self.db,
+            GoogleWorkspaceUserCreationConfirmation,
+            confirmation.id,
+            "succeeded",
+            token_digest=digest,
+            values={"created_google_user_id": verified.id},
         )
-        self.db.commit()
         return UserCreationResult(
             google_user_id=verified.id,
             primary_email=verified.primary_email,

@@ -2434,6 +2434,9 @@ def test_connector_config(
 
 GOOGLE_USER_LOOKUP_HTTP_STATUS = {
     GoogleWorkspaceErrorCode.GOOGLE_USER_NOT_FOUND: status.HTTP_404_NOT_FOUND,
+    # Shared by every workflow that writes into an OU (move, create, description, user
+    # creation, restore) while a delete of that OU is pending or unresolved.
+    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.CONNECTOR_NOT_CONFIGURED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.CREDENTIAL_REFERENCE_MISSING: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.CREDENTIALS_NOT_FOUND: status.HTTP_409_CONFLICT,
@@ -3554,6 +3557,7 @@ def preview_google_workspace_organizational_unit_creation(
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_ALREADY_EXISTS,
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_PARENT_PROTECTED,
                 GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_PRIVILEGE_REQUIRED,
+                GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING,
             }
             else "failure",
             reason=error.code.value,
@@ -3768,6 +3772,7 @@ def preview_google_workspace_organizational_unit_description(
                     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_TARGET_PROTECTED,
                     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DESCRIPTION_CLEAR_UNSUPPORTED,
                     GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_PRIVILEGE_REQUIRED,
+                    GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING,
                 }
                 else "failure"
             ),
@@ -4087,6 +4092,7 @@ USER_CREATION_REJECTION_CODES = frozenset(
         GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ADMIN_REQUIRED,
         GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_DOMAIN_INVALID,
         GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ORGUNIT_INVALID,
+        GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING,
         GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_ADDRESS_CONFLICT,
         GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_DELETED_CONFLICT,
         GoogleWorkspaceErrorCode.GOOGLE_USER_CREATE_STATE_CHANGED,
@@ -5845,6 +5851,7 @@ USER_STATUS_REJECTION_CODES = frozenset(
         GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_RECONCILIATION_NOT_AVAILABLE,
         GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_RECONCILIATION_EXPIRED,
         GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_PRIVILEGE_REQUIRED,
+        GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING,
     }
 )
 

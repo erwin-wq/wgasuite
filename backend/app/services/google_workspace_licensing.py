@@ -281,10 +281,112 @@ class _LookupBudget:
     request_count: int = 0
 
 
+# Public names for the shared batch helper (LIC-001.2 reuses it for its write preflight).
+LicenseGetOutcome = _GetOutcome
+LicenseLookupBudget = _LookupBudget
+UNCHECKED_OUTCOME = _UNCHECKED
+
+
 class _ProductUnavailable(Exception):
     def __init__(self, reason: UnavailableReason) -> None:
         super().__init__(reason)
         self.reason = reason
+
+
+def run_license_get_batches(
+    client: Any,
+    products: Sequence[LicenseProduct],
+    keys: Sequence[tuple[int, int]],
+    primary_email: str,
+    budget: LicenseLookupBudget,
+    outcomes: dict[tuple[int, int], LicenseGetOutcome],
+    *,
+    monotonic: Callable[[], float],
+) -> None:
+    """Send ``licenseAssignments.get`` for ``keys`` in bounded batches; record outcomes.
+
+    ``keys`` are ``(product index, SKU index)`` pairs into ``products``. Keys that do not fit the
+    request or time budget are left out of ``outcomes`` and must be treated as unchecked. A
+    batch-level failure (HTTP status of the batch itself, transport, malformed multipart) fails
+    the whole lookup, like a failed single request. Shared by the LIC-001.1 read family and the
+    LIC-001.2 write preflight so both classify Google's answers identically.
+    """
+
+    position = 0
+    while position < len(keys):
+        if budget.remaining_requests <= 0 or monotonic() >= budget.deadline:
+            return
+        size = min(USER_LOOKUP_BATCH_SIZE, budget.remaining_requests, len(keys) - position)
+        chunk = keys[position : position + size]
+        position += size
+        raw: dict[str, tuple[Any, Exception | None]] = {}
+
+        def record(
+            request_id: str,
+            response: Any,
+            exception: Exception | None,
+            store: dict[str, tuple[Any, Exception | None]] = raw,
+        ) -> None:
+            store[request_id] = (response, exception)
+
+        batch = client.new_batch_http_request(callback=record)
+        for number, (product_index, sku_index) in enumerate(chunk):
+            product = products[product_index]
+            batch.add(
+                client.licenseAssignments().get(
+                    productId=product.product_id,
+                    skuId=product.skus[sku_index].sku_id,
+                    userId=primary_email,
+                    fields=GET_FIELDS,
+                ),
+                request_id=str(number),
+            )
+        budget.remaining_requests -= size
+        budget.request_count += size
+        # BatchHttpRequest.execute has no backoff retries; googleapiclient only re-sends
+        # items that came back 401 once after a credential refresh.
+        batch.execute()
+        for number, key in enumerate(chunk):
+            if str(number) not in raw:
+                raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_API_ERROR)
+            response, exception = raw[str(number)]
+            outcomes[key] = classify_license_get(response, exception, first_sku=key[1] == 0)
+
+
+def classify_license_get(
+    response: Any, exception: Exception | None, *, first_sku: bool
+) -> LicenseGetOutcome:
+    """Classify one batched get the same way a single request is classified.
+
+    404 means the user lacks the SKU. 400/403 (without a scope/quota reason) on a product's
+    first SKU means the tenant lacks the product. On a later SKU of an available product a 400
+    means that SKU is not assignable here (not assigned); a 403 leaves the SKU unchecked so a
+    permission problem is never reported as "not assigned". Per-item rate limits, 5xx and
+    timeouts leave that SKU unchecked (incomplete) instead of failing the whole lookup; scope,
+    API-enablement and other errors fail closed.
+    """
+
+    if exception is None:
+        return LicenseGetOutcome("assigned", response)
+    if not isinstance(exception, HttpError):
+        raise licensing_error(map_google_api_error(exception))
+    status_code = getattr(exception.resp, "status", None)
+    if status_code == 404:
+        return _NOT_ASSIGNED
+    mapped = map_google_api_error(exception)
+    if status_code == 400:
+        return LicenseGetOutcome("unavailable") if first_sku else _NOT_ASSIGNED
+    if mapped.code == GoogleWorkspaceErrorCode.GOOGLE_FORBIDDEN:
+        # A 403 on a later SKU of an available product may be a permission problem; never
+        # report it as "not assigned".
+        return LicenseGetOutcome("unavailable") if first_sku else _UNCHECKED
+    if mapped.code in TRANSIENT_ITEM_ERRORS:
+        return _UNCHECKED
+    raise licensing_error(mapped)
+
+
+def licensing_error(error: GoogleWorkspaceError) -> GoogleWorkspaceError:
+    return GoogleWorkspaceLicensing._licensing_error(error)
 
 
 class GoogleWorkspaceLicensing:
@@ -501,83 +603,9 @@ class GoogleWorkspaceLicensing:
         budget: _LookupBudget,
         outcomes: dict[tuple[int, int], _GetOutcome],
     ) -> None:
-        """Send ``licenseAssignments.get`` for ``keys`` in bounded batches; record outcomes.
-
-        Keys that do not fit the request or time budget are left out of ``outcomes`` and are
-        reported as unchecked. A batch-level failure (HTTP status of the batch itself, transport,
-        malformed multipart) fails the whole lookup, like a failed single request did before.
-        """
-
-        position = 0
-        while position < len(keys):
-            if budget.remaining_requests <= 0 or self.monotonic() >= budget.deadline:
-                return
-            size = min(USER_LOOKUP_BATCH_SIZE, budget.remaining_requests, len(keys) - position)
-            chunk = keys[position : position + size]
-            position += size
-            raw: dict[str, tuple[Any, Exception | None]] = {}
-
-            def record(
-                request_id: str,
-                response: Any,
-                exception: Exception | None,
-                store: dict[str, tuple[Any, Exception | None]] = raw,
-            ) -> None:
-                store[request_id] = (response, exception)
-
-            batch = client.new_batch_http_request(callback=record)
-            for number, (product_index, sku_index) in enumerate(chunk):
-                product = products[product_index]
-                batch.add(
-                    client.licenseAssignments().get(
-                        productId=product.product_id,
-                        skuId=product.skus[sku_index].sku_id,
-                        userId=primary_email,
-                        fields=GET_FIELDS,
-                    ),
-                    request_id=str(number),
-                )
-            budget.remaining_requests -= size
-            budget.request_count += size
-            # BatchHttpRequest.execute has no backoff retries; googleapiclient only re-sends
-            # items that came back 401 once after a credential refresh.
-            batch.execute()
-            for number, key in enumerate(chunk):
-                if str(number) not in raw:
-                    self._invalid_response()
-                response, exception = raw[str(number)]
-                outcomes[key] = self._classify_get(response, exception, first_sku=key[1] == 0)
-
-    def _classify_get(
-        self, response: Any, exception: Exception | None, *, first_sku: bool
-    ) -> _GetOutcome:
-        """Classify one batched get the same way ``_execute`` classifies a single request.
-
-        404 means the user lacks the SKU. 400/403 (without a scope/quota reason) on a product's
-        first SKU means the tenant lacks the product. On a later SKU of an available product a 400
-        means that SKU is not assignable here (not assigned); a 403 leaves the SKU unchecked so a
-        permission problem is never reported as "not assigned". Per-item
-        rate limits, 5xx and timeouts leave that SKU unchecked (incomplete) instead of failing the
-        whole lookup; scope, API-enablement and other errors fail closed.
-        """
-
-        if exception is None:
-            return _GetOutcome("assigned", response)
-        if not isinstance(exception, HttpError):
-            raise self._licensing_error(map_google_api_error(exception))
-        status_code = getattr(exception.resp, "status", None)
-        if status_code == 404:
-            return _NOT_ASSIGNED
-        mapped = map_google_api_error(exception)
-        if status_code == 400:
-            return _GetOutcome("unavailable") if first_sku else _NOT_ASSIGNED
-        if mapped.code == GoogleWorkspaceErrorCode.GOOGLE_FORBIDDEN:
-            # A 403 on a later SKU of an available product may be a permission problem; never
-            # report it as "not assigned".
-            return _GetOutcome("unavailable") if first_sku else _UNCHECKED
-        if mapped.code in TRANSIENT_ITEM_ERRORS:
-            return _UNCHECKED
-        raise self._licensing_error(mapped)
+        run_license_get_batches(
+            client, products, keys, primary_email, budget, outcomes, monotonic=self.monotonic
+        )
 
     def _client(
         self,
