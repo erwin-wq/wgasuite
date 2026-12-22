@@ -331,6 +331,7 @@ class GoogleWorkspaceErrorCode(StrEnum):
     USER_SECURITY_WRITE_PRIVILEGE_REQUIRED = "user_security_write_privilege_required"
     USER_SECURITY_WRITE_REJECTED = "user_security_write_rejected"
     USER_SECURITY_WRITE_UNRESOLVED = "user_security_write_unresolved"
+    USER_SECURITY_WRITE_IN_PROGRESS = "user_security_write_in_progress"
     USER_SECURITY_WRITE_STATE_CHANGED = "user_security_write_state_changed"
     USER_SECURITY_WRITE_CONFIRMATION_INVALID = "user_security_write_confirmation_invalid"
     USER_SECURITY_WRITE_CONFIRMATION_EXPIRED = "user_security_write_confirmation_expired"
@@ -1212,6 +1213,10 @@ SAFE_ERROR_MESSAGES = {
     GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_UNRESOLVED: (
         "An earlier change to this connected app or app password has an unresolved outcome. "
         "Reconcile or resolve it first."
+    ),
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_IN_PROGRESS: (
+        "Another administrator's preview or another change for this user is in progress. "
+        "Try again after it has finished or expired."
     ),
     GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_STATE_CHANGED: (
         "The user, the connected app or app password, the tenant connection or the session "

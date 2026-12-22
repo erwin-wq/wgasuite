@@ -28,12 +28,13 @@ USER_SECURITY_ITEM_CHECK = "item_key <> ''"
 class GoogleWorkspaceUserSecurityConfirmation(UUIDPrimaryKeyMixin, Base):
     """DIR-001.5 digest-only, single-use approval for one guarded user-security write.
 
-    One row per (organization, user ID, operation, item): ``oauth_app_revoke`` deletes the
-    OAuth grant of one client ID, ``app_password_delete`` deletes one app-specific password by
-    its code ID. Only the SHA-256 digest of the confirmation token is stored, every row
-    references the consumed purpose-scoped reauthentication grant, and the state fingerprint
-    covers the user identity and the exact item state (client ID + scope digest, or code ID +
-    name + creation time). No token or password material is ever stored.
+    One live row per (organization, user ID, operation, item) plus preserved history rows:
+    ``oauth_app_revoke`` deletes the OAuth grant of one client ID, ``app_password_delete``
+    deletes one app-specific password by its code ID. Only the SHA-256 digest of the
+    confirmation token is stored, every row references the consumed purpose-scoped
+    reauthentication grant, and the state fingerprint covers the user identity and the exact
+    item state (client ID + scope digest, or code ID + name + creation time). No token
+    or password material is ever stored.
     """
 
     __tablename__ = "google_workspace_user_security_confirmations"
@@ -45,7 +46,7 @@ class GoogleWorkspaceUserSecurityConfirmation(UUIDPrimaryKeyMixin, Base):
             "organization_id",
             "target_google_id",
             "operation",
-            "item_key",
+            "item_claim",
             name="uq_google_user_security_item",
         ),
     )
@@ -74,6 +75,9 @@ class GoogleWorkspaceUserSecurityConfirmation(UUIDPrimaryKeyMixin, Base):
     expected_primary_email: Mapped[str] = mapped_column(String(320))
     operation: Mapped[str] = mapped_column(String(32))
     item_key: Mapped[str] = mapped_column(String(512))
+    # The live row claims ``item_key``; a succeeded/reconciled row that a new preview replaces is
+    # moved to ``item_key#<row id>`` so its history survives the (org, user, operation, claim) key.
+    item_claim: Mapped[str] = mapped_column(String(560))
     item_label: Mapped[str | None] = mapped_column(String(512), nullable=True)
     state_fingerprint: Mapped[str] = mapped_column(String(64))
     token_digest: Mapped[str] = mapped_column(String(64), unique=True)

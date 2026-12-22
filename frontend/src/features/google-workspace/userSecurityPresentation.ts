@@ -73,6 +73,8 @@ export function userSecurityWriteError(error: unknown): string {
       return "Google refused the request. Nothing was retried; review the user's security settings in the Admin console.";
     case "user_security_write_unresolved":
       return "An earlier change to this item has an unknown outcome. Resolve it before a new change.";
+    case "user_security_write_in_progress":
+      return "Another administrator's preview or another change for this user is in progress. Try again after it has finished or expired.";
     case "user_security_write_typed_confirmation_invalid":
       return "The typed confirmation does not match. Nothing was sent to Google.";
     case "user_security_write_state_changed":

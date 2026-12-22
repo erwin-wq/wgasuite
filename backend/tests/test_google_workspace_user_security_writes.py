@@ -33,6 +33,7 @@ from app.models import (
     ConnectorConfig,
     CustomerMembership,
     GoogleWorkspaceUserSecurityConfirmation,
+    GoogleWorkspaceUserStatusConfirmation,
     User,
     WorkspaceTenantReauthenticationGrant,
 )
@@ -43,7 +44,10 @@ from app.services import (
     workspace_tenant_removal,
 )
 from app.services.google_workspace_admin_roles import WorkspaceUserRoleAssignmentInventory
-from app.services.google_workspace_mutation_safety import BoundedReconciliationWindow
+from app.services.google_workspace_mutation_safety import (
+    BoundedReconciliationWindow,
+    conflicting_user_mutation_exists,
+)
 from app.services.google_workspace_user_lifecycle import EXECUTION_LEASE
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookupResult
 from app.services.google_workspace_user_security_writes import (
@@ -303,9 +307,7 @@ def setup_service(db: Session, state: SecState | None = None) -> Setup:
     connector, actor = create_connector(db)
     state = state or SecState()
     service, factory, lookup, roles = build_service(db, state)
-    return Setup(
-        service, state, factory, lookup, roles, actor, connector.organization, connector
-    )
+    return Setup(service, state, factory, lookup, roles, actor, connector.organization, connector)
 
 
 def customer_admin(db: Session, setup: Setup) -> User:
@@ -571,7 +573,9 @@ def test_invalid_user_id_is_refused_before_google(db_session: Session) -> None:
     "mutate, code",
     [
         (
-            lambda s: setattr(s, "tokens", [token_item(scopes=("https://www.googleapis.com/auth/drive",))]),
+            lambda s: setattr(
+                s, "tokens", [token_item(scopes=("https://www.googleapis.com/auth/drive",))]
+            ),
             GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_STATE_CHANGED,
         ),
         (
@@ -1342,3 +1346,218 @@ def test_request_validation_never_reflects_password_and_refuses_unknown_operatio
         headers=auth_headers,
     )
     assert unknown.status_code == 422
+
+
+# --- review hardening: cross-workflow claims, stale rejects, foreign previews, history -----
+
+
+def _sibling_status_row(setup: Setup, db: Session, *, status: str = "pending") -> Any:
+    row = GoogleWorkspaceUserStatusConfirmation(
+        organization_id=setup.organization.id,
+        customer_id=setup.organization.customer_id,
+        connector_config_id=setup.connector.id,
+        google_customer_id=CUSTOMER,
+        actor_user_id=setup.actor.id,
+        operation="suspend",
+        target_google_id=USER_ID,
+        target_primary_email=USER_EMAIL,
+        expected_suspended=False,
+        requested_suspended=True,
+        token_digest=uuid4().hex + uuid4().hex,
+        status=status,
+        expires_at=datetime.now(UTC) + timedelta(minutes=5),
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
+def test_active_sibling_user_write_blocks_security_preview_and_execute(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session)
+    result = preview(setup)
+    sibling = _sibling_status_row(setup, db_session)
+    with pytest.raises(GoogleWorkspaceError) as blocked_execute:
+        execute(setup, result)
+    assert blocked_execute.value.code == GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_IN_PROGRESS
+    # The preview stays usable for a retry once the sibling claim is gone.
+    assert confirmation(db_session).status == "pending"
+    setup.state.tokens = [token_item(), token_item(OTHER_CLIENT_ID)]
+    with pytest.raises(GoogleWorkspaceError) as blocked_preview:
+        preview(setup, item_key=OTHER_CLIENT_ID)
+    assert blocked_preview.value.code == GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_IN_PROGRESS
+    assert setup.factory.writes() == []
+
+    sibling.status = "rejected"
+    db_session.commit()
+    assert execute(setup, result).outcome == "revoked"
+
+
+@pytest.mark.parametrize(
+    "status, blocks",
+    [("executing", True), ("unknown", True), ("pending", False), ("succeeded", False)],
+)
+def test_security_write_in_flight_blocks_sibling_user_writes(
+    db_session: Session, status: str, blocks: bool
+) -> None:
+    setup = setup_service(db_session)
+    preview(setup)
+    db_session.execute(update(GoogleWorkspaceUserSecurityConfirmation).values(status=status))
+    db_session.commit()
+    assert (
+        conflicting_user_mutation_exists(
+            db_session, organization_id=setup.organization.id, target_google_id=USER_ID
+        )
+        is blocks
+    )
+    # The security family itself serializes per item, not per user.
+    assert not conflicting_user_mutation_exists(
+        db_session,
+        organization_id=setup.organization.id,
+        target_google_id=USER_ID,
+        include_user_security=False,
+    )
+
+
+def test_security_rows_of_another_user_do_not_block_siblings(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    preview(setup)
+    db_session.execute(update(GoogleWorkspaceUserSecurityConfirmation).values(status="unknown"))
+    db_session.commit()
+    assert not conflicting_user_mutation_exists(
+        db_session, organization_id=setup.organization.id, target_google_id="100000000000000000002"
+    )
+
+
+def test_stale_execute_cannot_reject_a_newer_preview_on_the_same_row(
+    db_session: Session,
+) -> None:
+    setup = setup_service(db_session)
+    stale = preview(setup)
+    fresh = preview(setup)
+    assert stale.confirmation_token != fresh.confirmation_token
+    # The stale token no longer matches the row, so it is refused and leaves the row alone.
+    with pytest.raises(GoogleWorkspaceError):
+        execute(setup, stale)
+    assert confirmation(db_session).status == "pending"
+    # Even with a direct reject call for the reused row id, only the matching token rejects.
+    row = confirmation(db_session)
+    setup.service._reject_pending(row.id, stale.confirmation_token)
+    assert confirmation(db_session).status == "pending"
+    setup.service._reject_pending(row.id, fresh.confirmation_token)
+    assert confirmation(db_session).status == "rejected"
+    assert setup.factory.writes() == []
+
+
+def test_failed_checks_reject_only_with_the_presented_token(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    result = preview(setup)
+    setup.state.target = user_result(primary_email="renamed.user@example.com")
+    with pytest.raises(GoogleWorkspaceError) as changed:
+        execute(setup, result)
+    assert changed.value.code == GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_STATE_CHANGED
+    assert confirmation(db_session).status == "rejected"
+
+
+def test_unexpired_preview_of_another_actor_is_not_overwritten(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    first = preview(setup)
+    other = customer_admin(db_session, setup)
+    with pytest.raises(GoogleWorkspaceError) as busy:
+        preview(setup, actor=other)
+    assert busy.value.code == GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_IN_PROGRESS
+    row = confirmation(db_session)
+    assert row.actor_user_id == setup.actor.id and row.status == "pending"
+    # The refused preview did not burn the other admin's reauthentication grant either.
+    assert execute(setup, first).outcome == "revoked"
+
+    # Once the first preview has expired, another admin may take the item over.
+    setup.state.tokens = [token_item()]
+    db_session.execute(
+        update(GoogleWorkspaceUserSecurityConfirmation).values(
+            status="pending", expires_at=datetime.now(UTC) - timedelta(seconds=1)
+        )
+    )
+    db_session.commit()
+    taken = preview(setup, actor=other)
+    assert confirmation(db_session).actor_user_id == other.id
+    assert taken.confirmation_token
+
+
+def test_new_preview_preserves_succeeded_and_reconciled_history(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    first = preview(setup)
+    assert execute(setup, first).outcome == "revoked"
+    setup.state.tokens = [token_item()]  # the app was authorized again
+    second = preview(setup)
+    db_session.expire_all()
+    rows = db_session.scalars(select(GoogleWorkspaceUserSecurityConfirmation)).all()
+    assert len(rows) == 2
+    history = next(row for row in rows if row.status == "succeeded")
+    live = next(row for row in rows if row.status == "pending")
+    assert history.item_key == live.item_key == CLIENT_ID
+    assert history.item_claim == f"{CLIENT_ID}#{history.id}"
+    assert live.item_claim == CLIENT_ID
+    assert execute(setup, second).outcome == "revoked"
+
+    # Rejected/failed rows carry no history worth keeping and are reused in place.
+    setup.state.tokens = [token_item()]
+    third = preview(setup)
+    db_session.execute(
+        update(GoogleWorkspaceUserSecurityConfirmation)
+        .where(GoogleWorkspaceUserSecurityConfirmation.item_claim == CLIENT_ID)
+        .values(status="rejected")
+    )
+    db_session.commit()
+    preview(setup)
+    db_session.expire_all()
+    assert len(db_session.scalars(select(GoogleWorkspaceUserSecurityConfirmation)).all()) == 3
+    assert third.confirmation_token
+
+
+@pytest.mark.parametrize(
+    "pasted",
+    [
+        "ya29.fictional-secret-marker",  # passes client-ID normalization
+        "fictional secret marker with spaces",  # fails normalization
+    ],
+)
+def test_preview_failure_audit_never_contains_the_raw_item_input(
+    client: TestClient, db_session: Session, pasted: str
+) -> None:
+    setup = setup_service(db_session)
+    headers = login_headers(client, setup.actor.email, DEMO_PASSWORD)
+    url = BASE.format(org=setup.organization.id)
+    with patch(
+        "app.api.v1.user_security_writes.GoogleWorkspaceUserSecurityWriteService.from_settings",
+        return_value=setup.service,
+    ):
+        reauth = client.post(
+            url + "/reauthenticate",
+            json={"user_id": USER_ID, "operation": "oauth_app_revoke", "password": DEMO_PASSWORD},
+            headers=headers,
+        ).json()["reauthentication_token"]
+        refused = client.post(
+            url + "/preview",
+            json={
+                "user_id": USER_ID,
+                "operation": "oauth_app_revoke",
+                "item_key": pasted,
+                "reauthentication_token": reauth,
+            },
+            headers=headers,
+        )
+    assert refused.status_code in {404, 422}
+    assert pasted not in refused.text
+    events = db_session.scalars(
+        select(AuditEvent).where(
+            AuditEvent.action == "google_workspace.user_security.write_previewed"
+        )
+    ).all()
+    assert events
+    for event in events:
+        text = json.dumps(event.metadata_json)
+        assert pasted not in text and "fictional" not in text
+        assert "item_id" not in event.metadata_json
+        assert len(event.metadata_json["item_ref"]) == 16

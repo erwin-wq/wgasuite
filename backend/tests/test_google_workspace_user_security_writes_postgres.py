@@ -77,6 +77,7 @@ def _base_row(db: Session) -> dict[str, Any]:
         "expected_primary_email": "synthetic.user@example.com",
         "operation": "oauth_app_revoke",
         "item_key": CLIENT_ID,
+        "item_claim": CLIENT_ID,
         "item_label": "Synthetic Mail App",
         "state_fingerprint": "0" * 64,
         "status": "pending",
@@ -113,7 +114,16 @@ def test_postgres_one_row_per_user_operation_and_item(pg: sessionmaker[Session])
         db.commit()
         db.add(
             GoogleWorkspaceUserSecurityConfirmation(
-                token_digest="c" * 64, **{**values, "item_key": "other-client"}
+                token_digest="c" * 64,
+                **{**values, "item_key": "other-client", "item_claim": "other-client"},
+            )
+        )
+        db.commit()
+        # A preserved history row of the same item lives beside the live claim.
+        db.add(
+            GoogleWorkspaceUserSecurityConfirmation(
+                token_digest="d" * 64,
+                **{**values, "status": "succeeded", "item_claim": f"{CLIENT_ID}#{uuid4()}"},
             )
         )
         db.commit()

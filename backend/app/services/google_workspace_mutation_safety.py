@@ -288,11 +288,14 @@ def conflicting_user_mutation_exists(
     organization_id: UUID,
     target_google_id: str,
     ignore_confirmation_id: UUID | None = None,
+    include_user_security: bool = True,
 ) -> bool:
     """Check active cross-workflow claims after acquiring the shared target lock.
 
     ``ignore_confirmation_id`` lets a caller that is about to replace one specific, already
     final row (for example a completed user delete replaced by a restore preview) skip it.
+    ``include_user_security=False`` is only for the DIR-001.5 user-security family itself, which
+    serializes its own items per (operation, item) instead of per user.
     """
 
     from app.models import (  # Imported lazily to keep the kernel dependency-light.
@@ -318,6 +321,20 @@ def conflicting_user_mutation_exists(
         ):
             continue
         if confirmation_claim_is_active(confirmation.status, confirmation.expires_at):
+            return True
+    if include_user_security:
+        # DIR-001.5 keeps several rows per user (one per item); a write to Google that is still
+        # executing or has an unknown outcome blocks the other user write families.
+        from app.models import GoogleWorkspaceUserSecurityConfirmation
+
+        security = GoogleWorkspaceUserSecurityConfirmation
+        if db.scalars(
+            select(security.id).where(
+                security.organization_id == organization_id,
+                security.target_google_id == target_google_id,
+                security.status.in_(("executing", "unknown")),
+            )
+        ).first() is not None:
             return True
     return False
 

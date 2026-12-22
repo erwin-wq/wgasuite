@@ -14,6 +14,7 @@ ever recorded.
 
 from __future__ import annotations
 
+import hashlib
 from typing import Any
 from uuid import UUID
 
@@ -72,6 +73,7 @@ REJECTION_CODES = frozenset(
         GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_TARGET_PROTECTED,
         GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_PRIVILEGE_REQUIRED,
         GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_UNRESOLVED,
+        GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_IN_PROGRESS,
         GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_STATE_CHANGED,
         GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_CONFIRMATION_INVALID,
         GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_CONFIRMATION_EXPIRED,
@@ -103,6 +105,7 @@ USER_SECURITY_WRITE_HTTP_STATUS = {
     GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_PRIVILEGE_REQUIRED: status.HTTP_403_FORBIDDEN,
     GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_REJECTED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_UNRESOLVED: status.HTTP_409_CONFLICT,
+    GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_IN_PROGRESS: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_STATE_CHANGED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_CONFIRMATION_INVALID: (
         status.HTTP_400_BAD_REQUEST
@@ -138,6 +141,12 @@ def _outcome_for(error: GoogleWorkspaceError) -> str:
 
 def _google_reason(error: GoogleWorkspaceError) -> dict[str, object]:
     return {"google_reason": error.google_reason} if error.google_reason else {}
+
+
+def _item_reference(raw_item_key: str) -> str:
+    """Truncated SHA-256 of the presented item key; correlates retries without storing it."""
+
+    return hashlib.sha256(raw_item_key.strip().encode()).hexdigest()[:16]
 
 
 @user_security_writes_router.post(
@@ -211,7 +220,12 @@ def preview_google_workspace_user_security_write(
     require_user_status_admin(
         db=db, current_user=current_user, organization=organization, action=action
     )
-    metadata = {"security_operation": payload.operation, "item_id": payload.item_key.strip()}
+    # Never audit the raw input: an admin may paste a secret by mistake. Only a short, one-way
+    # reference is kept on failure; the success audit below records the key Google listed.
+    metadata = {
+        "security_operation": payload.operation,
+        "item_ref": _item_reference(payload.item_key),
+    }
     try:
         result = GoogleWorkspaceUserSecurityWriteService.from_settings(db).preview(
             actor=current_user,

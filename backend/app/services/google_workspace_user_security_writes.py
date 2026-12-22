@@ -77,10 +77,10 @@ from app.services.google_workspace_mutation_safety import (
     aware_utc,
     confirmation_is_expired,
     confirmation_token_digest,
+    conflicting_user_mutation_exists,
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
-    reject_pending_confirmation,
     transition_confirmation_status,
 )
 from app.services.google_workspace_privilege_preflight import require_customer_super_admin
@@ -110,6 +110,8 @@ TYPED_PREFIXES: dict[str, str] = {
     "app_password_delete": "DELETE APP PASSWORD",
 }
 TYPED_ACKNOWLEDGEMENT = "ACKNOWLEDGE UNKNOWN"
+# Final rows a new preview moves to a history claim instead of overwriting (as DIR-002.2).
+HISTORY_STATUSES = frozenset({"succeeded", "reconciled"})
 # The only Google methods this module may call. Asserted by tests (dynamic and static guards).
 ALLOWED_GOOGLE_METHODS = frozenset({"tokens.list", "asps.list", "tokens.delete", "asps.delete"})
 # OAuth client IDs are printable ASCII without whitespace (``123-abc.apps.googleusercontent.com``
@@ -210,6 +212,10 @@ class SecurityWriteAmbiguousError(GoogleWorkspaceError):
 
 class _InvalidListResponse(Exception):
     """A malformed list response; never carries response content."""
+
+
+def history_item_claim(item_key: str, confirmation_id: UUID) -> str:
+    return f"{item_key}#{confirmation_id}"
 
 
 def typed_confirmation_for(operation: str, item_key: str) -> str:
@@ -333,11 +339,26 @@ class GoogleWorkspaceUserSecurityWriteService:
                 model.organization_id == organization_id,
                 model.target_google_id == target.id,
                 model.operation == operation,
-                model.item_key == key,
+                model.item_claim == key,
             )
         )
         if existing is not None and existing.status in {"executing", "unknown"}:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_UNRESOLVED)
+        if (
+            existing is not None
+            and existing.status == "pending"
+            and existing.actor_user_id != actor.id
+            and not confirmation_is_expired(existing.expires_at)
+        ):
+            # Another admin's unexpired preview owns this item; never silently replace it.
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_IN_PROGRESS)
+        if conflicting_user_mutation_exists(
+            self.db,
+            organization_id=organization_id,
+            target_google_id=target.id,
+            include_user_security=False,
+        ):
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_IN_PROGRESS)
         grant = consume_reauthentication_grant(
             self.db,
             actor=actor,
@@ -368,12 +389,19 @@ class GoogleWorkspaceUserSecurityWriteService:
             "consumed_at": None,
         }
         try:
+            if existing is not None and existing.status in HISTORY_STATUSES:
+                # Keep the completed write as history (same pattern as DIR-002.2): move it off
+                # the live claim and start a fresh row for the new preview.
+                existing.item_claim = history_item_claim(key, existing.id)
+                self.db.flush()
+                existing = None
             if existing is None:
                 existing = model(
                     organization_id=organization_id,
                     target_google_id=target.id,
                     operation=operation,
                     item_key=key,
+                    item_claim=key,
                     **values,
                 )
                 self.db.add(existing)
@@ -431,7 +459,9 @@ class GoogleWorkspaceUserSecurityWriteService:
         # Local bindings (tenant, connector id/revision, session, reauthentication grant) are
         # re-validated from the database before any Google client is constructed.
         connector = tenant_connector(self.db, organization_id)
-        self._validate_local_bindings(confirmation, organization, connector, session_binding)
+        self._validate_local_bindings(
+            confirmation, organization, connector, session_binding, confirmation_token
+        )
         if not isinstance(typed_confirmation, str) or typed_confirmation.strip() != (
             typed_confirmation_for(confirmation.operation, confirmation.item_key)
         ):
@@ -443,33 +473,43 @@ class GoogleWorkspaceUserSecurityWriteService:
                 actor, organization_id, confirmation.target_google_id
             )
         except GoogleWorkspaceError:
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, confirmation_token)
             raise
         if (
             customer_id != confirmation.google_customer_id
             or target.id != confirmation.target_google_id
             or target.primary_email.casefold() != confirmation.expected_primary_email.casefold()
         ):
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, confirmation_token)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_STATE_CHANGED)
         operation: SecurityOperation = confirmation.operation  # type: ignore[assignment]
         # Serialize on the user, then re-read the item immediately before the single write.
         acquire_mutation_claim_lock(self.db, organization_id, f"user:{target.id}")
+        if conflicting_user_mutation_exists(
+            self.db,
+            organization_id=organization_id,
+            target_google_id=target.id,
+            include_user_security=False,
+        ):
+            # Another user write family holds this user; leave the preview pending for a retry.
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_IN_PROGRESS)
         try:
             item = self._require_item(
                 actor, organization_id, target.id, operation, confirmation.item_key
             )
         except GoogleWorkspaceError:
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, confirmation_token)
             raise
         if not secrets.compare_digest(
             self._state_fingerprint(customer_id, target, item), confirmation.state_fingerprint
         ):
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, confirmation_token)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_STATE_CHANGED)
         # Repeat the local binding check under the claim lock, in the consuming transaction.
         self.db.refresh(connector)
-        self._validate_local_bindings(confirmation, organization, connector, session_binding)
+        self._validate_local_bindings(
+            confirmation, organization, connector, session_binding, confirmation_token
+        )
         if not consume_confirmation(
             self.db,
             GoogleWorkspaceUserSecurityConfirmation,
@@ -838,7 +878,7 @@ class GoogleWorkspaceUserSecurityWriteService:
                 GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_CONFIRMATION_USED
             )
         if confirmation_is_expired(confirmation.expires_at):
-            reject_pending_confirmation(self.db, model, confirmation.id, "expired")
+            self._reject_pending(confirmation.id, token, status="expired")
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_CONFIRMATION_EXPIRED
             )
@@ -850,6 +890,7 @@ class GoogleWorkspaceUserSecurityWriteService:
         organization: Organization,
         connector: ConnectorConfig,
         session_binding: str,
+        confirmation_token: str,
     ) -> None:
         grant = self.db.get(
             WorkspaceTenantReauthenticationGrant, confirmation.reauthentication_grant_id
@@ -873,7 +914,7 @@ class GoogleWorkspaceUserSecurityWriteService:
             or not secrets.compare_digest(confirmation.session_binding_digest, session_binding)
             or not grant_ok
         ):
-            self._reject_pending(confirmation.id)
+            self._reject_pending(confirmation.id, confirmation_token)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_STATE_CHANGED)
 
     @staticmethod
@@ -980,12 +1021,27 @@ class GoogleWorkspaceUserSecurityWriteService:
 
     # Status helpers -------------------------------------------------------------------------
 
-    def _reject_pending(self, confirmation_id: UUID) -> None:
-        # Compare-and-set from pending: a duplicate execute whose checks fail must never
-        # overwrite a confirmation another request already consumed (executing/unknown/...).
-        reject_pending_confirmation(
-            self.db, GoogleWorkspaceUserSecurityConfirmation, confirmation_id, "rejected"
+    def _reject_pending(
+        self,
+        confirmation_id: UUID,
+        confirmation_token: str,
+        status: Literal["rejected", "expired"] = "rejected",
+    ) -> None:
+        # Compare-and-set from pending *for the presented token*: a duplicate execute whose
+        # checks fail must never overwrite a confirmation another request already consumed
+        # (executing/unknown/...), and a stale execute must never reject a newer preview that
+        # reused the same row.
+        model = GoogleWorkspaceUserSecurityConfirmation
+        self.db.execute(
+            update(model)
+            .where(
+                model.id == confirmation_id,
+                model.status == "pending",
+                model.token_digest == confirmation_token_digest(confirmation_token),
+            )
+            .values(status=status)
         )
+        self.db.commit()
 
     def _finish_execution(
         self, confirmation_id: UUID, status: Literal["unknown", "failed", "succeeded"]
