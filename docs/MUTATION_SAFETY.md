@@ -193,8 +193,10 @@ Alembic migration is required.
   presence or absence of the OU.
 
 - User-security writes (DIR-001.5) live in their own table
-  (`google_workspace_user_security_confirmations`, revision `0036`), one row per (user, operation,
-  item), and send exactly one `tokens.delete(userKey, clientId)` or `asps.delete(userKey, codeId)`
+  (`google_workspace_user_security_confirmations`, revision `0036`), one live row per (user,
+  operation, item) with succeeded/reconciled rows kept as history, take part in the `user:<id>`
+  cross-workflow claim (executing/unknown security rows block sibling user writes; active sibling
+  claims block security previews and executes), and send exactly one `tokens.delete(userKey, clientId)` or `asps.delete(userKey, codeId)`
   through the customer-admin-gated `for_user_security_writes` factory (same isolated
   `admin.directory.user.security` scope as the DIR-001.4 reads; the read factory is unchanged and
   only backs the list calls). The state fingerprint covers the user identity and admin flags plus

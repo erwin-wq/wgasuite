@@ -49,10 +49,20 @@
 
 ## Checkpoint A — storage and migration
 
-- New table `google_workspace_user_security_confirmations`, one row per
-  (organization, user ID, operation, item key) (`uq_google_user_security_item`), digest-only
-  `token_digest` (unique). An unknown outcome on one item does not block another item of the same
-  user.
+- New table `google_workspace_user_security_confirmations`, one live row per
+  (organization, user ID, operation, item) via `item_claim` (`uq_google_user_security_item`),
+  digest-only `token_digest` (unique). A new preview moves a `succeeded`/`reconciled` row to the
+  history claim `<item_key>#<row id>` instead of overwriting it (same pattern as DIR-002.2);
+  `rejected`/`failed`/`expired` rows are reused in place. An unknown outcome on one item does not
+  block another item of the same user.
+- An unexpired `pending` preview of another administrator is never replaced: the second preview
+  is refused with `user_security_write_in_progress` (409) until it is executed or expires.
+- Pre-consume rejections are a compare-and-set on (row id, `pending`, digest of the presented
+  token), so a stale execute can never reject a newer preview on the reused row.
+- Cross-workflow claim: preview and execute call `conflicting_user_mutation_exists` under the
+  `user:<id>` lock (an active status/org-unit/update claim refuses with
+  `user_security_write_in_progress`; the pending preview stays usable). Conversely, a security row
+  that is `executing` or `unknown` blocks the sibling user write families for that user.
 - CHECK constraints: status as in sibling tables (including `invalidated`), operation in
   (`oauth_app_revoke`, `app_password_delete`), non-empty `item_key`. `reauthentication_grant_id`
   is NOT NULL with FK `ON DELETE RESTRICT`.
@@ -100,7 +110,9 @@
   `write_executed`, `write_reconciled`, `write_resolved`. Metadata keys avoid the
   `token`/`password` fragments the sanitizer drops (`security_operation`, `item_id`,
   `confirmation_consumed`, …) and carry only the user ID, operation, client ID or code ID and
-  states.
+  states. A refused preview never audits the raw input (an admin may paste a secret by mistake):
+  it records `item_ref`, the first 16 hex characters of its SHA-256; `item_id` is only recorded
+  for keys that Google listed for the user.
 
 ## Checkpoint C — frontend
 
