@@ -40,6 +40,7 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     confirmation_blocks_new_preview,
     confirmation_claim_is_active,
@@ -49,6 +50,7 @@ from app.services.google_workspace_mutation_safety import (
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
+    reissue_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_user_creation import GoogleWorkspaceUserCreationService
@@ -222,6 +224,7 @@ class GoogleWorkspaceUserUpdateService:
         changes: Mapping[str, Any],
     ) -> ProfileUpdateResult:
         normalized = self._normalize_changes(changes)
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self._confirmation(
             actor, organization_id, "profile_update", confirmation_token, normalized
         )
@@ -230,16 +233,20 @@ class GoogleWorkspaceUserUpdateService:
         )
         raw = self._read_raw(actor, organization_id, target.id)
         payload, _ = self._build_profile_payload(raw, normalized, actor, organization_id)
-        self._validate_bound_state(confirmation, organization, connector, target, raw, payload)
+        self._validate_bound_state(
+            confirmation, organization, connector, target, raw, payload, token_digest=digest
+        )
         self._consume(confirmation, confirmation_token)
-        response = self._guarded_write(actor, organization_id, target.id, payload, confirmation)
-        self._validate_response_identity(response, confirmation)
+        response = self._guarded_write(
+            actor, organization_id, target.id, payload, confirmation, token_digest=digest
+        )
+        self._validate_response_identity(response, confirmation, token_digest=digest)
         if not self._profile_matches(response, normalized):
-            self._status(confirmation.id, "unknown")
+            self._status(confirmation.id, "unknown", digest)
             raise UserUpdateAmbiguousError(
                 GoogleWorkspaceErrorCode.GOOGLE_API_ERROR, confirmation.id
             )
-        self._status(confirmation.id, "succeeded")
+        self._status(confirmation.id, "succeeded", digest)
         return ProfileUpdateResult(
             target_google_id=target.id,
             primary_email=self._required_text(response.get("primaryEmail")),
@@ -318,6 +325,7 @@ class GoogleWorkspaceUserUpdateService:
                 GoogleWorkspaceErrorCode.GOOGLE_USER_RENAME_TYPED_CONFIRMATION_INVALID
             )
         changes = {"new_primary_email": email}
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self._confirmation(
             actor, organization_id, "primary_email_rename", confirmation_token, changes
         )
@@ -328,7 +336,13 @@ class GoogleWorkspaceUserUpdateService:
         self._ensure_address_available(actor, organization_id, target.customer_id, email)
         raw = self._read_raw(actor, organization_id, target.id)
         self._validate_bound_state(
-            confirmation, organization, connector, target, raw, {"primaryEmail": email}
+            confirmation,
+            organization,
+            connector,
+            target,
+            raw,
+            {"primaryEmail": email},
+            token_digest=digest,
         )
         self._consume(confirmation, confirmation_token)
         response = self._guarded_write(
@@ -337,8 +351,11 @@ class GoogleWorkspaceUserUpdateService:
             target.id,
             {"primaryEmail": email},
             confirmation,
+            token_digest=digest,
         )
-        self._validate_response_identity(response, confirmation, expected_email=email)
+        self._validate_response_identity(
+            response, confirmation, expected_email=email, token_digest=digest
+        )
         aliases = response.get("aliases")
         alias_observed = (
             any(
@@ -349,7 +366,7 @@ class GoogleWorkspaceUserUpdateService:
             if isinstance(aliases, list)
             else None
         )
-        self._status(confirmation.id, "succeeded")
+        self._status(confirmation.id, "succeeded", digest)
         return RenameResult(
             target_google_id=target.id,
             previous_primary_email=confirmation.expected_primary_email,
@@ -771,10 +788,11 @@ class GoogleWorkspaceUserUpdateService:
                 )
                 self.db.add(existing)
             else:
-                for key, value in values.items():
-                    setattr(existing, key, value)
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceUserUpdateConfirmation, existing, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_USED
@@ -809,7 +827,7 @@ class GoogleWorkspaceUserUpdateService:
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_USED
             )
         if confirmation_is_expired(confirmation.expires_at):
-            self._status(confirmation.id, "expired")
+            self._status(confirmation.id, "expired", confirmation_token_digest(token))
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_EXPIRED
             )
@@ -823,6 +841,8 @@ class GoogleWorkspaceUserUpdateService:
         target: GoogleWorkspaceUserLookupResult,
         raw: dict[str, Any],
         payload: Mapping[str, Any],
+        *,
+        token_digest: str,
     ) -> None:
         if (
             organization.customer_id != confirmation.customer_id
@@ -834,7 +854,7 @@ class GoogleWorkspaceUserUpdateService:
             or self._state_fingerprint(raw) != confirmation.state_fingerprint
             or not payload
         ):
-            self._status(confirmation.id, "rejected")
+            self._status(confirmation.id, "rejected", token_digest)
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_STATE_CHANGED)
 
     def _consume(self, confirmation: GoogleWorkspaceUserUpdateConfirmation, token: str) -> None:
@@ -884,14 +904,16 @@ class GoogleWorkspaceUserUpdateService:
         user_id: str,
         payload: Mapping[str, Any],
         confirmation: GoogleWorkspaceUserUpdateConfirmation,
+        *,
+        token_digest: str,
     ) -> dict[str, Any]:
         try:
             return self._write(actor, organization_id, user_id, payload)
         except GoogleWorkspaceError as error:
             if is_ambiguous_mutation_error(error) or isinstance(error, UserUpdateAmbiguousError):
-                self._status(confirmation.id, "unknown")
+                self._status(confirmation.id, "unknown", token_digest)
                 raise UserUpdateAmbiguousError(error.code, confirmation.id) from None
-            self._status(confirmation.id, "failed")
+            self._status(confirmation.id, "failed", token_digest)
             raise
 
     def _validate_response_identity(
@@ -900,6 +922,7 @@ class GoogleWorkspaceUserUpdateService:
         confirmation: GoogleWorkspaceUserUpdateConfirmation,
         *,
         expected_email: str | None = None,
+        token_digest: str,
     ) -> None:
         if (
             response.get("id") != confirmation.target_google_id
@@ -907,7 +930,7 @@ class GoogleWorkspaceUserUpdateService:
             or self._required_text(response.get("primaryEmail")).casefold()
             != (expected_email or confirmation.expected_primary_email).casefold()
         ):
-            self._status(confirmation.id, "unknown")
+            self._status(confirmation.id, "unknown", token_digest)
             raise UserUpdateAmbiguousError(
                 GoogleWorkspaceErrorCode.GOOGLE_API_ERROR, confirmation.id
             )
@@ -1097,12 +1120,13 @@ class GoogleWorkspaceUserUpdateService:
             return True
         return confirmation_blocks_new_preview(confirmation.status, confirmation.expires_at)
 
-    def _status(self, confirmation_id: UUID, status: str) -> None:
-        set_confirmation_status(
+    def _status(self, confirmation_id: UUID, status: str, token_digest: str) -> bool:
+        return set_confirmation_status(
             self.db,
             GoogleWorkspaceUserUpdateConfirmation,
             confirmation_id,
             status,  # type: ignore[arg-type]
+            token_digest=token_digest,
         )
 
     @staticmethod

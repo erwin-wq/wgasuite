@@ -35,13 +35,15 @@ from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
-    confirmation_blocks_new_preview,
+    ConfirmationReissueConflict,
+    confirmation_blocks_preview_without_resolver,
     confirmation_is_expired,
     confirmation_token_digest,
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
     mark_confirmation_reconciled,
+    reissue_confirmation,
     reject_pending_confirmation,
     set_confirmation_status,
 )
@@ -188,6 +190,15 @@ class GoogleWorkspaceGmailDelegationService:
         confirmation = self.db.scalar(statement)
         if confirmation is not None and self._confirmation_blocks_new_preview(confirmation):
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_USED)
+        reissue_values = {
+            "actor_user_id": actor.id,
+            "owner_primary_email": owner.primary_email,
+            "delegate_primary_email": delegate.primary_email,
+            "token_digest": grant.token_digest,
+            "status": "pending",
+            "expires_at": grant.expires_at,
+            "consumed_at": None,
+        }
         if confirmation is None:
             confirmation = GoogleWorkspaceDelegateConfirmation(
                 organization_id=organization_id,
@@ -202,13 +213,13 @@ class GoogleWorkspaceGmailDelegationService:
             )
             self.db.add(confirmation)
         else:
-            confirmation.actor_user_id = actor.id
-            confirmation.owner_primary_email = owner.primary_email
-            confirmation.delegate_primary_email = delegate.primary_email
-            confirmation.token_digest = grant.token_digest
-            confirmation.status = "pending"
-            confirmation.expires_at = grant.expires_at
-            confirmation.consumed_at = None
+            try:
+                self._reissue(confirmation, reissue_values)
+            except ConfirmationReissueConflict:
+                self.db.rollback()
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_USED
+                ) from None
         try:
             self.db.commit()
         except IntegrityError:
@@ -222,14 +233,14 @@ class GoogleWorkspaceGmailDelegationService:
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_USED
                 ) from None
-            confirmation.actor_user_id = actor.id
-            confirmation.owner_primary_email = owner.primary_email
-            confirmation.delegate_primary_email = delegate.primary_email
-            confirmation.token_digest = grant.token_digest
-            confirmation.status = "pending"
-            confirmation.expires_at = grant.expires_at
-            confirmation.consumed_at = None
-            self.db.commit()
+            try:
+                self._reissue(confirmation, reissue_values)
+                self.db.commit()
+            except ConfirmationReissueConflict:
+                self.db.rollback()
+                raise GoogleWorkspaceError(
+                    GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_USED
+                ) from None
 
         effect = (
             "The delegate will be able to read, send, and delete messages in the mailbox. "
@@ -271,7 +282,11 @@ class GoogleWorkspaceGmailDelegationService:
         now = datetime.now(UTC)
         if confirmation_is_expired(confirmation.expires_at, now=now):
             reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "expired"
+                self.db,
+                type(confirmation),
+                confirmation.id,
+                "expired",
+                token_digest=token_digest,
             )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_EXPIRED)
 
@@ -289,7 +304,11 @@ class GoogleWorkspaceGmailDelegationService:
             or delegate.primary_email.casefold() != confirmation.delegate_primary_email.casefold()
         ):
             reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "rejected"
+                self.db,
+                type(confirmation),
+                confirmation.id,
+                "rejected",
+                token_digest=token_digest,
             )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_CONFIRMATION_INVALID)
 
@@ -297,12 +316,20 @@ class GoogleWorkspaceGmailDelegationService:
         existing = self._find_delegate(current, delegate.primary_email)
         if operation == "create" and existing is not None:
             reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "rejected"
+                self.db,
+                type(confirmation),
+                confirmation.id,
+                "rejected",
+                token_digest=token_digest,
             )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_DELEGATE_ALREADY_EXISTS)
         if operation == "remove" and existing is None:
             reject_pending_confirmation(
-                self.db, type(confirmation), confirmation.id, "rejected"
+                self.db,
+                type(confirmation),
+                confirmation.id,
+                "rejected",
+                token_digest=token_digest,
             )
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GMAIL_DELEGATE_NOT_FOUND)
 
@@ -325,19 +352,19 @@ class GoogleWorkspaceGmailDelegationService:
             )
         except GoogleWorkspaceError as error:
             if is_ambiguous_mutation_error(error):
-                self._set_confirmation_status(confirmation.id, "unknown")
+                self._set_confirmation_status(confirmation.id, "unknown", token_digest)
                 raise GmailDelegateMutationAmbiguousError(error.code, confirmation.id) from None
-            self._set_confirmation_status(confirmation.id, "failed")
+            self._set_confirmation_status(confirmation.id, "failed", token_digest)
             raise
         except Exception as error:
             mapped = self._map_gmail_error(error, operation=operation)
             if is_ambiguous_mutation_error(mapped):
-                self._set_confirmation_status(confirmation.id, "unknown")
+                self._set_confirmation_status(confirmation.id, "unknown", token_digest)
                 raise GmailDelegateMutationAmbiguousError(mapped.code, confirmation.id) from None
-            self._set_confirmation_status(confirmation.id, "failed")
+            self._set_confirmation_status(confirmation.id, "failed", token_digest)
             raise mapped from None
 
-        self._set_confirmation_status(confirmation.id, "succeeded")
+        self._set_confirmation_status(confirmation.id, "succeeded", token_digest)
         outcome: Literal["created", "removed"] = (
             "created" if operation == "create" else "removed"
         )
@@ -541,20 +568,39 @@ class GoogleWorkspaceGmailDelegationService:
             customer_id=owner.customer_id,
         )
 
-    def _set_confirmation_status(self, confirmation_id: UUID, status: str) -> None:
+    def _reissue(
+        self, confirmation: GoogleWorkspaceDelegateConfirmation, values: dict[str, Any]
+    ) -> None:
+        # Conditional: never resets a row consumed since this preview read it.
+        reissue_confirmation(
+            self.db,
+            GoogleWorkspaceDelegateConfirmation,
+            confirmation,
+            values,
+            recover_stale_in_flight=True,
+        )
+
+    def _set_confirmation_status(
+        self, confirmation_id: UUID, status: str, token_digest: str
+    ) -> None:
+        # Post-write outcome of this attempt only; a stale outcome is a logged no-op and the
+        # caller still reports what Google answered to its own request.
         set_confirmation_status(
             self.db,
             GoogleWorkspaceDelegateConfirmation,
             confirmation_id,
             status,  # type: ignore[arg-type]
+            token_digest=token_digest,
         )
 
     @staticmethod
     def _confirmation_blocks_new_preview(
         confirmation: GoogleWorkspaceDelegateConfirmation,
     ) -> bool:
-        return confirmation_blocks_new_preview(
-            confirmation.status, confirmation.expires_at
+        # No resolver exists for this family: an aged in-flight row is recoverable by a new
+        # preview, a fresh one blocks (same rule as reissue_confirmation's opt-in).
+        return confirmation_blocks_preview_without_resolver(
+            confirmation.status, confirmation.expires_at, confirmation.consumed_at
         )
 
     @staticmethod
@@ -633,10 +679,10 @@ class GoogleWorkspaceGmailDelegationReconciliationService:
         operation: DelegateOperation,
         confirmation_token: str,
     ) -> GmailDelegateReconciliationResult:
+        token_digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
             select(GoogleWorkspaceDelegateConfirmation).where(
-                GoogleWorkspaceDelegateConfirmation.token_digest
-                == confirmation_token_digest(confirmation_token),
+                GoogleWorkspaceDelegateConfirmation.token_digest == token_digest,
                 GoogleWorkspaceDelegateConfirmation.organization_id == organization_id,
                 GoogleWorkspaceDelegateConfirmation.operation == operation,
                 GoogleWorkspaceDelegateConfirmation.actor_user_id == actor.id,
@@ -724,9 +770,15 @@ class GoogleWorkspaceGmailDelegationReconciliationService:
                     self.db,
                     GoogleWorkspaceDelegateConfirmation,
                     confirmation.id,
+                    token_digest=token_digest,
                 ):
                     self.db.refresh(confirmation)
-                    if confirmation.status != "reconciled":
+                    # Only a concurrent reconcile of this same attempt counts as concluded; a
+                    # row re-issued for a later attempt does not.
+                    if (
+                        confirmation.status != "reconciled"
+                        or confirmation.token_digest != token_digest
+                    ):
                         raise GmailDelegateReconciliationError(
                             GoogleWorkspaceErrorCode.GMAIL_RECONCILIATION_NOT_AVAILABLE,
                             confirmation.id,

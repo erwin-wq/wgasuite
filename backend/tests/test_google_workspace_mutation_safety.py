@@ -165,16 +165,43 @@ def test_reconciliation_transition_only_accepts_unknown_confirmation(
     db_session.commit()
 
     assert not mark_confirmation_reconciled(
-        db_session, GoogleWorkspaceDelegateConfirmation, confirmation.id
+        db_session,
+        GoogleWorkspaceDelegateConfirmation,
+        confirmation.id,
+        token_digest=grant.token_digest,
     )
-    set_confirmation_status(
-        db_session, GoogleWorkspaceDelegateConfirmation, confirmation.id, "unknown"
+    # A post-write status never applies to a row that was not consumed.
+    assert not set_confirmation_status(
+        db_session,
+        GoogleWorkspaceDelegateConfirmation,
+        confirmation.id,
+        "unknown",
+        token_digest=grant.token_digest,
+    )
+    assert consume_confirmation(
+        db_session,
+        GoogleWorkspaceDelegateConfirmation,
+        confirmation_id=confirmation.id,
+        token_digest=grant.token_digest,
+    )
+    assert set_confirmation_status(
+        db_session,
+        GoogleWorkspaceDelegateConfirmation,
+        confirmation.id,
+        "unknown",
+        token_digest=grant.token_digest,
     )
     assert mark_confirmation_reconciled(
-        db_session, GoogleWorkspaceDelegateConfirmation, confirmation.id
+        db_session,
+        GoogleWorkspaceDelegateConfirmation,
+        confirmation.id,
+        token_digest=grant.token_digest,
     )
     assert not mark_confirmation_reconciled(
-        db_session, GoogleWorkspaceDelegateConfirmation, confirmation.id
+        db_session,
+        GoogleWorkspaceDelegateConfirmation,
+        confirmation.id,
+        token_digest=grant.token_digest,
     )
 
 

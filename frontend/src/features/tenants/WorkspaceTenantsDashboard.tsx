@@ -257,8 +257,8 @@ export function WorkspaceTenantsDashboard({
             setSelectedId(tenant.id);
           }}
         >
-          <span className="sr-only">View details for</span>
-          <strong>{tenant.display_name}</strong>
+          <span className="sr-only">View details for</span>{" "}
+          <strong>{tenant.display_name}</strong>{" "}
           <span>{tenant.organization_name}</span>
         </button>
       )

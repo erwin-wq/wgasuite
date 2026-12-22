@@ -60,6 +60,7 @@ from app.services.google_workspace_deleted_users import (
 from app.services.google_workspace_mutation_safety import (
     RECONCILIATION_REQUEST_TIMEOUT_SECONDS,
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     confirmation_blocks_new_preview,
     confirmation_claim_is_active,
@@ -69,6 +70,9 @@ from app.services.google_workspace_mutation_safety import (
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
+    orgunit_claim,
+    orgunit_delete_is_active,
+    reissue_confirmation,
     set_confirmation_status,
 )
 from app.services.google_workspace_orgunits import (
@@ -283,6 +287,11 @@ class GoogleWorkspaceUserUndeleteService:
         acquire_mutation_claim_lock(
             self.db, organization_id, f"address:{deleted.primary_email.casefold()}"
         )
+        # Cross-workflow OU claim (lock order: user < address < orgunit): no restore into an OU
+        # whose delete is pending or unresolved.
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(unit.id))
+        if orgunit_delete_is_active(self.db, organization_id=organization_id, org_unit_id=unit.id):
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING)
         existing = self.db.scalar(
             select(GoogleWorkspaceUserUpdateConfirmation).where(
                 GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
@@ -371,10 +380,11 @@ class GoogleWorkspaceUserUndeleteService:
                 )
                 self.db.add(existing)
             else:
-                for key, value in values.items():
-                    setattr(existing, key, value)
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceUserUpdateConfirmation, existing, values
+                )
             self.db.commit()
-        except IntegrityError:
+        except (IntegrityError, ConfirmationReissueConflict):
             self.db.rollback()
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
@@ -420,6 +430,7 @@ class GoogleWorkspaceUserUndeleteService:
     ) -> UserUndeleteResult:
         self._authorize(actor, organization_id)
         self._validate_intent(reason, org_unit_id, restore_limits_acknowledged)
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self._pending_confirmation(
             actor,
             organization_id,
@@ -440,12 +451,12 @@ class GoogleWorkspaceUserUndeleteService:
         except GoogleWorkspaceError as error:
             # The bound deleted record or its address no longer qualifies: the approval is dead.
             if error.code in STATE_DEPENDENT_CODES:
-                self._status(confirmation.id, "rejected")
+                self._status(confirmation.id, "rejected", digest)
                 raise GoogleWorkspaceError(
                     GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_STATE_CHANGED
                 ) from None
             raise
-        self._validate_bound_state(confirmation, resolved, session_binding)
+        self._validate_bound_state(confirmation, resolved, session_binding, digest)
         unit = resolved.org_unit
         assert unit is not None
         if typed_confirmation.strip().casefold() != self.typed_confirmation(
@@ -454,11 +465,19 @@ class GoogleWorkspaceUserUndeleteService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_TYPED_CONFIRMATION_INVALID
             )
+        acquire_mutation_claim_lock(self.db, organization_id, f"user:{resolved.deleted.id}")
+        acquire_mutation_claim_lock(
+            self.db, organization_id, f"address:{resolved.deleted.primary_email.casefold()}"
+        )
+        acquire_mutation_claim_lock(self.db, organization_id, orgunit_claim(unit.id))
+        if orgunit_delete_is_active(self.db, organization_id=organization_id, org_unit_id=unit.id):
+            self._status(confirmation.id, "rejected", digest)
+            raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_ORGUNIT_DELETE_PENDING)
         if not consume_confirmation(
             self.db,
             GoogleWorkspaceUserUpdateConfirmation,
             confirmation_id=confirmation.id,
-            token_digest=confirmation_token_digest(confirmation_token),
+            token_digest=digest,
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
@@ -467,11 +486,11 @@ class GoogleWorkspaceUserUndeleteService:
             self._write(actor, organization_id, resolved.deleted.id, unit.path)
         except GoogleWorkspaceError as error:
             if is_ambiguous_mutation_error(error):
-                self._status(confirmation.id, "unknown")
+                self._status(confirmation.id, "unknown", digest)
                 raise UserUndeleteAmbiguousError(error.code, confirmation.id) from None
-            self._status(confirmation.id, "failed")
+            self._status(confirmation.id, "failed", digest)
             raise
-        self._status(confirmation.id, "succeeded")
+        self._status(confirmation.id, "succeeded", digest)
         return UserUndeleteResult(
             target_google_id=resolved.deleted.id,
             primary_email=resolved.deleted.primary_email,
@@ -496,10 +515,10 @@ class GoogleWorkspaceUserUndeleteService:
         restore_limits_acknowledged: bool,
     ) -> UserUndeleteReconciliationResult:
         self._authorize(actor, organization_id)
+        digest = confirmation_token_digest(confirmation_token)
         confirmation = self.db.scalar(
             select(GoogleWorkspaceUserUpdateConfirmation).where(
-                GoogleWorkspaceUserUpdateConfirmation.token_digest
-                == confirmation_token_digest(confirmation_token),
+                GoogleWorkspaceUserUpdateConfirmation.token_digest == digest,
                 GoogleWorkspaceUserUpdateConfirmation.organization_id == organization_id,
                 GoogleWorkspaceUserUpdateConfirmation.actor_user_id == actor.id,
                 GoogleWorkspaceUserUpdateConfirmation.operation == OPERATION,
@@ -541,7 +560,7 @@ class GoogleWorkspaceUserUndeleteService:
         # it as failed, so the target is no longer blocked and a new restore needs a fresh review.
         restored = observed == "active"
         if not finalize_unresolved_confirmation(
-            self.db, confirmation.id, "reconciled" if restored else "failed"
+            self.db, confirmation.id, "reconciled" if restored else "failed", token_digest=digest
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_RECONCILIATION_NOT_AVAILABLE
@@ -779,7 +798,7 @@ class GoogleWorkspaceUserUndeleteService:
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_USED
             )
         if confirmation_is_expired(confirmation.expires_at):
-            self._status(confirmation.id, "expired")
+            self._status(confirmation.id, "expired", confirmation_token_digest(token))
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_CONFIRMATION_EXPIRED
             )
@@ -790,6 +809,7 @@ class GoogleWorkspaceUserUndeleteService:
         confirmation: GoogleWorkspaceUserUpdateConfirmation,
         resolved: _ResolvedRestore,
         session_binding: str,
+        token_digest: str,
     ) -> None:
         grant = (
             self.db.get(
@@ -813,7 +833,7 @@ class GoogleWorkspaceUserUndeleteService:
             or grant.operation != OPERATION
             or grant.session_binding_digest != session_binding
         ):
-            self._status(confirmation.id, "rejected")
+            self._status(confirmation.id, "rejected", token_digest)
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_STATE_CHANGED
             )
@@ -911,12 +931,13 @@ class GoogleWorkspaceUserUndeleteService:
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UNDELETE_INPUT_INVALID
             )
 
-    def _status(self, confirmation_id: UUID, status: str) -> None:
-        set_confirmation_status(
+    def _status(self, confirmation_id: UUID, status: str, token_digest: str) -> bool:
+        return set_confirmation_status(
             self.db,
             GoogleWorkspaceUserUpdateConfirmation,
             confirmation_id,
             status,  # type: ignore[arg-type]
+            token_digest=token_digest,
         )
 
 

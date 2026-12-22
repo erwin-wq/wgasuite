@@ -730,17 +730,20 @@ def _ambiguous_setting(setup: Setup) -> Any:
     return preview
 
 
-def _force_status(db: Session, status: str) -> None:
+def _force_status(db: Session, status: str, *, consumed_minutes_ago: int | None = None) -> None:
     confirmation = db.query(GoogleWorkspaceUserUpdateConfirmation).one()
     confirmation.status = status
+    if consumed_minutes_ago is not None:
+        confirmation.consumed_at = datetime.now(UTC) - timedelta(minutes=consumed_minutes_ago)
     db.commit()
 
 
 def test_reconcile_finalizes_row_left_executing_after_crash(db_session: Session) -> None:
     setup = setup_service(db_session, [TimeoutError("simulated timeout")])
     preview = _ambiguous_setting(setup)
-    # Simulate a worker that died after consuming the confirmation but before recording.
-    _force_status(db_session, "executing")
+    # Simulate a worker that died after consuming the confirmation but before recording; the
+    # row is only reconcilable once it is past the execution lease.
+    _force_status(db_session, "executing", consumed_minutes_ago=11)
     setup.lookup.target = replace(setup.lookup.target, profile=profile(True))
 
     result = setup.service.reconcile(
@@ -772,7 +775,7 @@ def test_reconcile_of_executing_reset_moves_to_unknown_so_it_can_be_acknowledged
             new_password="Temporary-Only-Password-27!",
             session_binding="session-binding",
         )
-    _force_status(db_session, "executing")
+    _force_status(db_session, "executing", consumed_minutes_ago=11)
 
     result = setup.service.reconcile(
         actor=setup.actor,
@@ -791,6 +794,29 @@ def test_reconcile_of_executing_reset_moves_to_unknown_so_it_can_be_acknowledged
         confirmation_token=preview.confirmation_token,
     )
     assert acknowledged.status == "acknowledged_unknown"
+
+
+def test_reconcile_refuses_executing_row_inside_the_lease(db_session: Session) -> None:
+    setup = setup_service(db_session, [TimeoutError("simulated timeout")])
+    preview = _ambiguous_setting(setup)
+    _force_status(db_session, "executing", consumed_minutes_ago=1)
+    setup.lookup.target = replace(setup.lookup.target, profile=profile(True))
+
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        setup.service.reconcile(
+            actor=setup.actor,
+            organization_id=setup.organization.id,
+            confirmation_token=preview.confirmation_token,
+            reason="account_recovery",
+            change_password_at_next_login=True,
+        )
+
+    assert (
+        caught.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_USER_PASSWORD_RECONCILIATION_NOT_AVAILABLE
+    )
+    db_session.expire_all()
+    assert db_session.query(GoogleWorkspaceUserUpdateConfirmation).one().status == "executing"
 
 
 def test_reconcile_does_not_claim_observation_when_row_cannot_be_finalized(

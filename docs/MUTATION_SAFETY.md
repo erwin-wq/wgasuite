@@ -36,6 +36,113 @@ metadata validation. Authorization, connector resolution, Google clients, identi
 eligibility and the read/write calls remain in the family services. This keeps the common
 invariants testable without creating a generic framework that could widen privileges.
 
+## Conditional status transitions
+
+There is no unconditional confirmation status write. Every transition is a compare-and-set
+against the state it may legally come from **and the token digest of the attempt the caller
+holds** (`transition_confirmation_status(..., token_digest=...)`):
+
+| Transition | Allowed prior state | Kernel helper |
+| --- | --- | --- |
+| `pending` → `executing` | `pending`, unexpired, matching token digest | `consume_confirmation` |
+| → `rejected` / `expired` (pre-consume) | `pending`, this attempt's digest | `reject_pending_confirmation` |
+| → `succeeded` / `failed` / `unknown` (post-write) | `executing`, this attempt's digest (the row this request consumed) | `finish_confirmation_execution` |
+| → `reconciled` / `failed` (reconcile, resolve-unknown) | `unknown`, this attempt's digest | `conclude_unknown_confirmation`, `mark_confirmation_reconciled` |
+| → `reconciled` / `failed` (stale-lease resolver) | `unknown`, or `executing` consumed more than `EXECUTION_LEASE` (10 min) ago, this attempt's digest | `conclude_unresolved_confirmation` |
+| preview re-issue of the existing row → `pending` (new token) | exactly the status **and** token digest the preview read, never `executing`/`unknown` (opt-in exception below) | `reissue_confirmation` |
+
+`set_confirmation_status` maps a target status onto these rules (`failed` means post-write
+there; a reconciliation that concludes `failed` calls `conclude_unknown_confirmation`). Because a
+row is reused per target, the token-digest binding matters: without it a late outcome, reconcile
+or rejection of attempt 1 (matching only id + status) could close attempt 2 after a new preview
+re-issued the row. Execute and reconcile paths take the digest from the token the request holds
+(captured before any commit, never re-read from a row that a commit may have reloaded); resolvers
+that work by correlation ID capture the row's digest when they read and check it.
+
+A stale transition is a logged no-op, so a late post-write outcome can never overwrite a row that
+a reconcile, resolve-unknown or stale-lease resolver already concluded, and two concurrent
+reconciles conclude once. A caller that *concludes* an outcome (reconcile, resolve-unknown) must
+check the boolean and report "not available" when nothing changed; only post-write `finish` results
+may be ignored, because the request then reports what Google answered to it.
+
+`backend/tests/test_confirmation_stale_transitions.py` proves this per family (including late
+outcome, late reconcile and stale reject across two attempts) and holds an AST guard over the
+service modules that rejects: direct `.status`/`.token_digest`/`.expires_at`/`.consumed_at`
+assignments, any `setattr()` on a row, `.values(status=...)` without a status condition,
+`.values(**mapping)` (which would hide the columns written), a kernel transition call without
+`token_digest=`, and an unused result of a concluding transition (`conclude_*`,
+`mark_confirmation_reconciled`, `finalize_unresolved_confirmation`, or a `"reconciled"`
+`set_confirmation_status`). The guard skips four modules: the kernel itself
+(`google_workspace_mutation_safety.py`), `google_workspace_connection.py` (connector/evidence
+status, not a confirmation family) and the two families hardened in their own PRs,
+`google_workspace_group_changes.py` and `google_workspace_user_security.py`. Until those adopt
+the binding, `transition_confirmation_status` still accepts `token_digest=None` (id + status only);
+every other helper requires the digest. The guard only sees calls of the kernel helpers by name: a
+family wrapper (for example `self._status(...)`) is checked where it calls the kernel.
+
+A preview that reuses a target's existing row must call `reissue_confirmation`: a conditional
+UPDATE `WHERE id = … AND status = <read status> AND token_digest = <read digest>`. It refuses an
+`executing`/`unknown` row, and it refuses a row whose status or digest was expired (for example by
+a commit) after the preview read and validated it, rather than silently re-reading it. If no row
+matches, the family refuses the preview with its "confirmation in use" error. Without this, an
+execute that consumed the row and wrote to Google between the preview's read and its unconditional
+ORM overwrite would see its row reset to `pending` with a fresh token, and a second execute could
+send a second write. `backend/tests/test_confirmation_reissue_race.py` injects that consume + write
+into the re-issue window for all 16 families (and `..._postgres.py` across real sessions for
+Gmail delegation and user status); user status execute also takes the preview's `user:` claim.
+
+### Families without a resolver: recovery by a new preview
+
+Gmail delegation, group membership add/remove, group member role, OU create, OU description,
+user OU move and user status have no reconcile-by-correlation or stale-lease resolver; their only
+way out of a timed-out write is a new preview. They pass
+`reissue_confirmation(..., recover_stale_in_flight=True)` and gate the preview with
+`confirmation_blocks_preview_without_resolver`, which agree on one rule
+(`confirmation_is_stale_in_flight`):
+
+* `unknown` stays blocking until its five-minute confirmation window has expired;
+* `executing` stays blocking until it was consumed more than `EXECUTION_LEASE` ago, so a live
+  request is never overwritten (past the five-minute window but inside the lease still blocks);
+* the status + digest compare-and-set still applies, so a row a resolver concluded or another
+  preview replaced meanwhile is refused.
+
+A fresh in-flight row gives the family's normal "confirmation in use" error. User OU move and
+user status also skip only their *own* stale row in the shared user claim
+(`conflicting_user_mutation_exists(..., own_model_recovering_stale=...)`); for every other user
+workflow that row stays an active claim until it is replaced. The OU delete conflict check treats
+a stale in-flight user OU move, OU create or OU description row as no longer conflicting (the same
+rule); standard-user creation rows stay strict. Families with a resolver keep the strict
+re-issue. `backend/tests/test_confirmation_stale_in_flight_recovery.py` covers every family and
+status (fresh blocked, inside-lease blocked, aged recoverable).
+
+## Claim-lock order
+
+Cross-workflow claims are PostgreSQL transaction-scoped advisory locks taken with
+`acquire_mutation_claim_lock(db, organization_id, "<kind>:<key>")`. Within one transaction kinds
+must be taken in this global order (and, within one kind, in ascending key order):
+
+`user` < `group` < `group-member` < `group-owners` < `address` < `orgunit`
+
+This matches the existing workflows (user/group before the address they touch, membership before
+the group-owner lock) and puts the OU last, because a user creation, restore or move only knows
+its destination OU after the user/address claim. The kernel fails closed with
+`MutationClaimLockOrderError` *before* locking when a transaction would take a lower-ranked lock
+after a higher-ranked one or uses an unranked kind; the check runs on every dialect, so the SQLite
+suite enforces it. The kernel tracks the *set* of keys held in the transaction: re-acquiring any
+key already held is allowed (advisory locks are re-entrant), a new key must sort after every key
+held. A new lock kind must be added to `MUTATION_CLAIM_LOCK_ORDER` deliberately.
+
+Known limit: the static AST lock-order test checks the order of `acquire_mutation_claim_lock`
+calls *within one function*. Order across helper calls is only enforced at runtime (by the kernel
+check, which every test exercising a flow hits), not statically.
+
+The `orgunit:<id>` claim (`orgunit_claim()`, ID without the `id:` prefix) is shared by the OU
+delete and every workflow that puts something into an OU or changes it: user OU move
+(destination), OU create (parent), OU description, standard-user creation and user restore (target
+OU). Those refuse with `google_orgunit_delete_pending` while a delete of the OU is pending,
+executing or unknown (`orgunit_delete_is_active`), at preview and again under the claim right
+before consumption.
+
 ## Before/after matrix
 
 | Control | Gmail delegates before | Groups before | User status before | Standardized result |
