@@ -23,6 +23,12 @@ data model; WGASuite is the current product name.
   reconcile/resolve can no longer be overwritten by a late post-write outcome. Per-family race
   tests and an AST guard cover it (group changes and user security writes are hardened in their
   own branches).
+- Decision: a preview re-issues an existing confirmation row only through the conditional
+  kernel helper `reissue_confirmation` (same status and token digest as read, never
+  `executing`/`unknown`, never a row refreshed since the read). This closes a lost-update race in
+  all 16 families that, with conditional post-write transitions, could otherwise have left a
+  written row `pending` with a fresh token and allowed a second write. User status execute now
+  also takes the per-user claim.
 - LIC-001.2's per-product state read now reuses the LIC-001.1 License Manager batch helper (one
   round trip instead of one `get` per SKU) with identical classification; any incomplete evidence
   still refuses preview and execute.

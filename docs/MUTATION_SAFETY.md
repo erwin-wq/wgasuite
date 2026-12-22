@@ -47,6 +47,7 @@ against the state it may legally come from (`transition_confirmation_status`):
 | → `rejected` / `expired` (pre-consume) | `pending` | `reject_pending_confirmation` |
 | → `succeeded` / `failed` / `unknown` (post-write) | `executing` (the row this request consumed) | `finish_confirmation_execution` |
 | → `reconciled` / `failed` (reconcile, resolve-unknown) | `unknown` | `conclude_unknown_confirmation`, `mark_confirmation_reconciled` |
+| preview re-issue of the existing row → `pending` (new token) | exactly the status **and** token digest the preview read, never `executing`/`unknown` | `reissue_confirmation` |
 
 `set_confirmation_status` maps a target status onto these rules (`failed` means post-write
 there; a reconciliation that concludes `failed` calls `conclude_unknown_confirmation`).
@@ -55,9 +56,20 @@ accept `executing` older than the lease in their own conditional finalizers. A s
 a logged no-op, so a late post-write outcome can never overwrite a row that a reconcile,
 resolve-unknown or stale-lease resolver already concluded, and two concurrent reconciles conclude
 once. `backend/tests/test_confirmation_stale_transitions.py` proves this per family and holds an
-AST guard that rejects direct `.status =` assignments, `setattr(..., "status", ...)` and
-`.values(status=...)` without a status condition in service modules (preview re-issue of a
-non-blocking row is the only allowlisted direct assignment).
+AST guard that rejects direct `.status`/`.token_digest`/`.expires_at`/`.consumed_at`
+assignments, any `setattr()` on a row, and `.values(status=...)` without a status condition in
+service modules. There is no allowlist.
+
+A preview that reuses a target's existing row must call `reissue_confirmation`: a conditional
+UPDATE `WHERE id = … AND status = <read status> AND token_digest = <read digest>`. It refuses an
+`executing`/`unknown` row, and it refuses a row whose status or digest was expired (for example by
+a commit) after the preview read and validated it, rather than silently re-reading it. If no row
+matches, the family refuses the preview with its "confirmation in use" error. Without this, an
+execute that consumed the row and wrote to Google between the preview's read and its unconditional
+ORM overwrite would see its row reset to `pending` with a fresh token, and a second execute could
+send a second write. `backend/tests/test_confirmation_reissue_race.py` injects that consume + write
+into the re-issue window for all 16 families (and `..._postgres.py` across real sessions for
+Gmail delegation and user status); user status execute also takes the preview's `user:` claim.
 
 ## Claim-lock order
 
