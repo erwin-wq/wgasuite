@@ -25,6 +25,7 @@ from app.connectors.google_workspace_errors import GoogleWorkspaceError
 from app.models import (
     GoogleWorkspaceDelegateConfirmation,
     GoogleWorkspaceGroupAliasConfirmation,
+    GoogleWorkspaceGroupChangeConfirmation,
     GoogleWorkspaceGroupMembershipConfirmation,
     GoogleWorkspaceLicenseChangeConfirmation,
     GoogleWorkspaceOrgUnitCreationConfirmation,
@@ -38,6 +39,7 @@ from app.models import (
 from app.services import (
     google_workspace_gmail_delegation,
     google_workspace_group_alias,
+    google_workspace_group_changes,
     google_workspace_group_member_role,
     google_workspace_groups,
     google_workspace_license_changes,
@@ -60,6 +62,8 @@ from app.services.google_workspace_mutation_safety import (
 )
 from tests import test_google_workspace_gmail_delegation as gmail_tests
 from tests import test_google_workspace_group_alias as group_alias_tests
+from tests import test_google_workspace_group_changes as group_change_tests
+from tests import test_google_workspace_group_delete as group_delete_tests
 from tests import test_google_workspace_group_member_role as role_tests
 from tests import test_google_workspace_groups as groups_tests
 from tests import test_google_workspace_license_changes as license_tests
@@ -304,6 +308,40 @@ def _user_password(db: Session) -> Case:
     )
 
 
+def _group_create(db: Session) -> Case:
+    t = group_change_tests
+    setup = t.setup_service(db, [*t.ADDRESS_FREE * 3, t.created_group()])
+    return Case(
+        google_workspace_group_changes,
+        GoogleWorkspaceGroupChangeConfirmation,
+        lambda: t.preview_create(setup),
+        lambda preview: t.execute_create(setup, preview),
+    )
+
+
+def _group_update(db: Session) -> Case:
+    t = group_change_tests
+    setup = t.setup_service(db, [*t.read_existing() * 3, t.existing_group(name="Team renamed")])
+    return Case(
+        google_workspace_group_changes,
+        GoogleWorkspaceGroupChangeConfirmation,
+        lambda: t.preview_update(setup),
+        lambda preview: t.execute_update(setup, preview),
+    )
+
+
+def _group_delete(db: Session) -> Case:
+    t = group_delete_tests
+    setup = t.setup_service(db, [*t.evidence_script() * 3, ""])
+    # The delete service inherits the re-issue from the group-change base module.
+    return Case(
+        google_workspace_group_changes,
+        GoogleWorkspaceGroupChangeConfirmation,
+        lambda: t.preview(setup),
+        lambda preview: t.execute(setup, preview),
+    )
+
+
 CASES: dict[str, Callable[[Session], Case]] = {
     "orgunit_create": _ou_case(
         "orgunit_create",
@@ -325,6 +363,9 @@ CASES: dict[str, Callable[[Session], Case]] = {
     "group_membership": _groups,
     "group_member_role": _member_role,
     "group_alias": _group_alias,
+    "group_create": _group_create,
+    "group_update": _group_update,
+    "group_delete": _group_delete,
     "license_change": _license,
     "user_delete": _user_delete,
     "user_undelete": _user_undelete,
