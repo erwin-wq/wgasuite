@@ -36,7 +36,7 @@ from typing import Any, Literal, NoReturn
 from uuid import UUID
 
 from googleapiclient.errors import HttpError
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -76,19 +76,23 @@ from app.services.google_workspace_groups import (
 )
 from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
+    ConfirmationReissueConflict,
+    PostWriteStatus,
     acquire_mutation_claim_lock,
     aware_utc,
+    conclude_unresolved_confirmation,
     confirmation_claim_is_active,
     confirmation_is_expired,
     confirmation_token_digest,
     consume_confirmation,
+    finish_confirmation_execution,
     is_ambiguous_mutation_error,
     issue_confirmation,
-    transition_confirmation_status,
+    reissue_confirmation,
+    reject_pending_confirmation,
 )
 from app.services.google_workspace_privilege_preflight import granted_customer_privileges
 from app.services.google_workspace_user_lifecycle import (
-    EXECUTION_LEASE,
     authorize_locally,
     canonical_digest,
     confirmation_is_unresolved,
@@ -585,8 +589,10 @@ class GoogleWorkspaceGroupChangeService:
                 response, email=intent.email, name=intent.name, description=intent.description
             )
         except GoogleWorkspaceError as error:
-            self._raise_write_outcome(confirmation.id, error)
-        self._finish_execution(confirmation.id, "succeeded", group_google_id=created.id)
+            self._raise_write_outcome(confirmation.id, error, token_digest)
+        self._finish_execution(
+            confirmation.id, "succeeded", token_digest=token_digest, group_google_id=created.id
+        )
         return GroupChangeResult(
             operation="group_create",
             group_google_id=created.id,
@@ -730,8 +736,8 @@ class GoogleWorkspaceGroupChangeService:
                 group_google_id=group.id,
             )
         except GoogleWorkspaceError as error:
-            self._raise_write_outcome(confirmation.id, error)
-        self._finish_execution(confirmation.id, "succeeded")
+            self._raise_write_outcome(confirmation.id, error, token_digest)
+        self._finish_execution(confirmation.id, "succeeded", token_digest=token_digest)
         return GroupChangeResult(
             operation="group_update",
             group_google_id=updated.id,
@@ -963,8 +969,10 @@ class GoogleWorkspaceGroupChangeService:
                 **base,
             )
         observation, group_google_id = observed
-        final_status = "failed" if observation == "not_applied" else "reconciled"
-        if not self._finalize(confirmation.id, final_status, group_google_id, observation):
+        final_status: Literal["reconciled", "failed"] = (
+            "failed" if observation == "not_applied" else "reconciled"
+        )
+        if not self._finalize(confirmation, final_status, group_google_id, observation):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE
             )
@@ -1030,31 +1038,24 @@ class GoogleWorkspaceGroupChangeService:
 
     def _finalize(
         self,
-        confirmation_id: UUID,
-        final_status: str,
+        confirmation: GoogleWorkspaceGroupChangeConfirmation,
+        final_status: Literal["reconciled", "failed"],
         group_google_id: str | None,
         observation: Observation,
     ) -> bool:
-        model = GoogleWorkspaceGroupChangeConfirmation
-        cutoff = aware_utc(datetime.now(UTC)) - EXECUTION_LEASE
-        values: dict[str, Any] = {"status": final_status}
+        """Close the attempt that was read (its token digest), only if it is still unresolved."""
+
+        values: dict[str, Any] = {}
         if observation == "applied" and group_google_id is not None:
             values["group_google_id"] = group_google_id
-        updated_id = self.db.execute(
-            update(model)
-            .where(
-                model.id == confirmation_id,
-                or_(
-                    model.status == "unknown",
-                    and_(model.status == "executing", model.consumed_at <= cutoff),
-                ),
-            )
-            .values(**values)
-            .returning(model.id)
-            .execution_options(synchronize_session=False)
-        ).scalar_one_or_none()
-        self.db.commit()
-        return updated_id is not None
+        return conclude_unresolved_confirmation(
+            self.db,
+            GoogleWorkspaceGroupChangeConfirmation,
+            confirmation.id,
+            final_status,
+            token_digest=confirmation.token_digest,
+            values=values or None,
+        )
 
     def _require_verified_delete_observer(
         self,
@@ -1410,9 +1411,18 @@ class GoogleWorkspaceGroupChangeService:
                 )
                 self.db.add(existing)
             else:
-                for key, value in values.items():
-                    setattr(existing, key, value)
+                # Conditional re-issue: only while the row still has the status and token digest
+                # this preview read. Groups have a reconcile/resolve path, so in-flight rows are
+                # never recovered here (no ``recover_stale_in_flight``).
+                reissue_confirmation(
+                    self.db, GoogleWorkspaceGroupChangeConfirmation, existing, values
+                )
             self.db.commit()
+        except ConfirmationReissueConflict:
+            self.db.rollback()
+            raise GoogleWorkspaceError(
+                GoogleWorkspaceErrorCode.GROUP_CHANGE_CONFIRMATION_USED
+            ) from None
         except IntegrityError:
             self.db.rollback()
             raise GoogleWorkspaceError(
@@ -1518,42 +1528,44 @@ class GoogleWorkspaceGroupChangeService:
         pending preview on the same row.
         """
 
-        model = GoogleWorkspaceGroupChangeConfirmation
-        self.db.execute(
-            update(model)
-            .where(
-                model.id == confirmation_id,
-                model.token_digest == token_digest,
-                model.status == "pending",
-            )
-            .values(status=status)
-            .execution_options(synchronize_session=False)
-        )
-        self.db.commit()
-
-    def _finish_execution(
-        self, confirmation_id: UUID, status: str, *, group_google_id: str | None = None
-    ) -> None:
-        transition_confirmation_status(
+        reject_pending_confirmation(
             self.db,
             GoogleWorkspaceGroupChangeConfirmation,
             confirmation_id,
-            expected=("executing",),
-            status=status,  # type: ignore[arg-type]
+            status,
+            token_digest=token_digest,
         )
-        if group_google_id is not None:
-            self.db.execute(
-                update(GoogleWorkspaceGroupChangeConfirmation)
-                .where(GoogleWorkspaceGroupChangeConfirmation.id == confirmation_id)
-                .values(group_google_id=group_google_id)
-            )
-            self.db.commit()
 
-    def _raise_write_outcome(self, confirmation_id: UUID, error: GoogleWorkspaceError) -> NoReturn:
+    def _finish_execution(
+        self,
+        confirmation_id: UUID,
+        status: PostWriteStatus,
+        *,
+        token_digest: str,
+        group_google_id: str | None = None,
+    ) -> bool:
+        """Record this attempt's write outcome; only its own ``executing`` row moves.
+
+        If a resolver already concluded the row (or a later attempt re-issued it) this is a
+        logged no-op; the caller still reports what Google answered to its own request.
+        """
+
+        return finish_confirmation_execution(
+            self.db,
+            GoogleWorkspaceGroupChangeConfirmation,
+            confirmation_id,
+            status,
+            token_digest=token_digest,
+            values={"group_google_id": group_google_id} if group_google_id is not None else None,
+        )
+
+    def _raise_write_outcome(
+        self, confirmation_id: UUID, error: GoogleWorkspaceError, token_digest: str
+    ) -> NoReturn:
         if is_ambiguous_mutation_error(error) or isinstance(error, _UnverifiedWriteResponse):
-            self._finish_execution(confirmation_id, "unknown")
+            self._finish_execution(confirmation_id, "unknown", token_digest=token_digest)
             raise GroupChangeAmbiguousError(error.code, confirmation_id) from None
-        self._finish_execution(confirmation_id, "failed")
+        self._finish_execution(confirmation_id, "failed", token_digest=token_digest)
         raise error
 
     # Google writes --------------------------------------------------------------------------

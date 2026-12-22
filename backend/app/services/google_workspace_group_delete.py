@@ -469,11 +469,11 @@ class GoogleWorkspaceGroupDeleteService(GoogleWorkspaceGroupChangeService):
         try:
             self._write_delete(actor, organization_id, group_id)
         except _DeleteNotFoundOutcome as error:
-            self._finish_execution(confirmation.id, "unknown")
+            self._finish_execution(confirmation.id, "unknown", token_digest=token_digest)
             raise GroupChangeAmbiguousError(error.code, confirmation.id) from None
         except GoogleWorkspaceError as error:
-            self._raise_write_outcome(confirmation.id, error)
-        self._finish_execution(confirmation.id, "succeeded")
+            self._raise_write_outcome(confirmation.id, error, token_digest)
+        self._finish_execution(confirmation.id, "succeeded", token_digest=token_digest)
         return GroupDeleteResult(
             group_google_id=group_id,
             primary_email=evidence.primary_email,
