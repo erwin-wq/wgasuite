@@ -31,9 +31,13 @@ from app.services.google_workspace_address_claims import (
     group_creation_claim_exists,
 )
 from app.services.google_workspace_admin_roles import (
+    WorkspaceAdminPrincipal,
     WorkspaceAdminRole,
     WorkspaceAdminRoleInventory,
     WorkspaceRoleAssignment,
+    WorkspaceRolePrivilege,
+    WorkspaceUserRoleAssignment,
+    WorkspaceUserRoleAssignmentInventory,
 )
 from app.services.google_workspace_group_changes import GroupChangeAmbiguousError
 from app.services.google_workspace_group_delete import (
@@ -54,6 +58,7 @@ from tests.test_google_workspace_group_alias import (
     FakeLookup,
     FakeResource,
     http_error,
+    identity,
     not_found,
 )
 from tests.test_google_workspace_group_changes import FakeDomains
@@ -83,6 +88,41 @@ class FakeRoles:
         self.assigned_to: list[str] = []
         self.error: GoogleWorkspaceError | None = None
         self.calls = 0
+        # Delegated subject's own roles for the reconciliation authority check:
+        # "super", "groups" (customer-scoped GROUPS_RETRIEVE), "ou_super" or "none".
+        self.observer = "super"
+        self.observer_calls: list[str] = []
+
+    def list_user_assignments(self, **kwargs: Any) -> WorkspaceUserRoleAssignmentInventory:
+        self.observer_calls.append(kwargs["user_id"])
+        user = identity("admin@example.com", kwargs["user_id"])
+        if self.observer == "none":
+            return WorkspaceUserRoleAssignmentInventory(user=user, assignments=())
+        super_admin = self.observer in {"super", "ou_super"}
+        role = WorkspaceAdminRole(
+            "1",
+            "Super Admin" if super_admin else "Groups reader",
+            None,
+            True,
+            super_admin,
+            () if super_admin else (WorkspaceRolePrivilege("svc", "GROUPS_RETRIEVE"),),
+        )
+        assignment = WorkspaceRoleAssignment(
+            assignment_id="9",
+            role_id="1",
+            assigned_to=kwargs["user_id"],
+            assignee_type="USER",
+            scope_type="ORG_UNIT" if self.observer == "ou_super" else "CUSTOMER",
+            org_unit_id="ou-1" if self.observer == "ou_super" else None,
+            condition=None,
+        )
+        principal = WorkspaceAdminPrincipal(
+            outcome="verified", identity_type="USER", principal_id=kwargs["user_id"]
+        )
+        return WorkspaceUserRoleAssignmentInventory(
+            user=user,
+            assignments=(WorkspaceUserRoleAssignment(assignment, role, "DIRECT", principal),),
+        )
 
     def list_inventory_for_verified_customer(self, **kwargs: Any) -> WorkspaceAdminRoleInventory:
         self.calls += 1
@@ -318,7 +358,7 @@ def test_tenant_context_failure_in_role_read_is_not_downgraded(db_session: Sessi
     assert caught.value.code == GoogleWorkspaceErrorCode.GOOGLE_TENANT_MISMATCH
 
 
-def test_member_page_budget_exceeded_is_unverifiable(
+def test_member_page_budget_exceeded_is_a_permanent_refusal(
     db_session: Session, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(delete_module, "MEMBER_PAGE_BUDGET", 2)
@@ -330,8 +370,33 @@ def test_member_page_budget_exceeded_is_unverifiable(
         actor=setup.actor, organization_id=setup.organization_id, group_google_id=GROUP_ID
     ).evidence
     assert evidence.direct_member_count is None
-    assert [r.code for r in evidence.refusals] == ["members_unverifiable"]
+    assert [r.code for r in evidence.refusals] == ["group_too_large_to_verify"]
     assert "cannot verify it exactly" in evidence.refusals[0].detail
+    assert evidence.only_unverifiable is False
+
+
+def test_too_large_group_preview_is_refused_not_retryable(
+    db_session: Session, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(delete_module, "PARENT_PAGE_BUDGET", 1)
+    value = group_value()
+    parents = {**PARENTS, "nextPageToken": "next"}
+    setup = setup_service(db_session, [value, {"groups": [value]}, MEMBERS, parents])
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        preview(setup)
+    assert caught.value.code == GoogleWorkspaceErrorCode.GROUP_DELETE_REFUSED
+    assert db_session.scalars(select(GoogleWorkspaceGroupChangeConfirmation)).all() == []
+
+
+def test_parent_group_holding_an_admin_role_refuses(db_session: Session) -> None:
+    setup = setup_service(db_session, evidence_script())
+    setup.roles.assigned_to = ["parent-1"]
+    evidence = setup.service.check_delete(
+        actor=setup.actor, organization_id=setup.organization_id, group_google_id=GROUP_ID
+    ).evidence
+    assert evidence.admin_role_assignment_count == 0
+    assert [r.code for r in evidence.refusals] == ["parent_group_holds_admin_role"]
+    assert evidence.deletable is False
 
 
 def test_repeated_member_page_token_or_duplicate_member_is_unverifiable(
@@ -552,15 +617,89 @@ def test_confirmation_is_single_use(db_session: Session) -> None:
     assert len(writes(setup.factory)) == 1
 
 
-def test_google_404_on_delete_is_failed_not_retried(db_session: Session) -> None:
-    setup = setup_service(db_session, [*evidence_script(), *evidence_script(), not_found()])
+def test_google_404_on_delete_is_unknown_and_reconciled_read_only(db_session: Session) -> None:
+    setup = setup_service(
+        db_session, [*evidence_script(), *evidence_script(), not_found(), not_found()]
+    )
     approved = preview(setup)
-    with pytest.raises(GoogleWorkspaceError) as caught:
+    with pytest.raises(GroupChangeAmbiguousError) as caught:
         execute(setup, approved)
     assert caught.value.code == GoogleWorkspaceErrorCode.GOOGLE_GROUP_NOT_FOUND
     assert len(writes(setup.factory)) == 1
     db_session.expire_all()
+    assert row(db_session).status == "unknown"
+    result = setup.service.reconcile(
+        actor=setup.actor,
+        organization_id=setup.organization_id,
+        confirmation_token=approved.confirmation_token,
+    )
+    assert result.status == "observed_applied_unattributed"
+    assert len(writes(setup.factory)) == 1
+
+
+def test_google_403_on_delete_is_failed_not_retried(db_session: Session) -> None:
+    setup = setup_service(db_session, [*evidence_script(), *evidence_script(), http_error(403)])
+    approved = preview(setup)
+    with pytest.raises(GoogleWorkspaceError):
+        execute(setup, approved)
+    assert len(writes(setup.factory)) == 1
+    db_session.expire_all()
     assert row(db_session).status == "failed"
+
+
+@pytest.mark.parametrize("observer", ["none", "ou_super"])
+def test_absent_group_is_not_concluded_without_customer_wide_authority(
+    db_session: Session, observer: str
+) -> None:
+    setup, approved, correlation = ambiguous_setup(db_session, [])
+    setup.roles.observer = observer
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        setup.service.reconcile(
+            actor=setup.actor,
+            organization_id=setup.organization_id,
+            confirmation_token=approved.confirmation_token,
+        )
+    assert caught.value.code == GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        setup.service.resolve_unknown(
+            actor=setup.actor,
+            organization_id=setup.organization_id,
+            correlation_id=UUID(correlation),
+            typed_acknowledgement="RESOLVE UNKNOWN",
+        )
+    assert caught.value.code == GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE
+    db_session.expire_all()
+    assert row(db_session).status == "unknown"
+    # No Google read was made to observe the group.
+    assert not [c for c in setup.factory.calls[-2:] if c["method"] == "groups.get"]
+
+
+def test_absent_group_with_customer_scoped_groups_read_role_is_concluded(
+    db_session: Session,
+) -> None:
+    setup, approved, _ = ambiguous_setup(db_session, [not_found()])
+    setup.roles.observer = "groups"
+    result = setup.service.reconcile(
+        actor=setup.actor,
+        organization_id=setup.organization_id,
+        confirmation_token=approved.confirmation_token,
+    )
+    assert result.status == "observed_applied_unattributed"
+    assert setup.roles.observer_calls == ["admin-1"]
+
+
+def test_customer_changed_since_preview_blocks_reconciliation(db_session: Session) -> None:
+    setup, approved, _ = ambiguous_setup(db_session, [])
+    stored = row(db_session)
+    stored.google_customer_id = "customer-google-other"
+    db_session.commit()
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        setup.service.reconcile(
+            actor=setup.actor,
+            organization_id=setup.organization_id,
+            confirmation_token=approved.confirmation_token,
+        )
+    assert caught.value.code == GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE
 
 
 # Unknown outcomes ------------------------------------------------------------------------------

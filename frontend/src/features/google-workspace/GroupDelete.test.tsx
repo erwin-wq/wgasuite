@@ -133,6 +133,30 @@ describe("GroupDelete", () => {
     expect(screen.getByRole("button", { name: /Delete group…/ })).toBeDisabled();
   });
 
+  it("shows permanent refusals for a too-large group and a role-holding parent group", async () => {
+    vi.mocked(checkGoogleWorkspaceGroupDelete).mockResolvedValue({
+      ...check,
+      evidence: {
+        ...evidence,
+        direct_member_count: null,
+        owner_count: null,
+        manager_count: null,
+        nested_group_count: null,
+        refusals: [
+          { code: "group_too_large_to_verify", detail: "The group has more than 2,000 direct members." },
+          { code: "parent_group_holds_admin_role", detail: "A group this group belongs to holds administrator role assignments." }
+        ],
+        deletable: false
+      }
+    });
+    renderDelete();
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    expect(await screen.findByText("Too large to verify")).toBeInTheDocument();
+    expect(screen.getByText("Parent group holds an administrator role")).toBeInTheDocument();
+    expect(screen.getAllByText("Blocks deletion").length).toBeGreaterThanOrEqual(2);
+    expect(screen.getByRole("button", { name: /Delete group…/ })).toBeDisabled();
+  });
+
   it("requires reauthentication and the exact typed confirmation, then deletes once", async () => {
     vi.mocked(executeGoogleWorkspaceGroupDelete).mockResolvedValue({
       group_google_id: "group-9",

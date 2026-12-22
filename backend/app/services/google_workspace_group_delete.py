@@ -72,6 +72,7 @@ from app.services.google_workspace_domains import GoogleWorkspaceDomains
 from app.services.google_workspace_group_changes import (
     GROUP_ID_PATTERN,
     GoogleWorkspaceGroupChangeService,
+    GroupChangeAmbiguousError,
     GroupChangeReauthenticationResult,
     content_digest,
     delete_reauthentication_purpose,
@@ -101,9 +102,10 @@ logger = logging.getLogger(__name__)
 DELETE_TYPED_VERB = "DELETE GROUP"
 MEMBER_PAGE_SIZE = 200
 # 10 pages x 200 = 2,000 direct members. A larger group cannot be proven exactly within one
-# request and is refused (delete it in Google Admin instead).
+# request and is permanently refused (delete it in Google Admin instead).
 MEMBER_PAGE_BUDGET = 10
 PARENT_PAGE_SIZE = 200
+# 5 pages x 200 = 1,000 parent groups; more is permanently refused like the member budget.
 PARENT_PAGE_BUDGET = 5
 PARENT_DISPLAY_LIMIT = 50
 DELETE_MEMBER_FIELDS = "members(id,email,role,type),nextPageToken"
@@ -124,6 +126,8 @@ IN_FLIGHT_STATUSES = ("executing", "unknown")
 
 RefusalCode = Literal[
     "admin_role_assignments",
+    "parent_group_holds_admin_role",
+    "group_too_large_to_verify",
     "admin_role_assignments_unverifiable",
     "members_unverifiable",
     "parent_groups_unverifiable",
@@ -142,6 +146,13 @@ KNOWN_LIMITATIONS = (
     "ends with the deletion.",
     "Parent groups are counted from Google's reverse-membership list and are not blocking.",
 )
+
+
+class _DeleteNotFoundOutcome(GoogleWorkspaceError):
+    """``groups.delete`` answered 404: not attributable, recorded as an unknown outcome."""
+
+    def __init__(self) -> None:
+        super().__init__(GoogleWorkspaceErrorCode.GOOGLE_GROUP_NOT_FOUND)
 
 
 @dataclass(frozen=True)
@@ -254,8 +265,8 @@ class GoogleWorkspaceGroupDeleteService(GoogleWorkspaceGroupChangeService):
             domains,
             settings,
             reconciliation_window=reconciliation_window,
+            admin_roles=admin_roles,
         )
-        self.admin_roles = admin_roles
 
     @classmethod
     def from_settings(cls, db: Session) -> GoogleWorkspaceGroupDeleteService:
@@ -457,6 +468,9 @@ class GoogleWorkspaceGroupDeleteService(GoogleWorkspaceGroupChangeService):
         self._consume(confirmation, confirmation_token)
         try:
             self._write_delete(actor, organization_id, group_id)
+        except _DeleteNotFoundOutcome as error:
+            self._finish_execution(confirmation.id, "unknown")
+            raise GroupChangeAmbiguousError(error.code, confirmation.id) from None
         except GoogleWorkspaceError as error:
             self._raise_write_outcome(confirmation.id, error)
         self._finish_execution(confirmation.id, "succeeded")
@@ -501,21 +515,32 @@ class GoogleWorkspaceGroupDeleteService(GoogleWorkspaceGroupChangeService):
         except GoogleWorkspaceError as error:
             if error.code in CONTEXT_ERRORS:
                 raise
-            detail = (
-                f"The group has more than {MEMBER_PAGE_SIZE * MEMBER_PAGE_BUDGET:,} direct "
-                "members; WGASuite cannot verify it exactly. Delete it in Google Admin."
-                if error.code == GoogleWorkspaceErrorCode.GOOGLE_OPERATION_BUDGET_EXCEEDED
-                else "The direct members could not be read completely."
-            )
-            refusals.append(GroupDeleteRefusal("members_unverifiable", detail))
+            if error.code == GoogleWorkspaceErrorCode.GOOGLE_OPERATION_BUDGET_EXCEEDED:
+                # A size limit is permanent: retrying cannot make the group verifiable.
+                refusals.append(
+                    GroupDeleteRefusal(
+                        "group_too_large_to_verify",
+                        f"The group has more than {MEMBER_PAGE_SIZE * MEMBER_PAGE_BUDGET:,} "
+                        "direct members; WGASuite cannot verify it exactly. Delete it in Google "
+                        "Admin.",
+                    )
+                )
+            else:
+                refusals.append(
+                    GroupDeleteRefusal(
+                        "members_unverifiable", "The direct members could not be read completely."
+                    )
+                )
 
         role_assignment_ids: list[str] | None = None
         role_names: list[str] = []
+        role_principals: set[str] | None = None
         try:
             inventory = self.admin_roles.list_inventory_for_verified_customer(
                 actor=actor, organization_id=organization_id, customer_id=customer_id
             )
             roles = {role.role_id: role.name for role in inventory.roles}
+            role_principals = {item.assigned_to for item in inventory.assignments}
             held = [item for item in inventory.assignments if item.assigned_to == group.id]
             role_assignment_ids = sorted(item.assignment_id for item in held)
             role_names = sorted({roles.get(item.role_id, item.role_id) for item in held})
@@ -545,12 +570,35 @@ class GoogleWorkspaceGroupDeleteService(GoogleWorkspaceGroupChangeService):
         except GoogleWorkspaceError as error:
             if error.code in CONTEXT_ERRORS:
                 raise
-            refusals.append(
-                GroupDeleteRefusal(
-                    "parent_groups_unverifiable",
-                    "The groups this group is a member of could not be read completely.",
+            if error.code == GoogleWorkspaceErrorCode.GOOGLE_OPERATION_BUDGET_EXCEEDED:
+                refusals.append(
+                    GroupDeleteRefusal(
+                        "group_too_large_to_verify",
+                        f"The group is a member of more than "
+                        f"{PARENT_PAGE_SIZE * PARENT_PAGE_BUDGET:,} groups; WGASuite cannot "
+                        "verify it exactly. Delete it in Google Admin.",
+                    )
                 )
-            )
+            else:
+                refusals.append(
+                    GroupDeleteRefusal(
+                        "parent_groups_unverifiable",
+                        "The groups this group is a member of could not be read completely.",
+                    )
+                )
+        if parents is not None and role_principals is not None:
+            # Fail closed: WGASuite does not model whether Google extends a role assigned to a
+            # parent group to the members of nested groups, so removing this group from a
+            # role-holding parent could silently change administrator rights.
+            if any(parent.id in role_principals for parent in parents):
+                refusals.append(
+                    GroupDeleteRefusal(
+                        "parent_group_holds_admin_role",
+                        "A group this group belongs to holds administrator role assignments. "
+                        "Deleting it could change its members' administrator rights; review "
+                        "the parent group's roles in Google Admin first.",
+                    )
+                )
 
         fingerprint = canonical_digest(
             {
@@ -767,9 +815,11 @@ class GoogleWorkspaceGroupDeleteService(GoogleWorkspaceGroupChangeService):
             raise
         except HttpError as error:
             if error.resp.status == 404:
-                raise GoogleWorkspaceError(
-                    GoogleWorkspaceErrorCode.GOOGLE_GROUP_NOT_FOUND
-                ) from None
+                # The group was read under the lock milliseconds earlier. A 404 from the write
+                # may be this very request (a lost first response, a front-end retry) or another
+                # actor's delete: the outcome is not attributable, so it is unknown and only
+                # observed read-only.
+                raise _DeleteNotFoundOutcome() from None
             raise map_google_api_error(error) from None
         except Exception as error:
             raise map_google_api_error(error) from None

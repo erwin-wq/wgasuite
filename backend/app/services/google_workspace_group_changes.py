@@ -66,6 +66,7 @@ from app.services.google_workspace_address_claims import (
     ensure_no_deleted_user_reserves_address,
     group_deletion_claim_exists,
 )
+from app.services.google_workspace_admin_roles import GoogleWorkspaceAdminRoles
 from app.services.google_workspace_domains import GoogleWorkspaceDomains
 from app.services.google_workspace_groups import (
     GROUP_FIELDS,
@@ -85,6 +86,7 @@ from app.services.google_workspace_mutation_safety import (
     issue_confirmation,
     transition_confirmation_status,
 )
+from app.services.google_workspace_privilege_preflight import granted_customer_privileges
 from app.services.google_workspace_user_lifecycle import (
     EXECUTION_LEASE,
     authorize_locally,
@@ -138,6 +140,9 @@ CREATE_INELIGIBLE_CODES = frozenset(
 Observation = Literal["applied", "not_applied", "conflicting", "absent", "present"]
 CREATE_ABSENT_RESOLUTION_MIN_AGE = timedelta(minutes=10)
 DELETE_PRESENT_RESOLUTION_MIN_AGE = timedelta(minutes=10)
+# Customer-scoped Groups read privilege (or its parent) that lets the delegated subject see every
+# group of the customer; a super-administrator role implies it.
+DELETE_OBSERVER_PRIVILEGES = frozenset({"GROUPS_RETRIEVE", "GROUPS_ALL"})
 
 
 @dataclass(frozen=True)
@@ -380,6 +385,7 @@ class GoogleWorkspaceGroupChangeService:
         settings: Settings,
         *,
         reconciliation_window: Callable[[], BoundedReconciliationWindow] | None = None,
+        admin_roles: Any | None = None,
     ) -> None:
         self.db = db
         self.client_factory = client_factory
@@ -388,6 +394,9 @@ class GoogleWorkspaceGroupChangeService:
         self.domains = domains
         self.settings = settings
         self.reconciliation_window = reconciliation_window or BoundedReconciliationWindow
+        # Role reader used to prove the delegated subject's authority before a deletion
+        # observation may close a row (and, in DIR-002.3, for the deletion evidence).
+        self.admin_roles = admin_roles
 
     @classmethod
     def from_settings(cls, db: Session) -> GoogleWorkspaceGroupChangeService:
@@ -400,6 +409,7 @@ class GoogleWorkspaceGroupChangeService:
             lookup,
             GoogleWorkspaceDomains(db, factory, lookup),
             get_settings(),
+            admin_roles=GoogleWorkspaceAdminRoles(db, factory, lookup),
         )
 
     # Domains --------------------------------------------------------------------------------
@@ -755,6 +765,8 @@ class GoogleWorkspaceGroupChangeService:
                 GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE
             )
         self._require_same_connector(confirmation, organization_id)
+        if confirmation.operation == "group_delete":
+            self._require_verified_delete_observer(actor, organization_id, confirmation)
         previous = "unknown" if confirmation.status == "unknown" else "executing"
         attempts = 0
         observed: tuple[Observation, str | None] | None = None
@@ -833,6 +845,8 @@ class GoogleWorkspaceGroupChangeService:
                 GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE
             )
         self._require_same_connector(confirmation, organization_id)
+        if confirmation.operation == "group_delete":
+            self._require_verified_delete_observer(actor, organization_id, confirmation)
         previous = "unknown" if confirmation.status == "unknown" else "executing"
         observed = self._observe(actor, organization_id, confirmation)
         if observed[0] in {"absent", "present"}:
@@ -1041,6 +1055,39 @@ class GoogleWorkspaceGroupChangeService:
         ).scalar_one_or_none()
         self.db.commit()
         return updated_id is not None
+
+    def _require_verified_delete_observer(
+        self,
+        actor: User,
+        organization_id: UUID,
+        confirmation: GoogleWorkspaceGroupChangeConfirmation,
+    ) -> None:
+        """Before a "404 = deleted" observation may close a deletion row.
+
+        A missing group seen through a delegated administrator of another Google customer, or
+        one whose role cannot see every group of the customer, proves nothing. The verified
+        customer must equal the one bound at preview, and the delegated subject must hold a
+        CUSTOMER-scoped super-administrator role or a customer-scoped role with the Groups read
+        privilege (``GROUPS_RETRIEVE`` or its parent ``GROUPS_ALL``); OU-scoped roles never
+        count. Otherwise the row stays unresolved (mirrors DIR-003.7 OU delete reconciliation).
+        """
+
+        unavailable = GoogleWorkspaceErrorCode.GROUP_CHANGE_RECONCILIATION_NOT_AVAILABLE
+        _, connector, customer_id = self._context(actor, organization_id)
+        if customer_id != confirmation.google_customer_id or self.admin_roles is None:
+            raise GoogleWorkspaceError(unavailable)
+        assert connector.admin_subject_email is not None
+        administrator = self.user_lookup.lookup(
+            actor=actor, organization_id=organization_id, email=connector.admin_subject_email
+        )
+        if administrator.customer_id != confirmation.google_customer_id:
+            raise GoogleWorkspaceError(unavailable)
+        inventory = self.admin_roles.list_user_assignments(
+            actor=actor, organization_id=organization_id, user_id=administrator.id
+        )
+        granted, super_admin = granted_customer_privileges(inventory, ())
+        if not super_admin and not granted & DELETE_OBSERVER_PRIVILEGES:
+            raise GoogleWorkspaceError(unavailable)
 
     def _require_same_connector(
         self, confirmation: GoogleWorkspaceGroupChangeConfirmation, organization_id: UUID

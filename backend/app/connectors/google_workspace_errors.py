@@ -1175,8 +1175,9 @@ SAFE_ERROR_MESSAGES = {
         "applied, then try again."
     ),
     GoogleWorkspaceErrorCode.GROUP_DELETE_REFUSED: (
-        "WGASuite refuses to delete this group: it holds administrator role assignments, is a "
-        "special group, or has another group change in progress. Review the checks."
+        "WGASuite refuses to delete this group: it or a group it belongs to holds administrator "
+        "role assignments, it is too large to verify, it is a special group, or another group "
+        "change is in progress. Review the checks."
     ),
     GoogleWorkspaceErrorCode.GROUP_DELETE_EVIDENCE_UNAVAILABLE: (
         "WGASuite could not verify every deletion check for this group (members, administrator "

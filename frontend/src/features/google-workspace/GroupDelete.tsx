@@ -63,7 +63,7 @@ function evidenceItems(evidence: GoogleWorkspaceGroupDeleteEvidence): EvidenceIt
     {
       key: "members",
       label: "Direct members",
-      status: memberRefusal ? "unverifiable" : "info",
+      status: memberRefusal || evidence.direct_member_count === null ? "unverifiable" : "info",
       value: count(evidence.direct_member_count),
       detail: memberRefusal
         ? memberRefusal.detail
@@ -72,7 +72,7 @@ function evidenceItems(evidence: GoogleWorkspaceGroupDeleteEvidence): EvidenceIt
     {
       key: "owners",
       label: "Owners",
-      status: memberRefusal ? "unverifiable" : "info",
+      status: memberRefusal || evidence.owner_count === null ? "unverifiable" : "info",
       value: count(evidence.owner_count)
     },
     {
@@ -93,18 +93,24 @@ function evidenceItems(evidence: GoogleWorkspaceGroupDeleteEvidence): EvidenceIt
     {
       key: "parents",
       label: "Member of other groups",
-      status: parentRefusal ? "unverifiable" : "info",
+      status: parentRefusal || evidence.parent_group_count === null ? "unverifiable" : "info",
       value: count(evidence.parent_group_count),
       detail: parentRefusal?.detail ?? "The group is removed from these groups. This does not block the deletion.",
       list: evidence.parent_groups.map((parent) => parent.email)
     }
   ];
-  for (const code of ["special_group", "group_change_in_progress"] as const) {
+  const blockingLabels = {
+    special_group: "Special group",
+    group_change_in_progress: "Unresolved group change",
+    group_too_large_to_verify: "Too large to verify",
+    parent_group_holds_admin_role: "Parent group holds an administrator role"
+  } as const;
+  for (const code of Object.keys(blockingLabels) as Array<keyof typeof blockingLabels>) {
     const item = refusal(code);
     if (item) {
       items.push({
         key: code,
-        label: code === "special_group" ? "Special group" : "Unresolved group change",
+        label: blockingLabels[code],
         status: "blocking",
         value: "Blocks deletion",
         detail: item.detail

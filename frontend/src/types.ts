@@ -868,6 +868,8 @@ export interface GoogleWorkspaceGroupChangeReconciliationResult {
 
 export type GoogleWorkspaceGroupDeleteRefusalCode =
   | "admin_role_assignments"
+  | "parent_group_holds_admin_role"
+  | "group_too_large_to_verify"
   | "admin_role_assignments_unverifiable"
   | "members_unverifiable"
   | "parent_groups_unverifiable"

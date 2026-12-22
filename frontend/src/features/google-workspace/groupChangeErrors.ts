@@ -28,7 +28,7 @@ export function groupChangeError(error: unknown): string {
     return "Google can take several minutes to show a new group or to stop showing a deleted one. Wait at least 10 minutes after the change was submitted, then resolve it again. The address stays reserved and the group stays locked until then.";
   }
   if (error.code === "group_delete_refused") {
-    return "WGASuite refuses to delete this group: it holds administrator role assignments, is a special group, or another change of it is unresolved. Nothing was sent to Google; check again.";
+    return "WGASuite refuses to delete this group: it or a group it belongs to holds administrator role assignments, it is too large to verify, it is a special group, or another change of it is unresolved. Nothing was sent to Google; check again.";
   }
   if (error.code === "group_delete_evidence_unavailable") {
     return "WGASuite could not verify every deletion check (members, administrator roles or parent groups). Nothing was sent to Google; try again later.";
