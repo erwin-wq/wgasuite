@@ -29,6 +29,22 @@ data model; WGASuite is the current product name.
   all 16 families that, with conditional post-write transitions, could otherwise have left a
   written row `pending` with a fresh token and allowed a second write. User status execute now
   also takes the per-user claim.
+- Decision (review follow-up): every kernel transition is bound to the token digest of the
+  attempt the caller holds, so a late outcome, reconcile or rejection of an earlier attempt can
+  never close a later attempt that re-issued the same per-target row. Concluding transitions must
+  check their result: user alias reconcile now concludes only `unknown` or lease-expired
+  `executing` rows and refuses instead of reporting a conclusion it did not write; user password
+  no longer turns a live `executing` row into `unknown`. Stale-lease finalizers (license, OU
+  delete, user lifecycle, group alias) use one kernel helper, `conclude_unresolved_confirmation`.
+- Decision: the seven families without a resolver (Gmail delegation, group membership, group
+  member role, OU create, OU description, user OU move, user status) recover from a timeout by a
+  new preview again, via an explicit opt-in: an `unknown` row once its five-minute window expired,
+  an `executing` row only past the 10-minute execution lease. Without it, the strict re-issue rule
+  would have blocked such a target (and an OU delete) forever. Families with a resolver stay
+  strict. Alias operations were not added to the platform-admin user mutation resolver: its
+  result contract (`observed_state`) and UI are lifecycle-specific; that is a separate story.
+- The claim-lock order check now tracks the set of held keys (any held key may be re-acquired;
+  a new lower key is still refused). Known limit: the static lock-order test is per function.
 - LIC-001.2's per-product state read now reuses the LIC-001.1 License Manager batch helper (one
   round trip instead of one `get` per SKU) with identical classification; any incomplete evidence
   still refuses preview and execute.
