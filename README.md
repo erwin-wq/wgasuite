@@ -392,6 +392,14 @@ item and refreshes the panel; revoking does not block the app (see
 [DIR-001.5 recovery](docs/DIR-0015_RECOVERY.md)). Generating/invalidating backup codes, sign-out
 and turning off 2SV are not implemented.
 
+The **Offboarding** page guides a customer administrator through seven steps for one user: mailbox
+delegates, suspension, connected apps, app passwords, group memberships, organizational unit and
+licenses. Every change uses the existing guarded flow for that single item; there is no bulk action
+and no new scope. A step counts as done only after a complete, fresh read. The page can print a
+report, which is not stored. It does not transfer data, forward mail or remove administrator roles.
+Mock-tested only; no live offboarding is claimed. See
+[Offboarding assistant](docs/OFFBOARDING_ASSISTANT.md).
+
 See [Google Workspace connector](docs/GOOGLE_WORKSPACE_CONNECTOR.md) for setup, scope,
 security and live-verification instructions, and [mutation safety](docs/MUTATION_SAFETY.md) for the
 shared confirmation, single-execution, outcome and audit contract. Gmail delegation cannot read or
