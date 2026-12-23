@@ -270,6 +270,31 @@ export interface GoogleWorkspaceUser {
 
 export type GoogleWorkspaceUserStatusOperation = "suspend" | "reactivate";
 
+/** Customer-admin read-only resolution of a user change whose Google outcome stayed unknown. */
+export interface GoogleWorkspaceUserChangeResolutionResult {
+  correlation_id: string;
+  operation:
+    | "suspend"
+    | "reactivate"
+    | "user_orgunit_move"
+    | "profile_update"
+    | "primary_email_rename"
+    | "user_alias_add"
+    | "user_alias_remove";
+  target_google_id: string;
+  target_primary_email: string;
+  status: "observed_unattributed" | "observed_not_applied" | "acknowledged_not_comparable";
+  observed_state:
+    | "requested_state"
+    | "previous_state"
+    | "other_state"
+    | "user_absent"
+    | "not_comparable";
+  previous_status: "unknown" | "executing";
+  resolved_by_original_actor: boolean;
+  message: string;
+}
+
 export interface GoogleWorkspaceUserStatusPreview {
   operation: GoogleWorkspaceUserStatusOperation;
   organization_id: string;

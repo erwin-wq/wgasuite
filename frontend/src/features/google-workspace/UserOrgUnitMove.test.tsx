@@ -7,7 +7,8 @@ import {
   executeGoogleWorkspaceUserOrgUnitMove,
   listGoogleWorkspaceOrganizationalUnits,
   previewGoogleWorkspaceUserOrgUnitMove,
-  reconcileGoogleWorkspaceUserOrgUnitMove
+  reconcileGoogleWorkspaceUserOrgUnitMove,
+  resolveUnknownGoogleWorkspaceUserChange
 } from "../../api/client";
 import type {
   ConnectorConfig,
@@ -23,7 +24,8 @@ vi.mock("../../api/client", async () => {
     executeGoogleWorkspaceUserOrgUnitMove: vi.fn(),
     listGoogleWorkspaceOrganizationalUnits: vi.fn(),
     previewGoogleWorkspaceUserOrgUnitMove: vi.fn(),
-    reconcileGoogleWorkspaceUserOrgUnitMove: vi.fn()
+    reconcileGoogleWorkspaceUserOrgUnitMove: vi.fn(),
+    resolveUnknownGoogleWorkspaceUserChange: vi.fn()
   };
 });
 
@@ -122,6 +124,7 @@ describe("UserOrgUnitMove", () => {
         user={user}
         canMutate
         onRefresh={onRefresh}
+        onChangeResolved={vi.fn()}
       />
     );
     const operator = userEvent.setup();
@@ -151,6 +154,7 @@ describe("UserOrgUnitMove", () => {
         user={user}
         canMutate
         onRefresh={vi.fn()}
+        onChangeResolved={vi.fn()}
       />
     );
     const operator = userEvent.setup();
@@ -164,6 +168,7 @@ describe("UserOrgUnitMove", () => {
         user={{ ...user, is_super_admin: true }}
         canMutate
         onRefresh={vi.fn()}
+        onChangeResolved={vi.fn()}
       />
     );
     expect(screen.queryByRole("button", { name: /move to organizational unit/i })).not.toBeInTheDocument();
@@ -199,6 +204,7 @@ describe("UserOrgUnitMove", () => {
         user={user}
         canMutate
         onRefresh={vi.fn()}
+        onChangeResolved={vi.fn()}
       />
     );
 
@@ -226,6 +232,7 @@ describe("UserOrgUnitMove", () => {
         user={unsafeUser}
         canMutate
         onRefresh={vi.fn()}
+        onChangeResolved={vi.fn()}
       />
     );
 
@@ -241,6 +248,7 @@ describe("UserOrgUnitMove", () => {
         user={user}
         canMutate
         onRefresh={vi.fn()}
+        onChangeResolved={vi.fn()}
       />
     );
     await userEvent.click(screen.getByRole("button", { name: /move to organizational unit/i }));
@@ -252,6 +260,7 @@ describe("UserOrgUnitMove", () => {
         user={user}
         canMutate
         onRefresh={vi.fn()}
+        onChangeResolved={vi.fn()}
       />
     );
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -289,6 +298,7 @@ describe("UserOrgUnitMove", () => {
         user={user}
         canMutate
         onRefresh={vi.fn()}
+        onChangeResolved={vi.fn()}
       />
     );
     const operator = userEvent.setup();
@@ -317,6 +327,7 @@ describe("UserOrgUnitMove", () => {
         user={user}
         canMutate
         onRefresh={vi.fn()}
+        onChangeResolved={vi.fn()}
       />
     );
     const operator = userEvent.setup();
@@ -368,6 +379,7 @@ describe("UserOrgUnitMove", () => {
         user={user}
         canMutate
         onRefresh={vi.fn()}
+        onChangeResolved={vi.fn()}
       />
     );
     const operator = userEvent.setup();
@@ -381,5 +393,73 @@ describe("UserOrgUnitMove", () => {
     expect(coverage).toHaveTextContent("Customer-wide assignments (unchanged by a move): 1.");
     await operator.click(screen.getByRole("checkbox"));
     expect(screen.getByRole("button", { name: /confirm move/i })).toBeEnabled();
+  });
+
+  it("resolves a move whose confirmation expired without submitting a second move", async () => {
+    const correlationId = "11111111-2222-4333-8444-555555555555";
+    const onChangeResolved = vi.fn();
+    vi.mocked(previewGoogleWorkspaceUserOrgUnitMove).mockResolvedValue({
+      organization_id: "organization-1",
+      customer_id: "customer-1",
+      target_google_id: "user-1",
+      target_primary_email: "person@example.test",
+      source_org_unit_path: "/",
+      destination_org_unit_id: "id:engineering",
+      destination_org_unit_path: "/Engineering",
+      confirmation_token: "confirmation-token-12345678901234567890",
+      expires_at: new Date(Date.now() + 60_000).toISOString(),
+      effect: "Applicable services and policies may change."
+    });
+    vi.mocked(executeGoogleWorkspaceUserOrgUnitMove).mockRejectedValue(
+      new ApiError("private timeout", 504, "google_timeout", {
+        correlationId,
+        reconciliationAvailable: true
+      })
+    );
+    vi.mocked(reconcileGoogleWorkspaceUserOrgUnitMove).mockRejectedValue(
+      new ApiError("expired", 409, "google_orgunit_confirmation_expired")
+    );
+    const resolution = {
+      correlation_id: correlationId,
+      operation: "user_orgunit_move",
+      target_google_id: "user-1",
+      target_primary_email: "person@example.test",
+      status: "observed_unattributed",
+      observed_state: "requested_state",
+      previous_status: "unknown",
+      resolved_by_original_actor: true,
+      message: "Google shows the requested Organizational Unit."
+    } as const;
+    vi.mocked(resolveUnknownGoogleWorkspaceUserChange).mockResolvedValue(resolution);
+
+    render(
+      <UserOrgUnitMove
+        organizationId="organization-1"
+        connectorConfig={connector}
+        user={user}
+        canMutate
+        onRefresh={vi.fn()}
+        onChangeResolved={onChangeResolved}
+      />
+    );
+    const operator = userEvent.setup();
+    await operator.click(screen.getByRole("button", { name: /move to organizational unit/i }));
+    await operator.click(await screen.findByRole("treeitem", { name: /engineering/i }));
+    await operator.click(screen.getByRole("button", { name: /review move/i }));
+    await operator.click(await screen.findByRole("checkbox"));
+    await operator.click(screen.getByRole("button", { name: /confirm move/i }));
+
+    const panel = await screen.findByRole("region", { name: "Resolve the unknown Organizational Unit move" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(panel).toHaveTextContent(correlationId);
+    await operator.type(screen.getByLabelText(/Type “ACKNOWLEDGE UNKNOWN”/), "ACKNOWLEDGE UNKNOWN");
+    await operator.click(screen.getByRole("button", { name: "Check Google and resolve" }));
+
+    await waitFor(() => expect(onChangeResolved).toHaveBeenCalledWith(resolution));
+    expect(resolveUnknownGoogleWorkspaceUserChange).toHaveBeenCalledWith(
+      "organization-1", correlationId, expect.any(AbortSignal)
+    );
+    expect(panel).not.toBeInTheDocument();
+    expect(executeGoogleWorkspaceUserOrgUnitMove).toHaveBeenCalledTimes(1);
   });
 });

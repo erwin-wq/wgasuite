@@ -6,7 +6,8 @@ import {
   ApiError,
   executeGoogleWorkspaceUserStatusChange,
   previewGoogleWorkspaceUserStatusChange,
-  reconcileGoogleWorkspaceUserStatusChange
+  reconcileGoogleWorkspaceUserStatusChange,
+  resolveUnknownGoogleWorkspaceUserChange
 } from "../../api/client";
 import type {
   ConnectorConfig,
@@ -21,7 +22,8 @@ vi.mock("../../api/client", async (importOriginal) => {
     ...actual,
     previewGoogleWorkspaceUserStatusChange: vi.fn(),
     executeGoogleWorkspaceUserStatusChange: vi.fn(),
-    reconcileGoogleWorkspaceUserStatusChange: vi.fn()
+    reconcileGoogleWorkspaceUserStatusChange: vi.fn(),
+    resolveUnknownGoogleWorkspaceUserChange: vi.fn()
   };
 });
 
@@ -96,6 +98,7 @@ function renderStatus(overrides: Partial<React.ComponentProps<typeof UserStatusM
       user={activeUser}
       canMutate
       onRefresh={onRefresh}
+      onChangeResolved={vi.fn()}
       {...overrides}
     />
   );
@@ -276,6 +279,7 @@ describe("UserStatusManagement", () => {
         user={{ ...activeUser, id: "google-user-2", primary_email: "second@example.test" }}
         canMutate
         onRefresh={vi.fn().mockResolvedValue(undefined)}
+        onChangeResolved={vi.fn()}
       />
     );
     pending.resolve(suspendPreview);
@@ -323,5 +327,64 @@ describe("UserStatusManagement", () => {
       expect(reconcileGoogleWorkspaceUserStatusChange).toHaveBeenCalledTimes(2)
     );
     expect(executeGoogleWorkspaceUserStatusChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers the acknowledged resolution when the outcome stays unknown", async () => {
+    const correlationId = "11111111-2222-4333-8444-666666666666";
+    const onChangeResolved = vi.fn();
+    vi.mocked(previewGoogleWorkspaceUserStatusChange).mockResolvedValue(suspendPreview);
+    vi.mocked(executeGoogleWorkspaceUserStatusChange).mockRejectedValue(
+      new ApiError("private timeout", 504, "google_timeout", {
+        correlationId,
+        reconciliationAvailable: true
+      })
+    );
+    vi.mocked(reconcileGoogleWorkspaceUserStatusChange).mockRejectedValue(
+      new ApiError("expired", 409, "google_user_confirmation_expired")
+    );
+    vi.mocked(resolveUnknownGoogleWorkspaceUserChange)
+      .mockRejectedValueOnce(new ApiError("Wait ten minutes.", 409, "user_change_resolution_too_early"))
+      .mockResolvedValueOnce({
+        correlation_id: correlationId,
+        operation: "suspend",
+        target_google_id: activeUser.id,
+        target_primary_email: activeUser.primary_email,
+        status: "observed_not_applied",
+        observed_state: "previous_state",
+        previous_status: "unknown",
+        resolved_by_original_actor: true,
+        message: "Google shows the previous status."
+      });
+    const user = userEvent.setup();
+    renderStatus({ onChangeResolved });
+
+    await user.click(screen.getByRole("button", { name: "Suspend user" }));
+    await user.click(await screen.findByRole("checkbox"));
+    await user.click(screen.getByRole("button", { name: "Confirm suspension" }));
+
+    expect(await screen.findByRole("region", { name: "Resolve the unknown suspension" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Suspend user" })).toBeDisabled();
+    const resolve = screen.getByRole("button", { name: "Check Google and resolve" });
+    expect(resolve).toBeDisabled();
+    await user.type(screen.getByLabelText(/Type “ACKNOWLEDGE UNKNOWN”/), "ACKNOWLEDGE UNKNOWN");
+    await user.click(resolve);
+    expect(await screen.findByText("Wait ten minutes.")).toBeVisible();
+    expect(onChangeResolved).not.toHaveBeenCalled();
+    await user.click(resolve);
+
+    await waitFor(() => expect(onChangeResolved).toHaveBeenCalledTimes(1));
+    expect(screen.queryByRole("region", { name: /Resolve the unknown/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Suspend user" })).toBeEnabled();
+    expect(executeGoogleWorkspaceUserStatusChange).toHaveBeenCalledTimes(1);
+  });
+
+  it("points at an earlier unknown change when the preview is refused as in use", async () => {
+    vi.mocked(previewGoogleWorkspaceUserStatusChange).mockRejectedValue(
+      new ApiError("private", 409, "google_user_confirmation_used")
+    );
+    const user = userEvent.setup();
+    renderStatus();
+    await user.click(screen.getByRole("button", { name: "Suspend user" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Resolve an earlier unknown user change/);
   });
 });

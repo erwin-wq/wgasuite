@@ -22,6 +22,12 @@ import type {
   GoogleWorkspaceUser,
   GoogleWorkspaceUserStatusPreview
 } from "../../types";
+import {
+  type UnresolvedUserChange,
+  UserChangeUnknownResolution,
+  type UserChangeResolvedHandler
+} from "./UserChangeUnknownResolution";
+import { EARLIER_UNKNOWN_USER_CHANGE_HINT } from "./googleWorkspaceUserPresentation";
 
 interface UserStatusManagementProps {
   organizationId: string;
@@ -29,6 +35,8 @@ interface UserStatusManagementProps {
   user: GoogleWorkspaceUser;
   canMutate: boolean;
   onRefresh: () => Promise<void>;
+  /** Receives a resolved unknown change; the parent shows the outcome and re-reads the user. */
+  onChangeResolved: UserChangeResolvedHandler;
 }
 
 const AMBIGUOUS_CODES = new Set([
@@ -59,10 +67,12 @@ function actionError(error: unknown): string {
     "google_user_suspension_reason_unsupported"
   ]);
   if (protectedCodes.has(error.code ?? "")) return error.message;
+  if (error.code === "google_user_confirmation_used") {
+    return `The account changed or the confirmation was already used. Refresh the user and review again. ${EARLIER_UNKNOWN_USER_CHANGE_HINT}`;
+  }
   if (
     error.code === "google_user_confirmation_invalid" ||
     error.code === "google_user_confirmation_expired" ||
-    error.code === "google_user_confirmation_used" ||
     error.code === "google_user_state_changed"
   ) {
     return "The account changed or the confirmation expired. Refresh the user and review again.";
@@ -113,11 +123,13 @@ export function UserStatusManagement({
   connectorConfig,
   user,
   canMutate,
-  onRefresh
+  onRefresh,
+  onChangeResolved
 }: UserStatusManagementProps) {
   const [preview, setPreview] = useState<GoogleWorkspaceUserStatusPreview | null>(null);
   const [ambiguousPreview, setAmbiguousPreview] =
     useState<GoogleWorkspaceUserStatusPreview | null>(null);
+  const [unresolved, setUnresolved] = useState<UnresolvedUserChange | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error" | "warning" | "info";
@@ -136,6 +148,7 @@ export function UserStatusManagement({
     controller.current = null;
     setPreview(null);
     setAmbiguousPreview(null);
+    setUnresolved(null);
     setConfirmed(false);
     setFeedback(null);
     setBusy(null);
@@ -193,6 +206,7 @@ export function UserStatusManagement({
       if (sequence.current !== current) return;
       if (result.status === "verified") {
         setAmbiguousPreview(null);
+        setUnresolved(null);
         setFeedback({ type: "success", message: result.message });
         setBusy(null);
         await onRefresh();
@@ -238,6 +252,11 @@ export function UserStatusManagement({
       setConfirmed(false);
       if (isAmbiguous(error)) {
         setAmbiguousPreview(change);
+        setUnresolved(error.correlationId ? {
+          correlationId: error.correlationId,
+          label: change.operation === "suspend" ? "suspension" : "reactivation",
+          targetEmail: change.target_primary_email
+        } : null);
         setBusy(null);
         await reconcile(change, current);
         return;
@@ -299,6 +318,20 @@ export function UserStatusManagement({
           {busy === "reconcile" ? <Loader2 className="spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
           Check status
         </button>
+      )}
+      {canMutate && unresolved && busy !== "reconcile" && (
+        <UserChangeUnknownResolution
+          key={unresolved.correlationId}
+          organizationId={organizationId}
+          change={unresolved}
+          onResolved={async (result) => {
+            setUnresolved(null);
+            setAmbiguousPreview(null);
+            setFeedback(null);
+            await onChangeResolved(result);
+          }}
+          onDismiss={() => setUnresolved(null)}
+        />
       )}
 
       {preview && (

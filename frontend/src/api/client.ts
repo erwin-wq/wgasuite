@@ -130,6 +130,7 @@ import type {
   GoogleWorkspaceUserSecurityOperation,
   GoogleWorkspaceUserSecurityWritePreview,
   GoogleWorkspaceUserSecurityWriteReconciliationResult,
+  GoogleWorkspaceUserChangeResolutionResult,
   GoogleWorkspaceUserSecurityWriteResult
 } from "../types";
 import type {
@@ -1539,6 +1540,26 @@ export function reconcileGoogleWorkspaceUserSecurityWrite(
     {
       method: "POST",
       body: JSON.stringify({ confirmation_token: confirmationToken }),
+      cache: "no-store",
+      signal
+    }
+  );
+}
+
+/** One read-only observation by correlation ID; never resubmits the original user change. */
+export function resolveUnknownGoogleWorkspaceUserChange(
+  organizationId: string,
+  correlationId: string,
+  signal?: AbortSignal
+): Promise<GoogleWorkspaceUserChangeResolutionResult> {
+  return request<GoogleWorkspaceUserChangeResolutionResult>(
+    `/api/v1/organizations/${organizationId}/google-workspace/users/changes/resolve-unknown`,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        correlation_id: correlationId,
+        typed_acknowledgement: "ACKNOWLEDGE UNKNOWN"
+      }),
       cache: "no-store",
       signal
     }

@@ -847,6 +847,63 @@ test("user alias errors fail closed and one confirmed mock mutation cannot doubl
   expect(api.rejectedWrites).toEqual([]);
 });
 
+test("an unknown user suspension is resolved read-only from the user detail and by reference", async ({ page }, testInfo) => {
+  const consoleErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(message.text());
+  });
+  await authenticate(page);
+  const appearances = {
+    desktop: ["navy-teal", "comfortable"],
+    laptop: ["cobalt-ice", "compact"],
+    mobile: ["graphite-copper", "compact"]
+  } as const;
+  const [theme, density] = appearances[testInfo.project.name as keyof typeof appearances];
+  await seedAppearance(page, theme, density);
+  const api = await installApiHarness(page);
+  const checkPanel = async () => {
+    const accessibility = await new AxeBuilder({ page })
+      .include(".group-alias-unknown")
+      .withTags(["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"])
+      .analyze();
+    expect(accessibility.violations).toEqual([]);
+    expect(await page.evaluate(() =>
+      document.documentElement.scrollWidth <= document.documentElement.clientWidth
+    )).toBe(true);
+  };
+
+  await page.goto("/directory/users/lookup");
+  await page.getByLabel("Primary email or user alias").fill("alias@northstar.example.invalid");
+  await page.getByRole("button", { name: "Look up user" }).click();
+  await page.getByRole("button", { name: "Suspend user" }).click();
+  const dialog = page.getByRole("dialog", { name: "Suspend this user?" });
+  await dialog.getByRole("checkbox").check();
+  await dialog.getByRole("button", { name: "Confirm suspension" }).click();
+
+  const resolution = page.getByRole("region", { name: "Resolve the unknown suspension" });
+  await expect(resolution).toContainText("11111111-2222-4333-8444-999999999999");
+  await checkPanel();
+  await resolution.getByLabel(/Type “ACKNOWLEDGE UNKNOWN”/).fill("ACKNOWLEDGE UNKNOWN");
+  await resolution.getByRole("button", { name: "Check Google and resolve" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Unknown change resolved" })).toBeVisible();
+  await expect(resolution).toBeHidden();
+
+  await page.getByRole("button", { name: "Clear" }).click();
+  const toggle = page.getByRole("button", { name: "Resolve an earlier unknown user change" });
+  await toggle.click();
+  const earlier = page.getByRole("region", { name: "Resolve an earlier unknown user change" });
+  await checkPanel();
+  await earlier.getByLabel("Correlation ID").fill("11111111-2222-4333-8444-999999999999");
+  await earlier.getByLabel(/Type “ACKNOWLEDGE UNKNOWN”/).fill("ACKNOWLEDGE UNKNOWN");
+  await earlier.getByRole("button", { name: "Check Google and resolve" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Unknown change resolved" })).toBeVisible();
+
+  expect(api.calls.filter(({ path }) => path.endsWith("/google-workspace/users/suspend")).length).toBe(1);
+  expect(api.calls.filter(({ path }) => path.endsWith("/users/changes/resolve-unknown")).length).toBe(2);
+  expect(consoleErrors.filter((message) => !message.startsWith("Failed to load resource:"))).toEqual([]);
+  expect(api.rejectedWrites).toEqual([]);
+});
+
 async function openGroupDetail(page: Page): Promise<void> {
   await page.goto("/directory/groups");
   await page.getByRole("button", { name: "View members" }).click();
