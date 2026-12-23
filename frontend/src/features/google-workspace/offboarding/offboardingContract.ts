@@ -104,6 +104,12 @@ export interface OffboardingPanelProps {
    * resolution. Not called for a preview, a cancel, a failure or an outcome that is still unknown.
    */
   onChanged?: () => void;
+  /**
+   * Called with `true` when a change is submitted and with `false` once its outcome is confirmed,
+   * refused, resolved or explicitly given up. Also `false` after a user or organization switch and
+   * on unmount. A lost answer counts as unresolved, so with this prop the panel offers a way out.
+   */
+  onUnresolvedChange?: (unresolved: boolean) => void;
   /** Hides actions that attach something new (add a delegate, assign or change a license). */
   removeOnly?: boolean;
 }

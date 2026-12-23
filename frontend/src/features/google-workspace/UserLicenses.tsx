@@ -21,6 +21,7 @@ export function UserLicenses({
   user,
   canMutate = false,
   onChanged,
+  onUnresolvedChange,
   removeOnly = false
 }: UserLicensesProps) {
   const [changeMessage, setChangeMessage] = useState<string | null>(null);
@@ -151,6 +152,7 @@ export function UserLicenses({
           void load();
           onChanged?.();
         }}
+        onUnresolvedChange={onUnresolvedChange}
         removeOnly={removeOnly}
       />
       {inventory && inventory.unavailable_product_ids.length > 0 ? (

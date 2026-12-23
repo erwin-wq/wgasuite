@@ -20,6 +20,7 @@ import type {
 } from "../../types";
 import { UnresolvedChangeNotice } from "./UnresolvedChangeNotice";
 import { userSecurityWriteError } from "./userSecurityPresentation";
+import { isUnansweredChange, useUnresolvedReport } from "./useUnresolvedReport";
 
 export const USER_SECURITY_RESOLVE_ACKNOWLEDGEMENT = "ACKNOWLEDGE UNKNOWN";
 
@@ -38,6 +39,9 @@ interface UserSecurityWriteDialogProps {
   /** Not called while an outcome is unknown: the dialog then turns into a notice and keeps it. */
   onClose: () => void;
   onCompleted: (message: string) => void;
+  onUnresolvedChange?: (unresolved: boolean) => void;
+  /** The submitted change got no usable answer; the dialog does not remember that after closing. */
+  onUnanswered?: () => void;
 }
 
 const COPY: Record<
@@ -68,7 +72,9 @@ export function UserSecurityWriteDialog({
   target,
   restoreFocusRef,
   onClose,
-  onCompleted
+  onCompleted,
+  onUnresolvedChange,
+  onUnanswered
 }: UserSecurityWriteDialogProps) {
   const [password, setPassword] = useState("");
   const [preview, setPreview] = useState<GoogleWorkspaceUserSecurityWritePreview | null>(null);
@@ -87,6 +93,12 @@ export function UserSecurityWriteDialog({
   const generation = useRef(0);
   const inFlight = useRef(false);
   const passwordField = useRef<HTMLInputElement>(null);
+
+  useUnresolvedReport(
+    target !== null &&
+      (unknown ? unknown.result?.status !== "observed_present" : busy && preview !== null),
+    onUnresolvedChange
+  );
 
   useEffect(() => {
     generation.current += 1;
@@ -206,6 +218,7 @@ export function UserSecurityWriteDialog({
           if (generation.current === current) setUnknown({ correlationId, result: null });
         }
       } else {
+        if (isUnansweredChange(requestError)) onUnanswered?.();
         setError(userSecurityWriteError(requestError));
         setPreview(null);
         setTypedConfirmation("");

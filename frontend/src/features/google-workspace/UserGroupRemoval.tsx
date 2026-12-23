@@ -24,8 +24,10 @@ import {
   membershipsErrorMessage
 } from "./groupMembershipErrors";
 import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
+import { UnconfirmedChangeNotice } from "./UnconfirmedChangeNotice";
+import { isUnansweredChange, useUnresolvedReport } from "./useUnresolvedReport";
 
-interface UserGroupRemovalProps extends Pick<OffboardingPanelProps, "onChanged"> {
+interface UserGroupRemovalProps extends Omit<OffboardingPanelProps, "removeOnly"> {
   organizationId: string;
   user: GoogleWorkspaceUser;
   canMutate: boolean;
@@ -56,13 +58,14 @@ function removalErrorMessage(error: unknown): string {
   return groupErrorMessage(error);
 }
 
-/** The write request itself got no usable answer, so nothing is known about its outcome. */
-function isUnanswered(error: unknown): boolean {
-  return !(error instanceof ApiError) || (error.status >= 500 && !error.code);
-}
-
 /** Removes one user from one group at a time through the guarded group membership flow. */
-export function UserGroupRemoval({ organizationId, user, canMutate, onChanged }: UserGroupRemovalProps) {
+export function UserGroupRemoval({
+  organizationId,
+  user,
+  canMutate,
+  onChanged,
+  onUnresolvedChange
+}: UserGroupRemovalProps) {
   const [result, setResult] = useState<GoogleWorkspaceUserGroupMembershipResult | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
@@ -76,6 +79,8 @@ export function UserGroupRemoval({ organizationId, user, canMutate, onChanged }:
   const [pending, setPending] = useState<GroupMembershipPreview | null>(null);
   const [unresolved, setUnresolved] = useState<GroupMembershipPreview | null>(null);
   const [checkClosed, setCheckClosed] = useState(false);
+  /** A submitted removal got no usable answer and cannot be reconciled. */
+  const [unanswered, setUnanswered] = useState(false);
   const [feedback, setFeedback] = useState<
     { type: "success" | "danger" | "warning" | "info"; message: string } | null
   >(null);
@@ -84,6 +89,11 @@ export function UserGroupRemoval({ organizationId, user, canMutate, onChanged }:
   const subject = useRef(0);
   const inFlight = useRef(false);
   const removeTrigger = useRef<HTMLElement | null>(null);
+
+  useUnresolvedReport(
+    phase === "removing" || phase === "checking" || unresolved !== null || unanswered,
+    onUnresolvedChange
+  );
 
   const loadPage = useCallback(
     async (tokens: Array<string | null>) => {
@@ -123,6 +133,7 @@ export function UserGroupRemoval({ organizationId, user, canMutate, onChanged }:
     setPending(null);
     setUnresolved(null);
     setCheckClosed(false);
+    setUnanswered(false);
     setFeedback(null);
     setPhase("idle");
     inFlight.current = false;
@@ -237,10 +248,12 @@ export function UserGroupRemoval({ organizationId, user, canMutate, onChanged }:
         await reconcile(preview, current);
         return;
       }
+      const noAnswer = isUnansweredChange(error);
+      if (noAnswer) setUnanswered(true);
       setFeedback({
         type: "danger",
         message: `${preview.group_primary_email}: ${
-          isUnanswered(error)
+          noAnswer
             ? "WGASuite got no answer, so the removal may or may not have been applied. The list is being read again; check it before you review another removal."
             : removalErrorMessage(error)
         }`
@@ -349,6 +362,9 @@ export function UserGroupRemoval({ organizationId, user, canMutate, onChanged }:
       ) : null}
       {feedback ? (
         <Alert variant={feedback.type} aria-live="polite">{feedback.message}</Alert>
+      ) : null}
+      {unanswered && onUnresolvedChange ? (
+        <UnconfirmedChangeNotice onGiveUp={() => setUnanswered(false)} />
       ) : null}
       {unresolved ? (
         <div className="group-reconciliation">

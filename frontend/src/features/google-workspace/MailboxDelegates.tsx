@@ -19,6 +19,8 @@ import type {
   GoogleWorkspaceUser
 } from "../../types";
 import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
+import { UnconfirmedChangeNotice } from "./UnconfirmedChangeNotice";
+import { isUnansweredChange, useUnresolvedReport } from "./useUnresolvedReport";
 
 interface MailboxDelegatesProps extends OffboardingPanelProps {
   organizationId: string;
@@ -112,6 +114,7 @@ export function MailboxDelegates({
   owner,
   canMutate,
   onChanged,
+  onUnresolvedChange,
   removeOnly = false
 }: MailboxDelegatesProps) {
   const [delegates, setDelegates] = useState<GmailDelegate[]>([]);
@@ -127,6 +130,8 @@ export function MailboxDelegates({
   const [isMutating, setIsMutating] = useState(false);
   const [isReconciling, setIsReconciling] = useState(false);
   const [checkClosed, setCheckClosed] = useState(false);
+  /** A submitted change got no usable answer and cannot be reconciled. */
+  const [unanswered, setUnanswered] = useState(false);
   const listSequence = useRef(0);
   const listController = useRef<AbortController | null>(null);
   /** Changes with the owner or organization only, so a list read never invalidates a running change. */
@@ -137,6 +142,11 @@ export function MailboxDelegates({
   const mutationInFlight = useRef(false);
   const addTriggerRef = useRef<HTMLButtonElement>(null);
   const previewTriggerRef = useRef<HTMLElement | null>(null);
+
+  useUnresolvedReport(
+    isMutating || isReconciling || ambiguousChange !== null || unanswered,
+    onUnresolvedChange
+  );
 
   const loadDelegates = useCallback(async (preserveActionFeedback = false) => {
     listController.current?.abort();
@@ -175,6 +185,7 @@ export function MailboxDelegates({
     setPendingPreview(null);
     setAmbiguousChange(null);
     setCheckClosed(false);
+    setUnanswered(false);
     setIsPreviewing(false);
     setIsMutating(false);
     setIsReconciling(false);
@@ -323,6 +334,7 @@ export function MailboxDelegates({
         setIsMutating(false);
         await reconcileAmbiguousChange(change, current);
       } else {
+        if (isUnansweredChange(error)) setUnanswered(true);
         setActionFeedback({ type: "error", message: delegationErrorMessage(error) });
       }
     } finally {
@@ -470,6 +482,10 @@ export function MailboxDelegates({
           {actionFeedback.message}
         </Alert>
       )}
+
+      {unanswered && onUnresolvedChange ? (
+        <UnconfirmedChangeNotice onGiveUp={() => setUnanswered(false)} />
+      ) : null}
 
       {ambiguousChange && (
         <Alert

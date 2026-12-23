@@ -13,12 +13,14 @@ import type {
   GoogleWorkspaceUserSecuritySection
 } from "../../types";
 import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
+import { UnconfirmedChangeNotice } from "./UnconfirmedChangeNotice";
 import { securitySectionMessage, userSecurityErrorMessage } from "./userSecurityPresentation";
 import { UserSecurityWriteDialog, type UserSecurityWriteTarget } from "./UserSecurityWriteDialog";
+import { useUnresolvedReport } from "./useUnresolvedReport";
 
 type UserSecuritySections = "all" | "apps" | "app_passwords";
 
-interface UserSecurityProps extends Pick<OffboardingPanelProps, "onChanged"> {
+interface UserSecurityProps extends Omit<OffboardingPanelProps, "removeOnly"> {
   organizationId: string;
   user: GoogleWorkspaceUser;
   /** Limits the panel to one list; the data of the other sections is then not shown. */
@@ -101,16 +103,22 @@ export function UserSecurity({
   organizationId,
   user,
   sections = "all",
-  onChanged
+  onChanged,
+  onUnresolvedChange
 }: UserSecurityProps) {
   const [overview, setOverview] = useState<GoogleWorkspaceUserSecurity | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [action, setAction] = useState<UserSecurityWriteTarget | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [dialogUnresolved, setDialogUnresolved] = useState(false);
+  /** A submitted change got no usable answer and cannot be reconciled. */
+  const [unanswered, setUnanswered] = useState(false);
   const actionTrigger = useRef<HTMLElement | null>(null);
   const controller = useRef<AbortController | null>(null);
   const sequence = useRef(0);
+
+  useUnresolvedReport(dialogUnresolved || unanswered, onUnresolvedChange);
 
   const load = useCallback(async () => {
     const request = ++sequence.current;
@@ -141,6 +149,7 @@ export function UserSecurity({
     setLoading(false);
     setAction(null);
     setNotice(null);
+    setUnanswered(false);
     return () => controller.current?.abort();
   }, [organizationId, user.id]);
 
@@ -267,6 +276,9 @@ export function UserSecurity({
           <span role="status">{notice}</span>
         </Alert>
       ) : null}
+      {unanswered && onUnresolvedChange ? (
+        <UnconfirmedChangeNotice onGiveUp={() => setUnanswered(false)} />
+      ) : null}
       {loading ? (
         <div aria-busy="true">
           <span className="sr-only">Loading {sections === "all" ? "security settings" : copy.noun}.</span>
@@ -371,6 +383,8 @@ export function UserSecurity({
         restoreFocusRef={actionTrigger}
         onClose={() => setAction(null)}
         onCompleted={completeAction}
+        onUnresolvedChange={setDialogUnresolved}
+        onUnanswered={() => setUnanswered(true)}
       />
     </section>
   );

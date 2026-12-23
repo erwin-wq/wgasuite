@@ -29,9 +29,12 @@ import {
   type UserChangeResolvedHandler
 } from "./UserChangeUnknownResolution";
 import { EARLIER_UNKNOWN_USER_CHANGE_HINT } from "./googleWorkspaceUserPresentation";
+import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
+import { UnconfirmedChangeNotice } from "./UnconfirmedChangeNotice";
+import { isUnansweredChange, useUnresolvedReport } from "./useUnresolvedReport";
 import { UserOrgUnitMoveAdminCoverage } from "./UserOrgUnitMoveAdminCoverage";
 
-interface UserOrgUnitMoveProps {
+interface UserOrgUnitMoveProps extends Pick<OffboardingPanelProps, "onUnresolvedChange"> {
   organizationId: string;
   connectorConfig: ConnectorConfig | null;
   user: GoogleWorkspaceUser;
@@ -138,7 +141,8 @@ export function UserOrgUnitMove({
   user,
   canMutate,
   onRefresh,
-  onChangeResolved
+  onChangeResolved,
+  onUnresolvedChange
 }: UserOrgUnitMoveProps) {
   const [open, setOpen] = useState(false);
   const [units, setUnits] = useState<GoogleWorkspaceOrganizationalUnitTreeNode[]>([]);
@@ -150,6 +154,8 @@ export function UserOrgUnitMove({
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState<"load" | "preview" | "move" | "reconcile" | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error" | "warning"; message: string } | null>(null);
+  /** A submitted move got no usable answer and cannot be reconciled. */
+  const [unanswered, setUnanswered] = useState(false);
   const sequence = useRef(0);
   const controller = useRef<AbortController | null>(null);
   const mutationInFlight = useRef(false);
@@ -178,6 +184,11 @@ export function UserOrgUnitMove({
     items[next]?.focus();
   }
 
+  useUnresolvedReport(
+    busy === "move" || busy === "reconcile" || ambiguousPreview !== null || unanswered,
+    onUnresolvedChange
+  );
+
   useEffect(() => {
     sequence.current += 1;
     controller.current?.abort();
@@ -187,6 +198,7 @@ export function UserOrgUnitMove({
     setPreview(null);
     setAmbiguousPreview(null);
     setUnresolved(null);
+    setUnanswered(false);
     setConfirmed(false);
     setBusy(null);
     setFeedback(null);
@@ -290,6 +302,9 @@ export function UserOrgUnitMove({
       if (current !== sequence.current) return;
       setOpen(false);
       setPreview(null);
+      setAmbiguousPreview(null);
+      setUnresolved(null);
+      setUnanswered(false);
       setFeedback({ type: "success", message: result.message });
       setBusy(null);
       await onRefresh();
@@ -315,6 +330,7 @@ export function UserOrgUnitMove({
         setBusy(null);
         await reconcile(change, current);
       } else {
+        if (isUnansweredChange(error)) setUnanswered(true);
         setFeedback({ type: "error", message: errorMessage(error) });
         setBusy(null);
       }
@@ -365,6 +381,15 @@ export function UserOrgUnitMove({
           onDismiss={() => setUnresolved(null)}
         />
       )}
+      {onUnresolvedChange && busy === null && (unanswered || (ambiguousPreview && !unresolved)) ? (
+        <UnconfirmedChangeNotice
+          onGiveUp={() => {
+            setUnanswered(false);
+            setAmbiguousPreview(null);
+            setFeedback(null);
+          }}
+        />
+      ) : null}
       {open && (
         <div className="ou-move-backdrop" role="presentation">
           <div className="ou-move-dialog" role="dialog" aria-modal="true" aria-labelledby="ou-move-dialog-heading">

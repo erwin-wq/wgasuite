@@ -25,11 +25,13 @@ import type {
 } from "../../types";
 import { LICENSING_SCOPE_MESSAGE } from "./licensingPresentation";
 import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
+import { UnconfirmedChangeNotice } from "./UnconfirmedChangeNotice";
 import { UnresolvedChangeNotice } from "./UnresolvedChangeNotice";
+import { isUnansweredChange, useUnresolvedReport } from "./useUnresolvedReport";
 
 export const LICENSE_RESOLVE_ACKNOWLEDGEMENT = "ACKNOWLEDGE UNKNOWN";
 
-interface UserLicenseChangesProps extends Pick<OffboardingPanelProps, "removeOnly"> {
+interface UserLicenseChangesProps extends Omit<OffboardingPanelProps, "onChanged"> {
   organizationId: string;
   user: GoogleWorkspaceUser;
   /** `null` while the licenses are not loaded; an unresolved change stays visible then. */
@@ -129,6 +131,7 @@ export function UserLicenseChanges({
   assignments: loadedAssignments,
   canMutate,
   onChanged,
+  onUnresolvedChange,
   removeOnly = false
 }: UserLicenseChangesProps) {
   const loaded = loadedAssignments !== null;
@@ -150,6 +153,8 @@ export function UserLicenseChanges({
   /** The dialog was closed while its outcome is unknown; everything in it is kept. */
   const [parked, setParked] = useState(false);
   const [referenceClosed, setReferenceClosed] = useState(false);
+  /** A submitted change got no usable answer and cannot be reconciled. */
+  const [unanswered, setUnanswered] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
@@ -167,6 +172,11 @@ export function UserLicenseChanges({
     () => (catalogue ?? []).filter((product) => !heldProducts.has(product.product_id)),
     [catalogue, heldProducts]
   );
+
+  const unresolved = unknown !== null && unknown.result?.status !== "observed_not_applied";
+  const isExecuting = busy && preview !== null && unknown === null;
+  useUnresolvedReport(unresolved || isExecuting || unanswered, onUnresolvedChange);
+  const locked = unresolved || (unanswered && onUnresolvedChange !== undefined);
 
   function reset() {
     setProductId("");
@@ -189,6 +199,7 @@ export function UserLicenseChanges({
     controller.current?.abort();
     controller.current = null;
     setSelection(null);
+    setUnanswered(false);
     reset();
   }, [organizationId, user.id]);
 
@@ -209,8 +220,6 @@ export function UserLicenseChanges({
   useEffect(() => () => controller.current?.abort(), []);
 
   if (!canMutate) return null;
-
-  const unresolved = unknown !== null && unknown.result?.status !== "observed_not_applied";
 
   function open(operation: GoogleWorkspaceLicenseChangeOperation, assignment: GoogleWorkspaceUserLicenseAssignment | null) {
     reset();
@@ -370,6 +379,7 @@ export function UserLicenseChanges({
           if (generation.current === current) setUnknown({ correlationId, result: null });
         }
       } else {
+        if (isUnansweredChange(requestError)) setUnanswered(true);
         setError(licenseChangeError(requestError));
         setPreview(null);
         setTypedConfirmation("");
@@ -441,6 +451,9 @@ export function UserLicenseChanges({
           onDismiss={referenceClosed ? discard : undefined}
         />
       ) : null}
+      {unanswered && onUnresolvedChange ? (
+        <UnconfirmedChangeNotice onGiveUp={() => setUnanswered(false)} />
+      ) : null}
       {loaded ? (
         <div className="user-license-changes">
           {removeOnly ? null : (
@@ -450,7 +463,7 @@ export function UserLicenseChanges({
                 variant="secondary"
                 size="sm"
                 onClick={() => open("license_assign", null)}
-                disabled={catalogue === null || assignableProducts.length === 0 || unresolved}
+                disabled={catalogue === null || assignableProducts.length === 0 || locked}
               >
                 <KeyRound aria-hidden="true" /> Assign license
               </Button>
@@ -461,7 +474,7 @@ export function UserLicenseChanges({
             <ul className="user-license-changes__list" aria-label="License changes">
               {assignments.map((assignment) => {
                 const reviewed = writable(catalogue, assignment) !== null;
-                const blocked = adminProtected || !reviewed || unresolved;
+                const blocked = adminProtected || !reviewed || locked;
                 return (
                   <li key={`${assignment.product_id}:${assignment.sku_id}`}>
                     <span>{assignment.sku_name}</span>

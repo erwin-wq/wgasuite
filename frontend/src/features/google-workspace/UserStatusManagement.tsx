@@ -28,8 +28,11 @@ import {
   type UserChangeResolvedHandler
 } from "./UserChangeUnknownResolution";
 import { EARLIER_UNKNOWN_USER_CHANGE_HINT } from "./googleWorkspaceUserPresentation";
+import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
+import { UnconfirmedChangeNotice } from "./UnconfirmedChangeNotice";
+import { isUnansweredChange, useUnresolvedReport } from "./useUnresolvedReport";
 
-interface UserStatusManagementProps {
+interface UserStatusManagementProps extends Pick<OffboardingPanelProps, "onUnresolvedChange"> {
   organizationId: string;
   connectorConfig: ConnectorConfig | null;
   user: GoogleWorkspaceUser;
@@ -124,7 +127,8 @@ export function UserStatusManagement({
   user,
   canMutate,
   onRefresh,
-  onChangeResolved
+  onChangeResolved,
+  onUnresolvedChange
 }: UserStatusManagementProps) {
   const [preview, setPreview] = useState<GoogleWorkspaceUserStatusPreview | null>(null);
   const [ambiguousPreview, setAmbiguousPreview] =
@@ -136,11 +140,18 @@ export function UserStatusManagement({
     message: string;
   } | null>(null);
   const [busy, setBusy] = useState<"preview" | "mutation" | "reconcile" | null>(null);
+  /** A submitted change got no usable answer and cannot be reconciled. */
+  const [unanswered, setUnanswered] = useState(false);
   const sequence = useRef(0);
   const controller = useRef<AbortController | null>(null);
   const mutationInFlight = useRef(false);
   const protectedReason = protectionReason(user, connectorConfig);
   const operation = user.suspended ? "reactivate" : "suspend";
+
+  useUnresolvedReport(
+    busy === "mutation" || busy === "reconcile" || ambiguousPreview !== null || unanswered,
+    onUnresolvedChange
+  );
 
   useEffect(() => {
     sequence.current += 1;
@@ -149,6 +160,7 @@ export function UserStatusManagement({
     setPreview(null);
     setAmbiguousPreview(null);
     setUnresolved(null);
+    setUnanswered(false);
     setConfirmed(false);
     setFeedback(null);
     setBusy(null);
@@ -243,6 +255,7 @@ export function UserStatusManagement({
       if (sequence.current !== current) return;
       setPreview(null);
       setConfirmed(false);
+      setUnanswered(false);
       setFeedback({ type: "success", message: result.message });
       setBusy(null);
       await onRefresh();
@@ -261,6 +274,7 @@ export function UserStatusManagement({
         await reconcile(change, current);
         return;
       }
+      if (isUnansweredChange(error)) setUnanswered(true);
       setFeedback({ type: "error", message: actionError(error) });
       setBusy(null);
     } finally {
@@ -333,6 +347,16 @@ export function UserStatusManagement({
           onDismiss={() => setUnresolved(null)}
         />
       )}
+
+      {onUnresolvedChange && busy === null && (unanswered || (ambiguousPreview && !unresolved)) ? (
+        <UnconfirmedChangeNotice
+          onGiveUp={() => {
+            setUnanswered(false);
+            setAmbiguousPreview(null);
+            setFeedback(null);
+          }}
+        />
+      ) : null}
 
       {preview && (
         <div className="confirmation-backdrop" role="presentation">
