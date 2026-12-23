@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -425,6 +425,91 @@ describe("UserSecurity in the offboarding assistant", () => {
     );
     const { onChanged } = await revoke();
     expect(await screen.findByText(expected)).toBeVisible();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  const reference = "corr-fictional-1";
+
+  async function parkUnknown(leave: (user: ReturnType<typeof userEvent.setup>) => Promise<void> | void) {
+    vi.mocked(executeGoogleWorkspaceUserSecurityWrite).mockRejectedValue(ambiguous);
+    vi.mocked(reconcileGoogleWorkspaceUserSecurityWrite).mockResolvedValue(observed("unknown", "Not observed."));
+    const result = await revoke();
+    await screen.findByText("Outcome remains unknown");
+    await leave(result.user);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText(reference)).toBeVisible();
+    return result;
+  }
+  const leaveWithButton = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole("button", { name: "Leave unresolved" }));
+
+  it.each([
+    ["the button", leaveWithButton],
+    ["Escape", (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Escape}")],
+    ["an outside click", () => {
+      fireEvent.mouseDown(document.querySelector(".ui-modal-backdrop")!);
+    }]
+  ])("keeps the reference after leaving with %s and reopens the same step", async (_label, leave) => {
+    const { user, onChanged } = await parkUnknown(leave);
+    const reopen = screen.getByRole("button", { name: "Resolve this change" });
+    expect(reopen).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Revoke Fictional Calendar Sync" })).toBeDisabled();
+    expect(onChanged).not.toHaveBeenCalled();
+
+    await user.click(reopen);
+    vi.mocked(resolveGoogleWorkspaceUserSecurityWriteUnknown).mockResolvedValue(
+      observed("observed_absent_unattributed", "Resolved as absent.")
+    );
+    await resolveUnknown(user);
+    expect(await screen.findByText("Resolved as absent.")).toBeVisible();
+    expect(vi.mocked(resolveGoogleWorkspaceUserSecurityWriteUnknown).mock.calls[0][1]).toBe(reference);
+    expect(screen.queryByText(reference)).not.toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the notice through empty and failed loads until the user changes", async () => {
+    const { user, rerender } = await parkUnknown(leaveWithButton);
+    vi.mocked(getGoogleWorkspaceUserSecurity).mockResolvedValueOnce(overview(false));
+    await user.click(screen.getByRole("button", { name: "Refresh connected apps" }));
+    expect(await screen.findByText("No connected apps")).toBeVisible();
+    expect(screen.getByText(reference)).toBeVisible();
+
+    vi.mocked(getGoogleWorkspaceUserSecurity).mockRejectedValueOnce(new Error("offline"));
+    await user.click(screen.getByRole("button", { name: "Refresh connected apps" }));
+    expect(await screen.findByRole("heading", { name: "Connected apps unavailable" })).toBeVisible();
+    expect(screen.getByText(reference)).toBeVisible();
+
+    rerender({ ...selectedUser });
+    expect(screen.getByText(reference)).toBeVisible();
+    rerender({ ...selectedUser, id: "another-user" });
+    expect(screen.queryByText(reference)).not.toBeInTheDocument();
+  });
+
+  it("clears the reference without a change when the item is still present", async () => {
+    const { user, onChanged } = await parkUnknown(leaveWithButton);
+    await user.click(screen.getByRole("button", { name: "Resolve this change" }));
+    vi.mocked(resolveGoogleWorkspaceUserSecurityWriteUnknown).mockResolvedValue(
+      observed("observed_present", "Google still returns it.")
+    );
+    await resolveUnknown(user);
+    await user.click(await screen.findByRole("button", { name: "Close without retrying" }));
+    expect(screen.queryByText(reference)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Revoke Fictional Calendar Sync" })).toBeEnabled();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("can dismiss the reference only after WGASuite no longer accepts it", async () => {
+    const { user, onChanged } = await parkUnknown(leaveWithButton);
+    expect(screen.queryByRole("button", { name: "Dismiss reference" })).not.toBeInTheDocument();
+    vi.mocked(resolveGoogleWorkspaceUserSecurityWriteUnknown).mockRejectedValue(
+      new ApiError("private", 409, "user_security_write_reconciliation_not_available")
+    );
+    await user.click(screen.getByRole("button", { name: "Resolve this change" }));
+    await resolveUnknown(user);
+    expect(await screen.findByText(/No unresolved change with this reference/)).toBeVisible();
+    await leaveWithButton(user);
+    await user.click(screen.getByRole("button", { name: "Dismiss reference" }));
+    expect(screen.queryByText(reference)).not.toBeInTheDocument();
     expect(onChanged).not.toHaveBeenCalled();
   });
 });

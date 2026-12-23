@@ -131,7 +131,11 @@ export function UserGroupRemoval({ organizationId, user, canMutate, onChanged }:
     };
   }, [organizationId, user.id]);
 
+  /** A change can finish after the address or page size changed; it must reload with the new values. */
+  const latestLoadPage = useRef(loadPage);
+
   useEffect(() => {
+    latestLoadPage.current = loadPage;
     void loadPage([null]);
     return () => {
       listSequence.current += 1;
@@ -156,7 +160,7 @@ export function UserGroupRemoval({ organizationId, user, canMutate, onChanged }:
     setPending(null);
     setUnresolved(null);
     setFeedback({ type: "success", message });
-    void loadPage(pageTokens.current);
+    void latestLoadPage.current(pageTokens.current);
     onChanged?.();
   }
 
@@ -241,7 +245,7 @@ export function UserGroupRemoval({ organizationId, user, canMutate, onChanged }:
             : removalErrorMessage(error)
         }`
       });
-      void loadPage(pageTokens.current);
+      void latestLoadPage.current(pageTokens.current);
     } finally {
       finish(current);
     }

@@ -599,4 +599,97 @@ describe("MailboxDelegates in the offboarding assistant", () => {
     expect(onChanged).not.toHaveBeenCalled();
     expect(listGmailDelegates).toHaveBeenCalledTimes(1);
   });
+
+  it.each(["gmail_reconciliation_expired", "gmail_reconciliation_not_available", "gmail_confirmation_invalid"])(
+    "offers a way out only once the token can no longer be checked (%s)",
+    async (code) => {
+      vi.mocked(executeGmailDelegateChange).mockRejectedValue(ambiguous);
+      vi.mocked(reconcileGmailDelegateChange)
+        .mockRejectedValueOnce(new ApiError("private", 409, "gmail_user_ineligible"))
+        .mockRejectedValueOnce(new ApiError("private", 409, code));
+      const onChanged = vi.fn();
+      const user = userEvent.setup();
+      renderDelegates({ onChanged });
+      await revoke(user);
+
+      const check = await screen.findByRole("button", { name: "Check status" });
+      expect(screen.queryByRole("button", { name: /Stop checking/ })).not.toBeInTheDocument();
+      await user.click(check);
+      const stop = await screen.findByRole("button", { name: "Stop checking and refresh" });
+      expect(screen.queryByRole("button", { name: "Check status" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Remove" })).toBeDisabled();
+      await user.click(stop);
+
+      expect(screen.getByText(/The change was never confirmed/)).toBeVisible();
+      expect(screen.queryByText("Outcome unknown")).not.toBeInTheDocument();
+      expect(await screen.findByRole("button", { name: "Remove" })).toBeEnabled();
+      expect(listGmailDelegates).toHaveBeenCalledTimes(2);
+      expect(executeGmailDelegateChange).toHaveBeenCalledTimes(1);
+      expect(onChanged).not.toHaveBeenCalled();
+    }
+  );
+
+  const renamed = { ...owner, primary_email: "renamed@primary.example" };
+  const lastReadAddress = () => vi.mocked(listGmailDelegates).mock.lastCall?.[1];
+
+  it("keeps an unknown change when the same owner gets another address", async () => {
+    vi.mocked(executeGmailDelegateChange).mockRejectedValue(ambiguous);
+    vi.mocked(reconcileGmailDelegateChange).mockResolvedValue({
+      ...verifiedReconciliation,
+      operation: "remove",
+      status: "unknown",
+      message: "Not observed yet."
+    });
+    const { rerender } = renderDelegates();
+    await revoke(userEvent.setup());
+    expect(await screen.findByText("Not observed yet.")).toBeVisible();
+
+    rerender(<MailboxDelegates organizationId="organization-1" owner={renamed} canMutate />);
+    expect(await screen.findByRole("button", { name: "Remove" })).toBeDisabled();
+    expect(lastReadAddress()).toBe(renamed.primary_email);
+    expect(screen.getByText("Outcome unknown")).toBeVisible();
+    expect(screen.getByText("Not observed yet.")).toBeVisible();
+
+    rerender(
+      <MailboxDelegates organizationId="organization-1" owner={{ ...renamed, id: "owner-2" }} canMutate />
+    );
+    expect(screen.queryByText("Outcome unknown")).not.toBeInTheDocument();
+  });
+
+  it("drops a review that was made for the previous address", async () => {
+    const user = userEvent.setup();
+    const { rerender } = renderDelegates();
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+    expect(await screen.findByRole("dialog")).toBeVisible();
+    rerender(<MailboxDelegates organizationId="organization-1" owner={renamed} canMutate />);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    const late = deferred<GmailDelegateChangePreview>();
+    vi.mocked(previewGmailDelegateChange).mockReturnValueOnce(late.promise);
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+    expect(vi.mocked(previewGmailDelegateChange).mock.lastCall?.[2]).toBe(renamed.primary_email);
+    rerender(<MailboxDelegates organizationId="organization-1" owner={owner} canMutate />);
+    late.resolve(removePreview);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Remove" })).toBeEnabled());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(executeGmailDelegateChange).not.toHaveBeenCalled();
+  });
+
+  it("reads the current address after a change that was running during the rename", async () => {
+    const pending = deferred<Awaited<ReturnType<typeof executeGmailDelegateChange>>>();
+    vi.mocked(executeGmailDelegateChange).mockReturnValue(pending.promise);
+    const onChanged = vi.fn();
+    const { rerender } = renderDelegates({ onChanged });
+    await revoke(userEvent.setup());
+    rerender(
+      <MailboxDelegates organizationId="organization-1" owner={renamed} canMutate onChanged={onChanged} />
+    );
+    pending.resolve({ message: "Access was revoked." } as Awaited<
+      ReturnType<typeof executeGmailDelegateChange>
+    >);
+    expect(await screen.findByText("Access was revoked.")).toBeVisible();
+    expect(listGmailDelegates).toHaveBeenCalledTimes(3);
+    expect(lastReadAddress()).toBe(renamed.primary_email);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
 });

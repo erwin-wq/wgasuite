@@ -157,6 +157,9 @@ export function UserSecurity({
     onChanged?.();
   }, [load, onChanged]);
 
+  // One change at a time: an unresolved one stays selected until its outcome is known.
+  const locked = action !== null;
+
   const tokenColumns = useMemo<readonly DataTableColumn<GoogleWorkspaceOAuthToken>[]>(() => [
     {
       id: "app",
@@ -190,6 +193,7 @@ export function UserSecurity({
             variant="secondary"
             size="sm"
             aria-label={`Revoke ${label}`}
+            disabled={locked}
             onClick={(event) =>
               openAction(event.currentTarget, {
                 operation: "oauth_app_revoke",
@@ -203,7 +207,7 @@ export function UserSecurity({
         );
       }
     }
-  ], [openAction]);
+  ], [locked, openAction]);
 
   const aspColumns = useMemo<readonly DataTableColumn<GoogleWorkspaceAppPassword>[]>(() => [
     { id: "name", header: "Name", cell: (asp) => asp.name ?? "Unnamed" },
@@ -220,6 +224,7 @@ export function UserSecurity({
             variant="secondary"
             size="sm"
             aria-label={`Delete app password ${label}`}
+            disabled={locked}
             onClick={(event) =>
               openAction(event.currentTarget, {
                 operation: "app_password_delete",
@@ -233,7 +238,7 @@ export function UserSecurity({
         );
       }
     }
-  ], [openAction]);
+  ], [locked, openAction]);
 
   const copy = SECTION_COPY[sections];
   // Two single-section panels can be on one page, so the heading ID has to differ.

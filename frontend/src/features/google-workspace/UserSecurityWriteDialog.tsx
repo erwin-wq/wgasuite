@@ -18,6 +18,7 @@ import type {
   GoogleWorkspaceUserSecurityWritePreview,
   GoogleWorkspaceUserSecurityWriteReconciliationResult
 } from "../../types";
+import { UnresolvedChangeNotice } from "./UnresolvedChangeNotice";
 import { userSecurityWriteError } from "./userSecurityPresentation";
 
 export const USER_SECURITY_RESOLVE_ACKNOWLEDGEMENT = "ACKNOWLEDGE UNKNOWN";
@@ -34,6 +35,7 @@ interface UserSecurityWriteDialogProps {
   primaryEmail: string;
   target: UserSecurityWriteTarget | null;
   restoreFocusRef?: RefObject<HTMLElement | null>;
+  /** Not called while an outcome is unknown: the dialog then turns into a notice and keeps it. */
   onClose: () => void;
   onCompleted: (message: string) => void;
 }
@@ -76,6 +78,9 @@ export function UserSecurityWriteDialog({
     result: GoogleWorkspaceUserSecurityWriteReconciliationResult | null;
   } | null>(null);
   const [resolveAcknowledgement, setResolveAcknowledgement] = useState("");
+  /** The dialog was closed while its outcome is unknown; everything in it is kept. */
+  const [parked, setParked] = useState(false);
+  const [referenceClosed, setReferenceClosed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
@@ -92,6 +97,8 @@ export function UserSecurityWriteDialog({
     setTypedConfirmation("");
     setUnknown(null);
     setResolveAcknowledgement("");
+    setParked(false);
+    setReferenceClosed(false);
     setError(null);
     setBusy(false);
     inFlight.current = false;
@@ -104,6 +111,10 @@ export function UserSecurityWriteDialog({
 
   function close() {
     if (busy && preview) return;
+    if (unknown && unknown.result?.status !== "observed_present") {
+      setParked(true);
+      return;
+    }
     generation.current += 1;
     controller.current?.abort();
     controller.current = null;
@@ -232,6 +243,9 @@ export function UserSecurityWriteDialog({
     } catch (requestError) {
       if (!nextController.signal.aborted && generation.current === current) {
         setError(userSecurityWriteError(requestError));
+        setReferenceClosed(
+          requestError instanceof ApiError && requestError.code === "user_security_write_reconciliation_not_available"
+        );
       }
     } finally {
       if (generation.current === current) {
@@ -239,6 +253,17 @@ export function UserSecurityWriteDialog({
         controller.current = null;
       }
     }
+  }
+
+  if (parked && unknown) {
+    return (
+      <UnresolvedChangeNotice
+        title={`${copy.title}: ${target.label}`}
+        correlationId={unknown.correlationId}
+        onReopen={() => setParked(false)}
+        onDismiss={referenceClosed ? onClose : undefined}
+      />
+    );
   }
 
   return (

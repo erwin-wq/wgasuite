@@ -138,26 +138,27 @@ export function UserLicenses({
               ))}
             </ul>
           )}
-          <UserLicenseChanges
-            organizationId={organizationId}
-            user={user}
-            assignments={inventory.assignments}
-            canMutate={canMutate}
-            onChanged={(message) => {
-              setChangeMessage(message);
-              void load();
-              onChanged?.();
-            }}
-            removeOnly={removeOnly}
-          />
-          {inventory.unavailable_product_ids.length > 0 ? (
-            <p className="user-admin-role-assignments__uncertainty">
-              <AlertCircle aria-hidden="true" />
-              {inventory.unavailable_product_ids.length} products are not available to this tenant
-              or could not be read and were skipped.
-            </p>
-          ) : null}
         </div>
+      ) : null}
+      {/* Always mounted, so a reload or a failed load cannot drop an unresolved change. */}
+      <UserLicenseChanges
+        organizationId={organizationId}
+        user={user}
+        assignments={inventory?.assignments ?? null}
+        canMutate={canMutate}
+        onChanged={(message) => {
+          setChangeMessage(message);
+          void load();
+          onChanged?.();
+        }}
+        removeOnly={removeOnly}
+      />
+      {inventory && inventory.unavailable_product_ids.length > 0 ? (
+        <p className="user-admin-role-assignments__uncertainty">
+          <AlertCircle aria-hidden="true" />
+          {inventory.unavailable_product_ids.length} products are not available to this tenant
+          or could not be read and were skipped.
+        </p>
       ) : null}
     </section>
   );
