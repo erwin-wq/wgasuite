@@ -106,6 +106,8 @@ class UserOrgUnitMovePreview:
     effect: str
     # DIR-003.6 follow-up: informational only, deliberately not bound into the confirmation.
     admin_coverage: OrgUnitMoveAdminCoverage | None = None
+    # Audited at preview, so an interrupted request can still be resolved by correlation ID.
+    correlation_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -331,6 +333,7 @@ class GoogleWorkspaceUserOrgUnitService:
                 "exact impact."
             ),
             admin_coverage=admin_coverage,
+            correlation_id=str(confirmation.id),
         )
 
     def _read_admin_coverage(

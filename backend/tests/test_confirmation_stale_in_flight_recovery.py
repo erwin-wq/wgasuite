@@ -1,9 +1,10 @@
-"""Families without a resolver recover a stuck target by a new preview, but only once it is stale.
+"""Some families recover a stuck target by a new preview, but only once it is stale.
 
-Gmail delegation, group membership add/remove, group member role, OU create, OU description,
-user OU move and user status have no resolve-unknown endpoint, and their reconcile refuses an
-expired confirmation. Their only recovery path from a timed-out write is a new preview, so the
-preview gate and ``reissue_confirmation(..., recover_stale_in_flight=True)`` agree on one rule:
+Gmail delegation, group membership add/remove, group member role, OU create and OU description
+have no resolve-unknown endpoint, and their reconcile refuses an expired confirmation, so a new
+preview is their only recovery path. User OU move and user status keep this path next to the
+read-only resolver in ``google_workspace_user_change_resolution.py``. The preview gate and
+``reissue_confirmation(..., recover_stale_in_flight=True)`` agree on one rule:
 
 * ``unknown`` blocks while its confirmation window is open and is recoverable once it expired;
 * ``executing`` blocks for the whole execution lease (also past the five-minute window, while a

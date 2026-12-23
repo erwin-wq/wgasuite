@@ -13,6 +13,7 @@ from app.api.v1.licensing import licensing_router
 from app.api.v1.orgunit_delete import orgunit_delete_router
 from app.api.v1.orgunit_occupancy import orgunit_occupancy_router
 from app.api.v1.router import api_router
+from app.api.v1.user_change_resolution import user_change_resolution_router
 from app.api.v1.user_lifecycle import user_lifecycle_router
 from app.api.v1.user_security import user_security_router
 from app.api.v1.user_security_writes import user_security_writes_router
@@ -82,6 +83,7 @@ def create_app() -> FastAPI:
 
     app.include_router(api_router, prefix="/api/v1")
     app.include_router(user_lifecycle_router, prefix="/api/v1")
+    app.include_router(user_change_resolution_router, prefix="/api/v1")
     app.include_router(licensing_router, prefix="/api/v1")
     app.include_router(license_changes_router, prefix="/api/v1")
     app.include_router(group_changes_router, prefix="/api/v1")

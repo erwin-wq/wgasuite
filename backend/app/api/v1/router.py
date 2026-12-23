@@ -5931,6 +5931,7 @@ def preview_user_status_change(
         metadata=mutation_audit_metadata(
             {
                 "operation": operation,
+                "correlation_id": result.correlation_id,
                 "previous_suspended": result.previous_suspended,
                 "requested_suspended": result.requested_suspended,
             }
@@ -6246,6 +6247,7 @@ def preview_google_workspace_user_orgunit_move(
         customer_id=organization.customer_id,
         metadata=mutation_audit_metadata(
             {
+                "correlation_id": result.correlation_id,
                 "source_org_unit_path": result.source_org_unit_path,
                 "destination_org_unit_path": result.destination_org_unit_path,
                 **move_admin_coverage_audit_metadata(result.admin_coverage),
