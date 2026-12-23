@@ -63,6 +63,8 @@ import type {
 } from "./types";
 import { ConnectionWizard } from "./features/google-workspace/ConnectionWizard";
 import { DomainsInventory } from "./features/google-workspace/DomainsInventory";
+import { OffboardingAssistant } from "./features/google-workspace/offboarding/OffboardingAssistant";
+import { clearOffboardingProgress } from "./features/google-workspace/offboarding/offboardingProgress";
 import { LicensesInventory } from "./features/google-workspace/LicensesInventory";
 import { AdminRolesInventory } from "./features/google-workspace/AdminRolesInventory";
 import { GmailDelegationAuthorization } from "./features/google-workspace/GmailDelegationAuthorization";
@@ -390,8 +392,21 @@ function App() {
     [navigate]
   );
 
+  const openGroup = useCallback(
+    (groupEmail: string) => {
+      setGroupNavigationTarget((current) => ({
+        organizationId: selectedOrganizationId,
+        groupEmail,
+        requestId: (current?.requestId ?? 0) + 1
+      }));
+      navigate(appRoutes.groups.path);
+    },
+    [navigate, selectedOrganizationId]
+  );
+
   const resetSession = useCallback((message?: string) => {
     clearStoredAuthToken();
+    clearOffboardingProgress();
     resetThemeSession();
     setCurrentUser(null);
     setReport(null);
@@ -599,6 +614,7 @@ function App() {
     async function restoreSession() {
       const token = getStoredAuthToken();
       if (!token) {
+        clearOffboardingProgress();
         resetThemeSession();
         setIsAuthLoading(false);
         setIsLoading(false);
@@ -619,6 +635,15 @@ function App() {
 
     restoreSession();
   }, [activateAccountTheme, handleRequestError, loadWorkspace, resetThemeSession]);
+
+  // Also when the next organization has no access to the page that would drop it.
+  const progressOrganizationId = useRef("");
+  useEffect(() => {
+    if (progressOrganizationId.current && progressOrganizationId.current !== selectedOrganizationId) {
+      clearOffboardingProgress();
+    }
+    progressOrganizationId.current = selectedOrganizationId;
+  }, [selectedOrganizationId]);
 
   useEffect(() => {
     if (!selectedCustomerId) {
@@ -1620,14 +1645,7 @@ function App() {
                   onViewChange={(view) =>
                     navigate(view === "directory" ? appRoutes.users.path : appRoutes.userLookup.path)
                   }
-                  onOpenGroup={(groupEmail) => {
-                    setGroupNavigationTarget((current) => ({
-                      organizationId: selectedOrganizationId,
-                      groupEmail,
-                      requestId: (current?.requestId ?? 0) + 1
-                    }));
-                    navigate(appRoutes.groups.path);
-                  }}
+                  onOpenGroup={openGroup}
                 />
             ) : currentRoute.id === "deletedUsers" ? (
                 <DeletedUserInventory
@@ -1657,6 +1675,17 @@ function App() {
                       />
                     ) : null
                   }
+                />
+            ) : currentRoute.id === "offboarding" ? (
+                <OffboardingAssistant
+                  key={`${selectedOrganizationId}:${tenantEpoch}`}
+                  organizationId={selectedOrganizationId}
+                  organizationName={selectedOrganization?.name ?? null}
+                  connectorConfig={googleWorkspaceConnectorConfig}
+                  canManage={canManageConnectorCredentials}
+                  actorEmail={currentUser?.email ?? null}
+                  isPlatformAdmin={currentUser?.role === "platform_admin"}
+                  onOpenGroup={openGroup}
                 />
             ) : currentRoute.id === "groups" ? (
                 <GroupManagement

@@ -27,7 +27,17 @@ interface UserChangeUnknownResolutionProps {
   change?: UnresolvedUserChange | null;
   onResolved: UserChangeResolvedHandler;
   onDismiss: () => void;
+  /** WGASuite no longer accepts the reference, so nothing can be resolved with it any more. */
+  onReferenceClosed?: () => void;
+  /** For a form that was opened again with a button. */
+  autoFocus?: boolean;
 }
+
+/** Refusals that stay: the change is already closed, or it belongs to a connection that was replaced. */
+const REFERENCE_CLOSED_CODES = new Set([
+  "user_change_resolution_not_available",
+  "user_change_resolution_connection_changed"
+]);
 
 function resolutionError(error: unknown): string {
   if (!(error instanceof ApiError)) return "The unknown outcome could not be resolved. Try again.";
@@ -46,7 +56,9 @@ export function UserChangeUnknownResolution({
   organizationId,
   change,
   onResolved,
-  onDismiss
+  onDismiss,
+  onReferenceClosed,
+  autoFocus = false
 }: UserChangeUnknownResolutionProps) {
   const [acknowledgement, setAcknowledgement] = useState("");
   const [enteredCorrelationId, setEnteredCorrelationId] = useState("");
@@ -84,7 +96,11 @@ export function UserChangeUnknownResolution({
       setAcknowledgement("");
       await onResolved(result);
     } catch (requestError) {
-      if (!nextController.signal.aborted) setError(resolutionError(requestError));
+      if (nextController.signal.aborted) return;
+      setError(resolutionError(requestError));
+      if (requestError instanceof ApiError && REFERENCE_CLOSED_CODES.has(requestError.code ?? "")) {
+        onReferenceClosed?.();
+      }
     } finally {
       inFlight.current = false;
       if (controller.current === nextController) {
@@ -122,6 +138,7 @@ export function UserChangeUnknownResolution({
         <Input
           label={`Type “${USER_CHANGE_RESOLVE_ACKNOWLEDGEMENT}” to confirm`}
           value={acknowledgement}
+          autoFocus={autoFocus}
           autoComplete="off"
           spellCheck={false}
           onChange={(event) => setAcknowledgement(event.target.value)}

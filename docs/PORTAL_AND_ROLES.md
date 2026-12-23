@@ -157,6 +157,8 @@ Mag binnen eigen customer:
 - Gmail mailboxdelegaties bekijken en na expliciete bevestiging toevoegen of verwijderen
 - Google Groups en directe leden bekijken en na expliciete bevestiging ondersteunde interne leden
   toevoegen of verwijderen
+- één gebruiker stap voor stap offboarden en daarvan een rapport afdrukken; elke wijziging loopt via
+  de bestaande bevestiging per onderdeel (zie `docs/OFFBOARDING_ASSISTANT.md`)
 - scans starten
 - findings beheren
 - rapportages bekijken

@@ -12,13 +12,47 @@ import type {
   GoogleWorkspaceUserSecurity,
   GoogleWorkspaceUserSecuritySection
 } from "../../types";
+import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
+import { UnconfirmedChangeNotice } from "./UnconfirmedChangeNotice";
 import { securitySectionMessage, userSecurityErrorMessage } from "./userSecurityPresentation";
 import { UserSecurityWriteDialog, type UserSecurityWriteTarget } from "./UserSecurityWriteDialog";
+import { useUnresolvedReport } from "./useUnresolvedReport";
 
-interface UserSecurityProps {
+type UserSecuritySections = "all" | "apps" | "app_passwords";
+
+interface UserSecurityProps extends Omit<OffboardingPanelProps, "removeOnly"> {
   organizationId: string;
   user: GoogleWorkspaceUser;
+  /** Limits the panel to one list; the data of the other sections is then not shown. */
+  sections?: UserSecuritySections;
 }
+
+const SECTION_COPY: Record<
+  UserSecuritySections,
+  { title: string; noun: string; intro: string; idle: string }
+> = {
+  all: {
+    title: "Security",
+    noun: "security",
+    intro:
+      "On-demand 2-Step Verification, connected apps, app passwords and backup codes. Loading changes nothing; revoking one app or deleting one app password is a separate, guarded step.",
+    idle: "Load security to see this user's sign-in protections and connected apps. Nothing is changed."
+  },
+  apps: {
+    title: "Connected apps",
+    noun: "connected apps",
+    intro:
+      "Third-party apps with OAuth access to this account. Loading changes nothing; revoking one app is a separate, guarded step.",
+    idle: "Load connected apps to see which apps can access this account. Nothing is changed."
+  },
+  app_passwords: {
+    title: "App passwords",
+    noun: "app passwords",
+    intro:
+      "App-specific passwords of this account. Loading changes nothing; deleting one app password is a separate, guarded step.",
+    idle: "Load app passwords to see which ones exist for this account. Nothing is changed."
+  }
+};
 
 function formatTimestamp(value: string | null, empty: string): string {
   if (!value) return empty;
@@ -65,15 +99,26 @@ function ScopeList({ token }: { token: GoogleWorkspaceOAuthToken }) {
   );
 }
 
-export function UserSecurity({ organizationId, user }: UserSecurityProps) {
+export function UserSecurity({
+  organizationId,
+  user,
+  sections = "all",
+  onChanged,
+  onUnresolvedChange
+}: UserSecurityProps) {
   const [overview, setOverview] = useState<GoogleWorkspaceUserSecurity | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [action, setAction] = useState<UserSecurityWriteTarget | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [dialogUnresolved, setDialogUnresolved] = useState(false);
+  /** A submitted change got no usable answer and cannot be reconciled. */
+  const [unanswered, setUnanswered] = useState(false);
   const actionTrigger = useRef<HTMLElement | null>(null);
   const controller = useRef<AbortController | null>(null);
   const sequence = useRef(0);
+
+  useUnresolvedReport(dialogUnresolved || unanswered, onUnresolvedChange);
 
   const load = useCallback(async () => {
     const request = ++sequence.current;
@@ -104,6 +149,7 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
     setLoading(false);
     setAction(null);
     setNotice(null);
+    setUnanswered(false);
     return () => controller.current?.abort();
   }, [organizationId, user.id]);
 
@@ -115,9 +161,15 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
 
   const completeAction = useCallback((message: string) => {
     setAction(null);
+    // Together with the rest: a later update would look like a second settled change.
+    setDialogUnresolved(false);
     setNotice(message);
     void load();
-  }, [load]);
+    onChanged?.();
+  }, [load, onChanged]);
+
+  // One change at a time: an unresolved one stays selected until its outcome is known.
+  const locked = action !== null;
 
   const tokenColumns = useMemo<readonly DataTableColumn<GoogleWorkspaceOAuthToken>[]>(() => [
     {
@@ -152,6 +204,7 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
             variant="secondary"
             size="sm"
             aria-label={`Revoke ${label}`}
+            disabled={locked}
             onClick={(event) =>
               openAction(event.currentTarget, {
                 operation: "oauth_app_revoke",
@@ -165,7 +218,7 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
         );
       }
     }
-  ], [openAction]);
+  ], [locked, openAction]);
 
   const aspColumns = useMemo<readonly DataTableColumn<GoogleWorkspaceAppPassword>[]>(() => [
     { id: "name", header: "Name", cell: (asp) => asp.name ?? "Unnamed" },
@@ -182,6 +235,7 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
             variant="secondary"
             size="sm"
             aria-label={`Delete app password ${label}`}
+            disabled={locked}
             onClick={(event) =>
               openAction(event.currentTarget, {
                 operation: "app_password_delete",
@@ -195,27 +249,27 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
         );
       }
     }
-  ], [openAction]);
+  ], [locked, openAction]);
 
+  const copy = SECTION_COPY[sections];
+  // Two single-section panels can be on one page, so the heading ID has to differ.
+  const headingId = sections === "all" ? "user-security-heading" : `user-security-${sections}-heading`;
   const codeCount = overview?.backup_codes.available_count ?? null;
 
   return (
     <section
       className="user-detail-section user-admin-role-assignments user-security"
-      aria-labelledby="user-security-heading"
+      aria-labelledby={headingId}
     >
       <div className="user-detail-section-heading user-admin-role-assignments__heading">
         <Fingerprint aria-hidden="true" />
         <div>
-          <h4 id="user-security-heading">Security</h4>
-          <p>
-            On-demand 2-Step Verification, connected apps, app passwords and backup codes. Loading
-            changes nothing; revoking one app or deleting one app password is a separate, guarded step.
-          </p>
+          <h4 id={headingId}>{copy.title}</h4>
+          <p>{copy.intro}</p>
         </div>
         <Button type="button" variant="secondary" size="sm" disabled={loading} onClick={() => void load()}>
           <RefreshCw className={loading ? "spin" : ""} aria-hidden="true" />
-          {overview || error ? "Refresh security" : "Load security"}
+          {`${overview || error ? "Refresh" : "Load"} ${copy.noun}`}
         </Button>
       </div>
 
@@ -224,92 +278,103 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
           <span role="status">{notice}</span>
         </Alert>
       ) : null}
+      {unanswered && onUnresolvedChange ? (
+        <UnconfirmedChangeNotice onGiveUp={() => setUnanswered(false)} />
+      ) : null}
       {loading ? (
         <div aria-busy="true">
-          <span className="sr-only">Loading security settings.</span>
+          <span className="sr-only">Loading {sections === "all" ? "security settings" : copy.noun}.</span>
           <Skeleton lines={4} />
         </div>
       ) : null}
       {error ? (
-        <ErrorState title="Security unavailable" actionLabel="Try again" onAction={() => void load()}>
+        <ErrorState title={`${copy.title} unavailable`} actionLabel="Try again" onAction={() => void load()}>
           {error}
         </ErrorState>
       ) : null}
       {!loading && !error && !overview ? (
         <div className="user-admin-role-assignments__idle">
           <Fingerprint aria-hidden="true" />
-          <p>Load security to see this user's sign-in protections and connected apps. Nothing is changed.</p>
+          <p>{copy.idle}</p>
         </div>
       ) : null}
 
       {overview ? (
         <div className="user-admin-role-assignments__results user-security__results">
-          <div className="user-security__block">
-            <h5>2-Step Verification</h5>
-            <TwoStepVerification state={overview.two_step_verification} />
-          </div>
+          {sections === "all" ? (
+            <div className="user-security__block">
+              <h5>2-Step Verification</h5>
+              <TwoStepVerification state={overview.two_step_verification} />
+            </div>
+          ) : null}
 
-          <div className="user-security__block">
-            <h5>Connected apps</h5>
-            {overview.oauth_tokens.status === "ok" ? (
-              <>
-                <DataTable<GoogleWorkspaceOAuthToken>
-                  ariaLabel="Connected apps"
-                  columns={tokenColumns}
-                  rows={overview.oauth_tokens.items}
-                  rowKey={(token) => token.client_id}
-                  emptyTitle="No connected apps"
-                  emptyDescription="Google reports no third-party app with OAuth access for this user."
-                />
-                {overview.oauth_tokens.truncated ? (
-                  <p className="user-admin-role-assignments__uncertainty">
-                    <AlertCircle aria-hidden="true" />
-                    Only the first {overview.oauth_tokens.items.length} connected apps are shown.
-                  </p>
-                ) : null}
-              </>
-            ) : (
-              <SectionUnavailable title="Connected apps" section={overview.oauth_tokens} />
-            )}
-          </div>
+          {sections !== "app_passwords" ? (
+            <div className="user-security__block">
+              {sections === "all" ? <h5>Connected apps</h5> : null}
+              {overview.oauth_tokens.status === "ok" ? (
+                <>
+                  <DataTable<GoogleWorkspaceOAuthToken>
+                    ariaLabel="Connected apps"
+                    columns={tokenColumns}
+                    rows={overview.oauth_tokens.items}
+                    rowKey={(token) => token.client_id}
+                    emptyTitle="No connected apps"
+                    emptyDescription="Google reports no third-party app with OAuth access for this user."
+                  />
+                  {overview.oauth_tokens.truncated ? (
+                    <p className="user-admin-role-assignments__uncertainty">
+                      <AlertCircle aria-hidden="true" />
+                      Only the first {overview.oauth_tokens.items.length} connected apps are shown.
+                    </p>
+                  ) : null}
+                </>
+              ) : (
+                <SectionUnavailable title="Connected apps" section={overview.oauth_tokens} />
+              )}
+            </div>
+          ) : null}
 
-          <div className="user-security__block">
-            <h5>App passwords</h5>
-            {overview.app_passwords.status === "ok" ? (
-              <>
-                <DataTable<GoogleWorkspaceAppPassword>
-                  ariaLabel="App passwords"
-                  columns={aspColumns}
-                  rows={overview.app_passwords.items}
-                  rowKey={(asp) => String(asp.code_id)}
-                  emptyTitle="No app passwords"
-                  emptyDescription="Google reports no app-specific password for this user."
-                />
-                {overview.app_passwords.truncated ? (
-                  <p className="user-admin-role-assignments__uncertainty">
-                    <AlertCircle aria-hidden="true" />
-                    Only the first {overview.app_passwords.items.length} app passwords are shown.
-                  </p>
-                ) : null}
-              </>
-            ) : (
-              <SectionUnavailable title="App passwords" section={overview.app_passwords} />
-            )}
-          </div>
+          {sections !== "apps" ? (
+            <div className="user-security__block">
+              {sections === "all" ? <h5>App passwords</h5> : null}
+              {overview.app_passwords.status === "ok" ? (
+                <>
+                  <DataTable<GoogleWorkspaceAppPassword>
+                    ariaLabel="App passwords"
+                    columns={aspColumns}
+                    rows={overview.app_passwords.items}
+                    rowKey={(asp) => String(asp.code_id)}
+                    emptyTitle="No app passwords"
+                    emptyDescription="Google reports no app-specific password for this user."
+                  />
+                  {overview.app_passwords.truncated ? (
+                    <p className="user-admin-role-assignments__uncertainty">
+                      <AlertCircle aria-hidden="true" />
+                      Only the first {overview.app_passwords.items.length} app passwords are shown.
+                    </p>
+                  ) : null}
+                </>
+              ) : (
+                <SectionUnavailable title="App passwords" section={overview.app_passwords} />
+              )}
+            </div>
+          ) : null}
 
-          <div className="user-security__block">
-            <h5>Backup codes</h5>
-            {overview.backup_codes.status === "ok" && codeCount !== null ? (
-              <p role="status">
-                {codeCount === 0
-                  ? "No backup codes available."
-                  : `${codeCount} backup ${codeCount === 1 ? "code" : "codes"} available.`}{" "}
-                Code values are never shown.
-              </p>
-            ) : (
-              <SectionUnavailable title="Backup codes" section={overview.backup_codes} />
-            )}
-          </div>
+          {sections === "all" ? (
+            <div className="user-security__block">
+              <h5>Backup codes</h5>
+              {overview.backup_codes.status === "ok" && codeCount !== null ? (
+                <p role="status">
+                  {codeCount === 0
+                    ? "No backup codes available."
+                    : `${codeCount} backup ${codeCount === 1 ? "code" : "codes"} available.`}{" "}
+                  Code values are never shown.
+                </p>
+              ) : (
+                <SectionUnavailable title="Backup codes" section={overview.backup_codes} />
+              )}
+            </div>
+          ) : null}
         </div>
       ) : null}
       <UserSecurityWriteDialog
@@ -320,6 +385,8 @@ export function UserSecurity({ organizationId, user }: UserSecurityProps) {
         restoreFocusRef={actionTrigger}
         onClose={() => setAction(null)}
         onCompleted={completeAction}
+        onUnresolvedChange={setDialogUnresolved}
+        onUnanswered={() => setUnanswered(true)}
       />
     </section>
   );

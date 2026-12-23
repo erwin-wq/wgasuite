@@ -27,9 +27,16 @@ import {
   UserChangeUnknownResolution,
   type UserChangeResolvedHandler
 } from "./UserChangeUnknownResolution";
-import { EARLIER_UNKNOWN_USER_CHANGE_HINT } from "./googleWorkspaceUserPresentation";
+import {
+  DIFFERENT_ACCOUNT_MESSAGE,
+  EARLIER_UNKNOWN_USER_CHANGE_HINT
+} from "./googleWorkspaceUserPresentation";
+import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
+import { UnconfirmedChangeNotice } from "./UnconfirmedChangeNotice";
+import { UnresolvedChangeNotice } from "./UnresolvedChangeNotice";
+import { isUnansweredChange, useUnresolvedReport } from "./useUnresolvedReport";
 
-interface UserStatusManagementProps {
+interface UserStatusManagementProps extends Pick<OffboardingPanelProps, "onUnresolvedChange"> {
   organizationId: string;
   connectorConfig: ConnectorConfig | null;
   user: GoogleWorkspaceUser;
@@ -124,23 +131,34 @@ export function UserStatusManagement({
   user,
   canMutate,
   onRefresh,
-  onChangeResolved
+  onChangeResolved,
+  onUnresolvedChange
 }: UserStatusManagementProps) {
   const [preview, setPreview] = useState<GoogleWorkspaceUserStatusPreview | null>(null);
   const [ambiguousPreview, setAmbiguousPreview] =
     useState<GoogleWorkspaceUserStatusPreview | null>(null);
   const [unresolved, setUnresolved] = useState<UnresolvedUserChange | null>(null);
+  /** Whether the form to resolve the change is shown; its correlation ID stays in view either way. */
+  const [reference, setReference] = useState<"open" | "parked" | "reopened">("open");
+  const [referenceClosed, setReferenceClosed] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: "success" | "error" | "warning" | "info";
     message: string;
   } | null>(null);
   const [busy, setBusy] = useState<"preview" | "mutation" | "reconcile" | null>(null);
+  /** A submitted change got no usable answer and cannot be reconciled. */
+  const [unanswered, setUnanswered] = useState(false);
   const sequence = useRef(0);
   const controller = useRef<AbortController | null>(null);
   const mutationInFlight = useRef(false);
   const protectedReason = protectionReason(user, connectorConfig);
   const operation = user.suspended ? "reactivate" : "suspend";
+
+  useUnresolvedReport(
+    busy === "mutation" || busy === "reconcile" || ambiguousPreview !== null || unanswered,
+    onUnresolvedChange
+  );
 
   useEffect(() => {
     sequence.current += 1;
@@ -149,12 +167,22 @@ export function UserStatusManagement({
     setPreview(null);
     setAmbiguousPreview(null);
     setUnresolved(null);
+    setReference("open");
+    setReferenceClosed(false);
+    setUnanswered(false);
     setConfirmed(false);
     setFeedback(null);
     setBusy(null);
     mutationInFlight.current = false;
     return () => controller.current?.abort();
   }, [organizationId, user.id, user.suspended]);
+
+  function settleUnresolved() {
+    setUnresolved(null);
+    setAmbiguousPreview(null);
+    setUnanswered(false);
+    setFeedback(null);
+  }
 
   async function startPreview() {
     if (!canMutate || protectedReason || busy || ambiguousPreview) return;
@@ -172,10 +200,14 @@ export function UserStatusManagement({
         user.primary_email,
         requestController.signal
       );
-      if (sequence.current === current) {
-        setPreview(result);
-        setConfirmed(false);
+      if (sequence.current !== current) return;
+      // The preview is made by address, and an address can move to another account.
+      if (result.target_google_id !== user.id) {
+        setFeedback({ type: "error", message: DIFFERENT_ACCOUNT_MESSAGE });
+        return;
       }
+      setPreview(result);
+      setConfirmed(false);
     } catch (error) {
       if (requestController.signal.aborted || sequence.current !== current) return;
       setFeedback({ type: "error", message: actionError(error) });
@@ -192,6 +224,8 @@ export function UserStatusManagement({
     const requestController = new AbortController();
     controller.current = requestController;
     setBusy("reconcile");
+    // The form is shown again after the check; it must not take the focus then.
+    setReference((shown) => (shown === "reopened" ? "open" : shown));
     setFeedback({
       type: "info",
       message: "Google did not confirm the response. Checking current status without resubmitting the change…"
@@ -243,6 +277,7 @@ export function UserStatusManagement({
       if (sequence.current !== current) return;
       setPreview(null);
       setConfirmed(false);
+      setUnanswered(false);
       setFeedback({ type: "success", message: result.message });
       setBusy(null);
       await onRefresh();
@@ -252,6 +287,8 @@ export function UserStatusManagement({
       setConfirmed(false);
       if (isAmbiguous(error)) {
         setAmbiguousPreview(change);
+        setReference("open");
+        setReferenceClosed(false);
         setUnresolved(error.correlationId ? {
           correlationId: error.correlationId,
           label: change.operation === "suspend" ? "suspension" : "reactivation",
@@ -261,6 +298,7 @@ export function UserStatusManagement({
         await reconcile(change, current);
         return;
       }
+      if (isUnansweredChange(error)) setUnanswered(true);
       setFeedback({ type: "error", message: actionError(error) });
       setBusy(null);
     } finally {
@@ -319,20 +357,34 @@ export function UserStatusManagement({
           Check status
         </button>
       )}
-      {canMutate && unresolved && busy !== "reconcile" && (
+      {canMutate && unresolved && reference !== "parked" && busy !== "reconcile" && (
         <UserChangeUnknownResolution
           key={unresolved.correlationId}
           organizationId={organizationId}
           change={unresolved}
+          autoFocus={reference === "reopened"}
           onResolved={async (result) => {
-            setUnresolved(null);
-            setAmbiguousPreview(null);
-            setFeedback(null);
+            settleUnresolved();
             await onChangeResolved(result);
           }}
-          onDismiss={() => setUnresolved(null)}
+          onReferenceClosed={() => setReferenceClosed(true)}
+          onDismiss={() => setReference("parked")}
         />
       )}
+      {canMutate && unresolved && reference === "parked" ? (
+        <UnresolvedChangeNotice
+          title={`The ${unresolved.label} has an unknown outcome`}
+          correlationId={unresolved.correlationId}
+          onReopen={() => setReference("reopened")}
+          onDismiss={referenceClosed ? settleUnresolved : undefined}
+        />
+      ) : null}
+
+      {onUnresolvedChange && busy === null && (unanswered || (ambiguousPreview && !unresolved)) ? (
+        <UnconfirmedChangeNotice
+          onGiveUp={settleUnresolved}
+        />
+      ) : null}
 
       {preview && (
         <div className="confirmation-backdrop" role="presentation">

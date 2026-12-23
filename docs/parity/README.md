@@ -65,12 +65,12 @@ The catalog contains 709 canonical capabilities:
 | WGASuite status | Count |
 |---|---:|
 | verified | 24 |
-| partial | 5 |
-| implemented | 12 |
+| partial | 6 |
+| implemented | 25 |
 | mocked | 0 |
-| missing | 668 |
+| missing | 654 |
 
-All 41 non-missing capabilities have partial, rather than equivalent, parity
+All 55 non-missing capabilities have partial, rather than equivalent, parity
 because WGASuite intentionally lacks upstream bulk selectors/CSV behavior or
 supports a narrower guarded operation. There are 319 read, 279 write and 111
 destructive capabilities (LIC-001.1 reclassified the two License Manager
@@ -79,7 +79,7 @@ destructive capabilities (LIC-001.1 reclassified the two License Manager
 77 non-domain/role rows; see `docs/DIR-003-004_INVENTORY.md`).
 
 The API mapping is deliberately conservative: 204 capabilities have direct
-method/scope evidence and 505 are explicitly `unknown`. The latter are not
+method/scope evidence, 2 are composed of several calls and 503 are explicitly `unknown`. The latter are not
 silently treated as feasible; PAR-003 must confirm their current Google API,
 least-privilege scope and authentication context before implementation.
 

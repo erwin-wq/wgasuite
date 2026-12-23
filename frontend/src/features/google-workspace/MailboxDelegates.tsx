@@ -18,8 +18,11 @@ import type {
   GmailDelegateChangePreview,
   GoogleWorkspaceUser
 } from "../../types";
+import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
+import { UnconfirmedChangeNotice } from "./UnconfirmedChangeNotice";
+import { isUnansweredChange, useUnresolvedReport } from "./useUnresolvedReport";
 
-interface MailboxDelegatesProps {
+interface MailboxDelegatesProps extends OffboardingPanelProps {
   organizationId: string;
   owner: GoogleWorkspaceUser;
   canMutate: boolean;
@@ -30,6 +33,13 @@ const AMBIGUOUS_MUTATION_CODES = new Set([
   "google_timeout",
   "google_network_error",
   "google_service_unavailable"
+]);
+
+/** The confirmation token can never be reconciled again, so checking it once more is pointless. */
+const CHECK_CLOSED_CODES = new Set([
+  "gmail_reconciliation_expired",
+  "gmail_reconciliation_not_available",
+  "gmail_confirmation_invalid"
 ]);
 
 interface AmbiguousChange {
@@ -102,7 +112,10 @@ function verificationLabel(delegate: GmailDelegate): string {
 export function MailboxDelegates({
   organizationId,
   owner,
-  canMutate
+  canMutate,
+  onChanged,
+  onUnresolvedChange,
+  removeOnly = false
 }: MailboxDelegatesProps) {
   const [delegates, setDelegates] = useState<GmailDelegate[]>([]);
   const [delegateEmail, setDelegateEmail] = useState("");
@@ -116,19 +129,31 @@ export function MailboxDelegates({
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
   const [isReconciling, setIsReconciling] = useState(false);
-  const requestSequence = useRef(0);
-  const readController = useRef<AbortController | null>(null);
+  const [checkClosed, setCheckClosed] = useState(false);
+  /** A submitted change got no usable answer and cannot be reconciled. */
+  const [unanswered, setUnanswered] = useState(false);
+  const listSequence = useRef(0);
+  const listController = useRef<AbortController | null>(null);
+  /** Changes with the owner or organization only, so a list read never invalidates a running change. */
+  const subject = useRef(0);
+  const changeController = useRef<AbortController | null>(null);
+  const ownerAddress = useRef(owner.primary_email);
   const reconciliationInFlight = useRef(false);
   const mutationInFlight = useRef(false);
   const addTriggerRef = useRef<HTMLButtonElement>(null);
   const previewTriggerRef = useRef<HTMLElement | null>(null);
 
+  useUnresolvedReport(
+    isMutating || isReconciling || ambiguousChange !== null || unanswered,
+    onUnresolvedChange
+  );
+
   const loadDelegates = useCallback(async (preserveActionFeedback = false) => {
-    readController.current?.abort();
+    listController.current?.abort();
     const controller = new AbortController();
-    readController.current = controller;
-    const sequence = requestSequence.current + 1;
-    requestSequence.current = sequence;
+    listController.current = controller;
+    const sequence = listSequence.current + 1;
+    listSequence.current = sequence;
     setIsLoading(true);
     setListError(null);
     if (!preserveActionFeedback) setActionFeedback(null);
@@ -138,35 +163,55 @@ export function MailboxDelegates({
         owner.primary_email,
         controller.signal
       );
-      if (requestSequence.current === sequence) setDelegates(result.delegates);
+      if (listSequence.current === sequence) setDelegates(result.delegates);
     } catch (error) {
-      if (controller.signal.aborted || requestSequence.current !== sequence) return;
+      if (controller.signal.aborted || listSequence.current !== sequence) return;
       setDelegates([]);
       setListError(delegationErrorMessage(error));
     } finally {
-      if (requestSequence.current === sequence) {
-        readController.current = null;
+      if (listSequence.current === sequence) {
+        listController.current = null;
         setIsLoading(false);
       }
     }
   }, [organizationId, owner.primary_email]);
 
+  /** A change can finish after the address changed; it must reload with the current address. */
+  const latestLoad = useRef(loadDelegates);
+
   useEffect(() => {
-    requestSequence.current += 1;
-    readController.current?.abort();
-    setDelegates([]);
     setDelegateEmail("");
-    setListError(null);
     setActionFeedback(null);
     setPendingPreview(null);
     setAmbiguousChange(null);
+    setCheckClosed(false);
+    setUnanswered(false);
     setIsPreviewing(false);
     setIsMutating(false);
     setIsReconciling(false);
     reconciliationInFlight.current = false;
     mutationInFlight.current = false;
-    void loadDelegates();
-    return () => readController.current?.abort();
+    return () => {
+      // A change that finishes after this point belongs to a previous mailbox.
+      subject.current += 1;
+      changeController.current?.abort();
+    };
+  }, [organizationId, owner.id]);
+
+  useEffect(() => {
+    // A review names the address it was made for; one that was not submitted has to be made again.
+    ownerAddress.current = owner.primary_email;
+    if (!mutationInFlight.current) setPendingPreview(null);
+  }, [owner.primary_email]);
+
+  useEffect(() => {
+    latestLoad.current = loadDelegates;
+    setDelegates([]);
+    void loadDelegates(true);
+    return () => {
+      listSequence.current += 1;
+      listController.current?.abort();
+    };
   }, [loadDelegates]);
 
   async function previewChange(
@@ -182,30 +227,26 @@ export function MailboxDelegates({
     if (!canMutate || isPreviewing || isMutating || isReconciling || ambiguousChange) return;
     previewTriggerRef.current = trigger ?? null;
 
-    readController.current?.abort();
     const controller = new AbortController();
-    readController.current = controller;
-    const sequence = requestSequence.current + 1;
-    requestSequence.current = sequence;
+    changeController.current = controller;
+    const current = subject.current;
+    const address = owner.primary_email;
     setIsPreviewing(true);
     setActionFeedback(null);
     try {
       const preview = await previewGmailDelegateChange(
         organizationId,
         operation,
-        owner.primary_email,
+        address,
         normalizedEmail,
         controller.signal
       );
-      if (requestSequence.current === sequence) setPendingPreview(preview);
+      if (subject.current === current && ownerAddress.current === address) setPendingPreview(preview);
     } catch (error) {
-      if (controller.signal.aborted || requestSequence.current !== sequence) return;
+      if (controller.signal.aborted || subject.current !== current) return;
       setActionFeedback({ type: "error", message: delegationErrorMessage(error) });
     } finally {
-      if (requestSequence.current === sequence) {
-        readController.current = null;
-        setIsPreviewing(false);
-      }
+      if (subject.current === current) setIsPreviewing(false);
     }
   }
 
@@ -214,12 +255,11 @@ export function MailboxDelegates({
     await previewChange("create", delegateEmail, addTriggerRef.current);
   }
 
-  async function reconcileAmbiguousChange(change: AmbiguousChange, sequence: number) {
+  async function reconcileAmbiguousChange(change: AmbiguousChange, current: number) {
     if (reconciliationInFlight.current) return;
     reconciliationInFlight.current = true;
-    readController.current?.abort();
     const controller = new AbortController();
-    readController.current = controller;
+    changeController.current = controller;
     setIsReconciling(true);
     setActionFeedback({
       type: "info",
@@ -232,25 +272,26 @@ export function MailboxDelegates({
         change.preview.confirmation_token,
         controller.signal
       );
-      if (requestSequence.current !== sequence) return;
+      if (subject.current !== current) return;
       if (result.status === "verified") {
         setAmbiguousChange(null);
         setActionFeedback({ type: "success", message: result.message });
         setIsReconciling(false);
         reconciliationInFlight.current = false;
-        await loadDelegates(true);
+        onChanged?.();
+        await latestLoad.current(true);
         return;
       }
       setActionFeedback({ type: "warning", message: result.message });
     } catch (error) {
-      if (controller.signal.aborted || requestSequence.current !== sequence) return;
+      if (controller.signal.aborted || subject.current !== current) return;
+      setCheckClosed(error instanceof ApiError && CHECK_CLOSED_CODES.has(error.code ?? ""));
       setActionFeedback({
         type: "warning",
         message: `The outcome is still unknown. ${delegationErrorMessage(error)} The original change was not resubmitted.`
       });
     } finally {
-      if (requestSequence.current === sequence) {
-        readController.current = null;
+      if (subject.current === current) {
         setIsReconciling(false);
         reconciliationInFlight.current = false;
       }
@@ -267,7 +308,7 @@ export function MailboxDelegates({
     ) return;
     mutationInFlight.current = true;
     const preview = pendingPreview;
-    const sequence = requestSequence.current;
+    const current = subject.current;
     setIsMutating(true);
     setActionFeedback(null);
     try {
@@ -276,31 +317,48 @@ export function MailboxDelegates({
         preview.operation,
         preview.confirmation_token
       );
-      if (requestSequence.current !== sequence) return;
+      if (subject.current !== current) return;
       setPendingPreview(null);
       setDelegateEmail("");
       setActionFeedback({ type: "success", message: result.message });
       setIsMutating(false);
-      await loadDelegates(true);
+      onChanged?.();
+      await latestLoad.current(true);
     } catch (error) {
-      if (requestSequence.current !== sequence) return;
+      if (subject.current !== current) return;
       setPendingPreview(null);
       if (isAmbiguousMutationError(error)) {
         const change = { preview };
+        setCheckClosed(false);
         setAmbiguousChange(change);
         setIsMutating(false);
-        await reconcileAmbiguousChange(change, sequence);
+        await reconcileAmbiguousChange(change, current);
       } else {
+        if (isUnansweredChange(error)) setUnanswered(true);
         setActionFeedback({ type: "error", message: delegationErrorMessage(error) });
       }
     } finally {
-      mutationInFlight.current = false;
-      if (requestSequence.current === sequence) setIsMutating(false);
+      if (subject.current === current) {
+        mutationInFlight.current = false;
+        setIsMutating(false);
+      }
     }
   }
 
-  const writeLocked =
-    isPreviewing || isMutating || isReconciling || ambiguousChange !== null;
+  /** Nothing is claimed about the outcome; a new preview reads the delegates again. */
+  function stopChecking() {
+    setAmbiguousChange(null);
+    setCheckClosed(false);
+    setActionFeedback({
+      type: "warning",
+      message: "The change was never confirmed. The delegate list is a new read; Google can need a few minutes to show a change."
+    });
+    void loadDelegates(true);
+  }
+
+  // The list is read again after a change, so a manual read waits for it.
+  const readLocked = isPreviewing || isMutating || isReconciling;
+  const writeLocked = readLocked || ambiguousChange !== null;
   const columns: DataTableColumn<GmailDelegate>[] = [
     {
       id: "delegate",
@@ -356,7 +414,7 @@ export function MailboxDelegates({
           loading={isLoading}
           loadingLabel="Refreshing delegates"
           onClick={() => void loadDelegates()}
-          disabled={isPreviewing || isMutating || isReconciling}
+          disabled={readLocked}
         >
           <RefreshCw aria-hidden="true" /> Refresh
         </Button>
@@ -370,44 +428,46 @@ export function MailboxDelegates({
         loading={isLoading}
         error={listError}
         errorTitle="Delegates could not be loaded"
-        onRetry={() => void loadDelegates()}
+        onRetry={readLocked ? undefined : () => void loadDelegates()}
         emptyTitle="No delegates"
         emptyDescription="This mailbox has no delegated users."
         minWidth="38rem"
         className="delegate-data-table"
       />
 
-      <section className="delegate-add-panel" aria-labelledby="delegate-add-heading">
-        <div className="delegate-add-heading">
-          <h4 id="delegate-add-heading">Grant mailbox access</h4>
-          <p>Add an eligible internal user. You will review the exact change before it is submitted.</p>
-        </div>
-        <form className="delegate-add-form" onSubmit={handleAddSubmit} noValidate>
-          <Input
-            id="delegate-email"
-            label="Delegate primary email or alias"
-            hint="Enter one complete internal address. Partial names, wildcards, and bulk changes are not supported."
-            type="email"
-            autoComplete="off"
-            value={delegateEmail}
-            onChange={(event) => setDelegateEmail(event.target.value)}
-            placeholder="delegate@example.com"
-            disabled={!canMutate || writeLocked}
-          />
-          <Button
-            ref={addTriggerRef}
-            type="submit"
-            loading={isPreviewing}
-            loadingLabel="Validating delegate"
-            disabled={!canMutate || !delegateEmail.trim() || writeLocked}
-          >
-            <MailPlus aria-hidden="true" /> Review delegate
-          </Button>
-        </form>
-        <Alert variant="info" icon={<ShieldCheck />}>
-          Changes require review and explicit confirmation before they are submitted.
-        </Alert>
-      </section>
+      {removeOnly ? null : (
+        <section className="delegate-add-panel" aria-labelledby="delegate-add-heading">
+          <div className="delegate-add-heading">
+            <h4 id="delegate-add-heading">Grant mailbox access</h4>
+            <p>Add an eligible internal user. You will review the exact change before it is submitted.</p>
+          </div>
+          <form className="delegate-add-form" onSubmit={handleAddSubmit} noValidate>
+            <Input
+              id="delegate-email"
+              label="Delegate primary email or alias"
+              hint="Enter one complete internal address. Partial names, wildcards, and bulk changes are not supported."
+              type="email"
+              autoComplete="off"
+              value={delegateEmail}
+              onChange={(event) => setDelegateEmail(event.target.value)}
+              placeholder="delegate@example.com"
+              disabled={!canMutate || writeLocked}
+            />
+            <Button
+              ref={addTriggerRef}
+              type="submit"
+              loading={isPreviewing}
+              loadingLabel="Validating delegate"
+              disabled={!canMutate || !delegateEmail.trim() || writeLocked}
+            >
+              <MailPlus aria-hidden="true" /> Review delegate
+            </Button>
+          </form>
+          <Alert variant="info" icon={<ShieldCheck />}>
+            Changes require review and explicit confirmation before they are submitted.
+          </Alert>
+        </section>
+      )}
       {!canMutate && (
         <Alert variant="warning" title="Read-only access">
           Administrator access is required to change delegates.
@@ -423,6 +483,10 @@ export function MailboxDelegates({
         </Alert>
       )}
 
+      {unanswered && onUnresolvedChange ? (
+        <UnconfirmedChangeNotice onGiveUp={() => setUnanswered(false)} />
+      ) : null}
+
       {ambiguousChange && (
         <Alert
           className="delegate-reconciliation"
@@ -434,19 +498,25 @@ export function MailboxDelegates({
           <p>
             Google did not confirm whether access for {ambiguousChange.preview.delegate_primary_email}
             {ambiguousChange.preview.operation === "create" ? " was granted" : " was revoked"}.
-            Checking status only reads the delegate list and never repeats the change.
+            {checkClosed
+              ? " This change can no longer be checked. Read the delegates again to see the current state."
+              : " Checking status only reads the delegate list and never repeats the change."}
           </p>
-          <Button
-            variant="secondary"
-            size="sm"
-            loading={isReconciling}
-            loadingLabel="Checking status"
-            onClick={() =>
-              void reconcileAmbiguousChange(ambiguousChange, requestSequence.current)
-            }
-          >
-            <RefreshCw aria-hidden="true" /> Check status
-          </Button>
+          {checkClosed ? (
+            <Button variant="secondary" size="sm" onClick={stopChecking}>
+              Stop checking and refresh
+            </Button>
+          ) : (
+            <Button
+              variant="secondary"
+              size="sm"
+              loading={isReconciling}
+              loadingLabel="Checking status"
+              onClick={() => void reconcileAmbiguousChange(ambiguousChange, subject.current)}
+            >
+              <RefreshCw aria-hidden="true" /> Check status
+            </Button>
+          )}
         </Alert>
       )}
 

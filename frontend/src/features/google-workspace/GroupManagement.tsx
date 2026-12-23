@@ -14,7 +14,6 @@ import {
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import {
-  ApiError,
   executeGroupMembershipChange,
   getGoogleWorkspaceGroup,
   listGoogleWorkspaceGroupMembers,
@@ -27,7 +26,6 @@ import { Card } from "../../components/ui/Card";
 import { DataTable, DataTablePagination, type DataTableColumn } from "../../components/ui/DataTable";
 import { Alert, Badge, EmptyState } from "../../components/ui/Feedback";
 import { Input, SearchField } from "../../components/ui/FormControls";
-import { Modal } from "../../components/ui/Modal";
 import { GroupAliasManagement } from "./GroupAliasManagement";
 import { GroupCreate } from "./GroupCreate";
 import { GroupDelete } from "./GroupDelete";
@@ -38,6 +36,8 @@ import type {
   GroupMembershipPreview
 } from "../../types";
 import { GroupMemberRoleChange } from "./GroupMemberRoleChange";
+import { GroupMembershipConfirmation } from "./GroupMembershipConfirmation";
+import { groupErrorMessage, isAmbiguousGroupMembershipError } from "./groupMembershipErrors";
 
 interface GroupManagementProps {
   organizationId: string;
@@ -48,38 +48,6 @@ interface GroupManagementProps {
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const AMBIGUOUS_CODES = new Set([
-  "google_timeout",
-  "google_network_error",
-  "google_service_unavailable"
-]);
-
-function groupErrorMessage(error: unknown): string {
-  if (!(error instanceof ApiError)) {
-    return "The Google Groups request could not be completed. Check the connection and try again.";
-  }
-  const messages: Record<string, string> = {
-    google_group_not_found: "This group no longer exists in the selected Workspace customer.",
-    google_tenant_mismatch: "The group or user does not belong to the selected Workspace customer.",
-    group_member_already_exists: "That user is already a direct member. Refresh the member list.",
-    group_member_not_found: "That direct membership no longer exists. Refresh the member list.",
-    group_member_unsupported: "Only direct, internal users can be changed. External and nested members are read-only.",
-    group_owner_protected: "Owner memberships are protected. Manage ownership in Google Admin first.",
-    group_membership_unsupported: "Google does not allow this group membership to be changed through the Directory API.",
-    group_confirmation_invalid: "The confirmation is no longer valid. Review the operation again.",
-    group_confirmation_expired: "The confirmation expired. Review the operation again.",
-    group_confirmation_used: "This change was already submitted. Refresh members before continuing.",
-    missing_scope_or_permission: "Authorize the Directory group scope and verify the delegated administrator's Groups privilege.",
-    google_rate_limited: "Google rate-limited this request. Wait before trying again."
-  };
-  if (error.code && messages[error.code]) return messages[error.code];
-  if (AMBIGUOUS_CODES.has(error.code ?? "")) {
-    return "Google did not return a reliable result. The change was not retried.";
-  }
-  if (error.status === 403) return "Administrator access is required for this organization.";
-  return error.message;
-}
-
 function memberLabel(member: GoogleWorkspaceGroupMember): string {
   if (member.type === "GROUP") return "Nested group";
   if (member.type === "CUSTOMER") return "Entire customer";
@@ -438,11 +406,7 @@ export function GroupManagement({
     } catch (error) {
       if (requestSequence.current !== sequence) return;
       setPendingPreview(null);
-      if (
-        error instanceof ApiError &&
-        error.reconciliationAvailable &&
-        AMBIGUOUS_CODES.has(error.code ?? "")
-      ) {
+      if (isAmbiguousGroupMembershipError(error)) {
         setAmbiguousPreview(preview);
         setIsMutating(false);
         await reconcile(preview, sequence);
@@ -610,17 +574,13 @@ export function GroupManagement({
         />
       ) : null}
 
-      <Modal
-        open={pendingPreview !== null}
-        onClose={() => setPendingPreview(null)}
-        title={`Confirm membership ${pendingPreview?.operation ?? "change"}`}
-        description={pendingPreview?.effect}
-        closeDisabled={isMutating}
+      <GroupMembershipConfirmation
+        preview={pendingPreview}
+        busy={isMutating}
         restoreFocusRef={confirmationTrigger}
-        footer={pendingPreview ? <><Button variant="secondary" onClick={() => setPendingPreview(null)} disabled={isMutating}>Cancel</Button><Button variant={pendingPreview.operation === "remove" ? "danger" : "primary"} loading={isMutating} loadingLabel={`Confirming ${pendingPreview.operation}`} onClick={() => void confirmChange()}>Confirm {pendingPreview.operation}</Button></> : undefined}
-      >
-        {pendingPreview ? <div className="group-confirmation-content"><dl className="confirmation-identities"><div><dt>Group</dt><dd>{pendingPreview.group_primary_email}</dd></div><div><dt>User</dt><dd>{pendingPreview.member_primary_email}</dd></div><div><dt>Role</dt><dd>{pendingPreview.member_role}</dd></div></dl><Alert variant="warning">This single-use approval expires at {new Date(pendingPreview.expires_at).toLocaleTimeString()}.</Alert></div> : null}
-      </Modal>
+        onCancel={() => setPendingPreview(null)}
+        onConfirm={() => void confirmChange()}
+      />
     </section>
   );
 }

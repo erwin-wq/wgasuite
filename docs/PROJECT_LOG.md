@@ -5,6 +5,20 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-23 — Guided offboarding of one user
+
+- Added `/directory/users/offboarding` for customer administrators: seven steps for one user
+  (delegates, suspend, connected apps, app passwords, groups, OU, licenses) and a printable report.
+- Decision: a guide over the existing guarded single-item flows, not a new operation. No write,
+  endpoint, scope, table or migration was added, and there is no bulk action.
+- Decision: delegates come before the suspension, because Gmail refuses delegate reads and changes
+  for a suspended owner; licenses come last, because removing one can delete data.
+- Decision: a step is done only on a complete, fresh read. Failed, cut-off or incomplete reads are
+  unknown, and a skipped step is never reported as done.
+- Decision: only IDs and the skipped steps are kept, in `sessionStorage`. The report is not stored.
+- Limits, statuses and recovery are in `docs/OFFBOARDING_ASSISTANT.md`. Mock-tested only; no live
+  Google call was made.
+
 ## 2026-12-23 — Stuck user changes can be closed by a read-only observation
 
 - Closes the 2026-12-22 follow-up. A suspend, reactivation or user OU move that timed out while

@@ -27,6 +27,8 @@ commitments. The README is authoritative for current capabilities.
 - read-only domains/domain aliases, admin roles, role assignments with OU paths, privilege
   catalogue and per-user direct/indirect assignments (DIR-004); domain, role and assignment writes
   are deferred
+- guided offboarding of one user over the existing guarded single-item flows, with a printable
+  report; mock-tested only (see [OFFBOARDING_ASSISTANT.md](OFFBOARDING_ASSISTANT.md))
 
 ## v0.2.0 — Directory integration foundation
 

@@ -1,5 +1,5 @@
 import { AlertTriangle, KeyRound, ShieldAlert } from "lucide-react";
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   ApiError,
@@ -24,14 +24,20 @@ import type {
   GoogleWorkspaceUserLicenseAssignment
 } from "../../types";
 import { LICENSING_SCOPE_MESSAGE } from "./licensingPresentation";
+import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
+import { UnconfirmedChangeNotice } from "./UnconfirmedChangeNotice";
+import { UnresolvedChangeNotice } from "./UnresolvedChangeNotice";
+import { isUnansweredChange, useUnresolvedReport } from "./useUnresolvedReport";
 
 export const LICENSE_RESOLVE_ACKNOWLEDGEMENT = "ACKNOWLEDGE UNKNOWN";
 
-interface UserLicenseChangesProps {
+interface UserLicenseChangesProps extends Omit<OffboardingPanelProps, "onChanged"> {
   organizationId: string;
   user: GoogleWorkspaceUser;
-  assignments: GoogleWorkspaceUserLicenseAssignment[];
+  /** `null` while the licenses are not loaded; an unresolved change stays visible then. */
+  assignments: GoogleWorkspaceUserLicenseAssignment[] | null;
   canMutate: boolean;
+  /** Called once per confirmed change, never for one that turned out not to be applied. */
   onChanged: (message: string) => void;
 }
 
@@ -116,14 +122,20 @@ function writable(
   return product && product.skus.some((sku) => sku.sku_id === assignment.sku_id) ? product : null;
 }
 
+const NO_ASSIGNMENTS: GoogleWorkspaceUserLicenseAssignment[] = [];
+
 /** Guarded assign / change / remove for one verified user (LIC-001.2). */
 export function UserLicenseChanges({
   organizationId,
   user,
-  assignments,
+  assignments: loadedAssignments,
   canMutate,
-  onChanged
+  onChanged,
+  onUnresolvedChange,
+  removeOnly = false
 }: UserLicenseChangesProps) {
+  const loaded = loadedAssignments !== null;
+  const assignments = loadedAssignments ?? NO_ASSIGNMENTS;
   const [catalogue, setCatalogue] = useState<GoogleWorkspaceLicenseWritableProduct[] | null>(null);
   const [catalogueError, setCatalogueError] = useState<string | null>(null);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -138,11 +150,17 @@ export function UserLicenseChanges({
     result: GoogleWorkspaceLicenseChangeReconciliationResult | null;
   } | null>(null);
   const [resolveAcknowledgement, setResolveAcknowledgement] = useState("");
+  /** The dialog was closed while its outcome is unknown; everything in it is kept. */
+  const [parked, setParked] = useState(false);
+  const [referenceClosed, setReferenceClosed] = useState(false);
+  /** A submitted change got no usable answer and cannot be reconciled. */
+  const [unanswered, setUnanswered] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const controller = useRef<AbortController | null>(null);
   const generation = useRef(0);
   const inFlight = useRef(false);
+  const reasonId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const firstField = useRef<HTMLSelectElement>(null);
 
@@ -156,6 +174,11 @@ export function UserLicenseChanges({
     [catalogue, heldProducts]
   );
 
+  const unresolved = unknown !== null && unknown.result?.status !== "observed_not_applied";
+  const isExecuting = busy && preview !== null && unknown === null;
+  useUnresolvedReport(unresolved || isExecuting || unanswered, onUnresolvedChange);
+  const locked = unresolved || (unanswered && onUnresolvedChange !== undefined);
+
   function reset() {
     setProductId("");
     setSkuId("");
@@ -165,6 +188,8 @@ export function UserLicenseChanges({
     setTypedConfirmation("");
     setUnknown(null);
     setResolveAcknowledgement("");
+    setParked(false);
+    setReferenceClosed(false);
     setError(null);
     setBusy(false);
     inFlight.current = false;
@@ -175,11 +200,12 @@ export function UserLicenseChanges({
     controller.current?.abort();
     controller.current = null;
     setSelection(null);
+    setUnanswered(false);
     reset();
   }, [organizationId, user.id]);
 
   useEffect(() => {
-    if (!canMutate) return;
+    if (!canMutate || !loaded) return;
     const nextController = new AbortController();
     setCatalogueError(null);
     getGoogleWorkspaceLicenseChangeCatalogue(organizationId, nextController.signal)
@@ -190,7 +216,7 @@ export function UserLicenseChanges({
         if (!nextController.signal.aborted) setCatalogueError(licenseChangeError(caught));
       });
     return () => nextController.abort();
-  }, [organizationId, canMutate]);
+  }, [organizationId, canMutate, loaded]);
 
   useEffect(() => () => controller.current?.abort(), []);
 
@@ -202,13 +228,18 @@ export function UserLicenseChanges({
     setSelection({ operation, assignment });
   }
 
-  function close() {
-    if (busy && preview) return;
+  function discard() {
     generation.current += 1;
     controller.current?.abort();
     controller.current = null;
     setSelection(null);
     reset();
+  }
+
+  function close() {
+    if (busy && preview) return;
+    if (unresolved) setParked(true);
+    else discard();
   }
 
   function intent(): GoogleWorkspaceLicenseChangeIntent | null {
@@ -349,6 +380,7 @@ export function UserLicenseChanges({
           if (generation.current === current) setUnknown({ correlationId, result: null });
         }
       } else {
+        if (isUnansweredChange(requestError)) setUnanswered(true);
         setError(licenseChangeError(requestError));
         setPreview(null);
         setTypedConfirmation("");
@@ -378,16 +410,19 @@ export function UserLicenseChanges({
         nextController.signal
       );
       if (generation.current !== current) return;
-      if (result.status === "unknown") {
-        setUnknown({ correlationId: unknown.correlationId, result });
-      } else {
+      if (result.status === "observed_applied_unattributed") {
         setSelection(null);
         reset();
         onChanged(result.message);
+      } else {
+        setUnknown({ correlationId: unknown.correlationId, result });
       }
     } catch (requestError) {
       if (!nextController.signal.aborted && generation.current === current) {
         setError(licenseChangeError(requestError));
+        setReferenceClosed(
+          requestError instanceof ApiError && requestError.code === "license_change_reconciliation_not_available"
+        );
       }
     } finally {
       if (generation.current === current) {
@@ -408,58 +443,86 @@ export function UserLicenseChanges({
     .map((sku) => ({ value: sku.sku_id, label: `${sku.sku_name} (${sku.sku_id})` }));
 
   return (
-    <div className="user-license-changes">
-      <div className="user-license-changes__actions">
-        <Button
-          ref={trigger}
-          variant="secondary"
-          size="sm"
-          onClick={() => open("license_assign", null)}
-          disabled={catalogue === null || assignableProducts.length === 0}
-        >
-          <KeyRound aria-hidden="true" /> Assign license
-        </Button>
-      </div>
-      {catalogueError ? <Alert variant="warning">{catalogueError}</Alert> : null}
-      {assignments.length > 0 ? (
-        <ul className="user-license-changes__list" aria-label="License changes">
-          {assignments.map((assignment) => {
-            const reviewed = writable(catalogue, assignment) !== null;
-            const blocked = adminProtected || !reviewed;
-            return (
-              <li key={`${assignment.product_id}:${assignment.sku_id}`}>
-                <span>{assignment.sku_name}</span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={blocked}
-                  onClick={() => open("license_reassign", assignment)}
-                  aria-label={`Change ${assignment.sku_name}`}
-                >
-                  Change
-                </Button>
-                <Button
-                  variant="danger"
-                  size="sm"
-                  disabled={blocked}
-                  onClick={() => open("license_remove", assignment)}
-                  aria-label={`Remove ${assignment.sku_name}`}
-                >
-                  Remove
-                </Button>
-              </li>
-            );
-          })}
-        </ul>
+    <>
+      {parked && unknown && selection ? (
+        <UnresolvedChangeNotice
+          title={`${TITLES[selection.operation]}: outcome unknown`}
+          correlationId={unknown.correlationId}
+          onReopen={() => setParked(false)}
+          onDismiss={referenceClosed ? discard : undefined}
+        />
       ) : null}
-      {adminProtected && assignments.length > 0 ? (
-        <p className="user-lifecycle-note">
-          Administrator accounts are protected: their licenses cannot be changed or removed here.
-        </p>
+      {unanswered && onUnresolvedChange ? (
+        <UnconfirmedChangeNotice onGiveUp={() => setUnanswered(false)} />
+      ) : null}
+      {loaded ? (
+        <div className="user-license-changes">
+          {removeOnly ? null : (
+            <div className="user-license-changes__actions">
+              <Button
+                ref={trigger}
+                variant="secondary"
+                size="sm"
+                onClick={() => open("license_assign", null)}
+                disabled={catalogue === null || assignableProducts.length === 0 || locked}
+              >
+                <KeyRound aria-hidden="true" /> Assign license
+              </Button>
+            </div>
+          )}
+          {catalogueError ? <Alert variant="warning">{catalogueError}</Alert> : null}
+          {assignments.length > 0 ? (
+            <ul className="user-license-changes__list" aria-label="License changes">
+              {assignments.map((assignment, index) => {
+                const reviewed = writable(catalogue, assignment) !== null;
+                const blocked = adminProtected || !reviewed || locked;
+                const isReadOnly = catalogue !== null && !reviewed;
+                const readOnlyId = isReadOnly ? `${reasonId}-${index}` : undefined;
+                return (
+                  <li key={`${assignment.product_id}:${assignment.sku_id}`}>
+                    <span>{assignment.sku_name}</span>
+                    {removeOnly ? null : (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        disabled={blocked}
+                        onClick={() => open("license_reassign", assignment)}
+                        aria-label={`Change ${assignment.sku_name}`}
+                      >
+                        Change
+                      </Button>
+                    )}
+                    <Button
+                      variant="danger"
+                      size="sm"
+                      disabled={blocked}
+                      aria-describedby={readOnlyId}
+                      onClick={() => open("license_remove", assignment)}
+                      aria-label={`Remove ${assignment.sku_name}`}
+                    >
+                      Remove
+                    </Button>
+                    {isReadOnly ? (
+                      <small id={readOnlyId}>
+                        WGASuite cannot {removeOnly ? "remove" : "change or remove"} this license type.
+                        Use the Google Admin console.
+                      </small>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+          {adminProtected && assignments.length > 0 ? (
+            <p className="user-lifecycle-note">
+              Administrator accounts are protected: their licenses cannot be changed or removed here.
+            </p>
+          ) : null}
+        </div>
       ) : null}
 
       <Modal
-        open={selection !== null}
+        open={selection !== null && !parked}
         onClose={close}
         title={selection ? TITLES[selection.operation] : "License change"}
         description="One no-retry Google License Manager request after a separate, expiring approval."
@@ -646,6 +709,6 @@ export function UserLicenseChanges({
           </div>
         ) : null}
       </Modal>
-    </div>
+    </>
   );
 }

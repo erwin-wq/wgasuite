@@ -17,16 +17,16 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | Status | Count |
 |---|---:|
 | implemented | 25 |
-| missing | 655 |
-| partial | 5 |
+| missing | 654 |
+| partial | 6 |
 | verified | 24 |
 
 ### Functional parity status
 
 | Parity | Count |
 |---|---:|
-| missing | 655 |
-| partial | 54 |
+| missing | 654 |
+| partial | 55 |
 
 ### Access classification
 
@@ -477,7 +477,7 @@ The canonical source is [`capabilities.yaml`](capabilities.yaml). Run `python sc
 | `directory.gsresource.get` | directory | `get` | read | unknown | missing | missing | [CAL-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533731) |
 | `directory.gsresource.update` | directory | `update` | write | unknown | missing | missing | [CAL-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533731) |
 | `directory.gsusercache.sync` | directory | `sync` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
-| `directory.gsuseroffboarding.execute` | directory | `execute` | write | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
+| `directory.gsuseroffboarding.execute` | directory | `execute` | write | composed | partial | partial | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.instance.get` | directory | `get` | read | unknown | missing | missing | [DIR-004](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820278533716) |
 | `directory.isinvitable.check` | directory | `check` | read | unknown | missing | missing | [DIR-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456) |
 | `directory.lookerstudioassets.list` | directory | `list` | read | unknown | missing | missing | [SVC-001](https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820232478977) |

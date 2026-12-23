@@ -1027,7 +1027,19 @@ export async function installApiHarness(
         read_only: true
       });
     }
-    if (path.endsWith("/google-workspace/users/group-memberships")) return respond({ memberships: [], next_page_token: null, omissions: [], verified_customer_id: "C00000000" });
+    if (path.endsWith("/google-workspace/users/group-memberships")) {
+      return respond({
+        user_id: directoryUser.id,
+        user_primary_email: directoryUser.primary_email,
+        matched_by: "primary_email",
+        memberships: [],
+        next_page_token: null,
+        verification_complete: true,
+        candidates_examined: 0,
+        omitted_external_count: 0,
+        omitted_indirect_count: 0
+      });
+    }
     if (path.endsWith("/google-workspace/groups/search")) return respond({ groups: [group], next_page_token: null });
     if (path.endsWith("/google-workspace/groups/get")) return respond(group);
     if (path.endsWith("/google-workspace/groups/members/list")) return respond({ group, members: [], next_page_token: null });

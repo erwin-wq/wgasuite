@@ -5,6 +5,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import App from "./App";
 import { routeList } from "./app/routes";
+import { OFFBOARDING_PROGRESS_KEY } from "./features/google-workspace/offboarding/offboardingContract";
 
 const api = vi.hoisted(() => ({
   getCurrentUser: vi.fn(),
@@ -117,12 +118,19 @@ describe("App URL routing", () => {
       { id: "organization-2", customer_id: "customer-2", name: "Other Workspace", description: null, created_at: "2026-11-14T08:00:00Z", updated_at: "2026-11-14T08:00:00Z" }
     ]);
     const events = userEvent.setup();
+    window.sessionStorage.setItem(
+      OFFBOARDING_PROGRESS_KEY,
+      JSON.stringify({ version: 1, organizationId: "organization-1", userId: "google-1", skipped: [] })
+    );
     render(<MemoryRouter initialEntries={["/directory/users"]}><App /></MemoryRouter>);
     await screen.findByRole("heading", { level: 1, name: "User directory" });
+    expect(window.sessionStorage.getItem(OFFBOARDING_PROGRESS_KEY)).not.toBeNull();
     await events.click(screen.getByRole("button", { name: /Active workspace/i }));
     await events.selectOptions(screen.getByLabelText("Customer"), "customer-2");
     expect(await screen.findByRole("heading", { level: 1, name: "Workspace overview" })).toBeVisible();
     expect(screen.queryByText("Access unavailable")).not.toBeInTheDocument();
+    // The offboarding page is not open and this role has no access to it; the progress goes anyway.
+    expect(window.sessionStorage.getItem(OFFBOARDING_PROGRESS_KEY)).toBeNull();
   });
   for (const role of ["customer_user", "platform_support"] as const) {
     it(`hides the customer-admin Deleted users route from ${role}`, async () => {
@@ -146,6 +154,48 @@ describe("App URL routing", () => {
       expect(screen.getAllByRole("link", { name: /^Users$/ }).length).toBeGreaterThan(0);
     });
   }
+
+  it("keeps the offboarding route for customer administrators and forgets its progress at logout", async () => {
+    const customerUser = {
+      id: "user-5",
+      email: "limited@example.test",
+      full_name: "Limited Operator",
+      role: "customer_user",
+      is_active: true,
+      created_at: "2026-11-14T08:00:00Z",
+      customer_memberships: [{
+        customer_id: "customer-1",
+        customer_name: "Example Customer",
+        role: "customer_user",
+        is_active: true
+      }]
+    };
+    api.getCurrentUser.mockResolvedValue(customerUser);
+    const limited = render(<MemoryRouter initialEntries={["/directory/users/offboarding"]}><App /></MemoryRouter>);
+    expect(await screen.findByRole("heading", { name: "Access unavailable" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Offboarding" })).not.toBeInTheDocument();
+    limited.unmount();
+
+    api.getCurrentUser.mockResolvedValue({
+      ...customerUser,
+      customer_memberships: [{ ...customerUser.customer_memberships[0], role: "customer_admin" }]
+    });
+    window.sessionStorage.setItem(
+      OFFBOARDING_PROGRESS_KEY,
+      JSON.stringify({ version: 1, organizationId: "organization-1", userId: "google-1", skipped: [] })
+    );
+    render(<MemoryRouter initialEntries={["/directory/users/offboarding"]}><App /></MemoryRouter>);
+    expect(await screen.findByRole("heading", { level: 1, name: "Offboard a user" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Offboarding" })).toBeVisible();
+    expect(window.sessionStorage.getItem(OFFBOARDING_PROGRESS_KEY)).not.toBeNull();
+
+    const events = userEvent.setup();
+    api.getStoredAuthToken.mockReturnValue(null);
+    await events.click(screen.getByRole("button", { name: /Limited Operator/ }));
+    await events.click(screen.getByRole("menuitem", { name: "Logout" }));
+    expect(await screen.findByRole("button", { name: "Inloggen" })).toBeVisible();
+    expect(window.sessionStorage.getItem(OFFBOARDING_PROGRESS_KEY)).toBeNull();
+  });
 
   it("shows the Deleted users route to an active customer administrator", async () => {
     api.getCurrentUser.mockResolvedValue({

@@ -9,6 +9,7 @@ describe("typed application routes", () => {
       "/directory/users",
       "/directory/users/lookup",
       "/directory/users/deleted",
+      "/directory/users/offboarding",
       "/directory/groups",
       "/directory/domains",
       "/directory/admin-roles",

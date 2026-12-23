@@ -6,16 +6,24 @@ import { Button } from "../../components/ui/Button";
 import { Alert, ErrorState, Skeleton } from "../../components/ui/Feedback";
 import type { GoogleWorkspaceUser, GoogleWorkspaceUserLicenseInventory } from "../../types";
 import { licensingErrorMessage } from "./licensingPresentation";
+import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
 import { UserLicenseChanges } from "./UserLicenseChanges";
 
-interface UserLicensesProps {
+interface UserLicensesProps extends OffboardingPanelProps {
   organizationId: string;
   user: GoogleWorkspaceUser;
   /** Customer administrators get the guarded LIC-001.2 assign / change / remove actions. */
   canMutate?: boolean;
 }
 
-export function UserLicenses({ organizationId, user, canMutate = false }: UserLicensesProps) {
+export function UserLicenses({
+  organizationId,
+  user,
+  canMutate = false,
+  onChanged,
+  onUnresolvedChange,
+  removeOnly = false
+}: UserLicensesProps) {
   const [changeMessage, setChangeMessage] = useState<string | null>(null);
   const [inventory, setInventory] = useState<GoogleWorkspaceUserLicenseInventory | null>(null);
   const [loading, setLoading] = useState(false);
@@ -81,6 +89,8 @@ export function UserLicenses({ organizationId, user, canMutate = false }: UserLi
         </Button>
       </div>
 
+      {/* Outside the results: a confirmed change must stay visible when the reload fails. */}
+      {changeMessage ? <Alert variant="success">{changeMessage}</Alert> : null}
       {loading ? (
         <div aria-busy="true">
           <span className="sr-only">Loading licenses.</span>
@@ -129,24 +139,28 @@ export function UserLicenses({ organizationId, user, canMutate = false }: UserLi
               ))}
             </ul>
           )}
-          {changeMessage ? <Alert variant="success">{changeMessage}</Alert> : null}
-          <UserLicenseChanges
-            organizationId={organizationId}
-            user={user}
-            assignments={inventory.assignments}
-            canMutate={canMutate}
-            onChanged={(message) => {
-              void load().then(() => setChangeMessage(message));
-            }}
-          />
-          {inventory.unavailable_product_ids.length > 0 ? (
-            <p className="user-admin-role-assignments__uncertainty">
-              <AlertCircle aria-hidden="true" />
-              {inventory.unavailable_product_ids.length} products are not available to this tenant
-              or could not be read and were skipped.
-            </p>
-          ) : null}
         </div>
+      ) : null}
+      {/* Always mounted, so a reload or a failed load cannot drop an unresolved change. */}
+      <UserLicenseChanges
+        organizationId={organizationId}
+        user={user}
+        assignments={inventory?.assignments ?? null}
+        canMutate={canMutate}
+        onChanged={(message) => {
+          setChangeMessage(message);
+          void load();
+          onChanged?.();
+        }}
+        onUnresolvedChange={onUnresolvedChange}
+        removeOnly={removeOnly}
+      />
+      {inventory && inventory.unavailable_product_ids.length > 0 ? (
+        <p className="user-admin-role-assignments__uncertainty">
+          <AlertCircle aria-hidden="true" />
+          {inventory.unavailable_product_ids.length} products are not available to this tenant
+          or could not be read and were skipped.
+        </p>
       ) : null}
     </section>
   );
