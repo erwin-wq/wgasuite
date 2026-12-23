@@ -11,6 +11,7 @@ import {
   PanelsTopLeft,
   SearchCheck,
   ShieldCheck,
+  UserRoundMinus,
   UserRoundSearch,
   UserRoundX,
   UsersRound
@@ -21,6 +22,7 @@ export type AppRouteId =
   | "users"
   | "userLookup"
   | "deletedUsers"
+  | "offboarding"
   | "groups"
   | "domains"
   | "adminRoles"
@@ -100,6 +102,17 @@ export const appRoutes = {
     breadcrumb: ["Directory", "Users", "Deleted"],
     group: "directory",
     icon: UserRoundX,
+    access: "tenant-admin"
+  },
+  offboarding: {
+    id: "offboarding",
+    path: "/directory/users/offboarding",
+    title: "Offboard a user",
+    shortTitle: "Offboarding",
+    description: "See what is still attached to one departing user and handle it step by step.",
+    breadcrumb: ["Directory", "Users", "Offboarding"],
+    group: "directory",
+    icon: UserRoundMinus,
     access: "tenant-admin"
   },
   groups: {
