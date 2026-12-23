@@ -33,6 +33,12 @@ interface UserChangeUnknownResolutionProps {
   autoFocus?: boolean;
 }
 
+/** Refusals that stay: the change is already closed, or it belongs to a connection that was replaced. */
+const REFERENCE_CLOSED_CODES = new Set([
+  "user_change_resolution_not_available",
+  "user_change_resolution_connection_changed"
+]);
+
 function resolutionError(error: unknown): string {
   if (!(error instanceof ApiError)) return "The unknown outcome could not be resolved. Try again.";
   if (error.code === "missing_scope_or_permission") {
@@ -92,7 +98,7 @@ export function UserChangeUnknownResolution({
     } catch (requestError) {
       if (nextController.signal.aborted) return;
       setError(resolutionError(requestError));
-      if (requestError instanceof ApiError && requestError.code === "user_change_resolution_not_available") {
+      if (requestError instanceof ApiError && REFERENCE_CLOSED_CODES.has(requestError.code ?? "")) {
         onReferenceClosed?.();
       }
     } finally {

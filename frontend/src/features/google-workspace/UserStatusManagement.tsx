@@ -224,6 +224,8 @@ export function UserStatusManagement({
     const requestController = new AbortController();
     controller.current = requestController;
     setBusy("reconcile");
+    // The form is shown again after the check; it must not take the focus then.
+    setReference((shown) => (shown === "reopened" ? "open" : shown));
     setFeedback({
       type: "info",
       message: "Google did not confirm the response. Checking current status without resubmitting the change…"

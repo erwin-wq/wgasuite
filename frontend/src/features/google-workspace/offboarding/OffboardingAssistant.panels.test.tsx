@@ -221,11 +221,14 @@ describe("OffboardingAssistant with its real panels", () => {
     expect(await step().findByText("To do")).toBeVisible();
   });
 
-  it("offers a way out once the reference is no longer accepted", async () => {
+  it.each([
+    "user_change_resolution_not_available",
+    "user_change_resolution_connection_changed"
+  ])("offers a way out once the reference is no longer accepted (%s)", async (code) => {
     const { events } = await openPage();
     await submitSuspension(events);
     api.resolveUnknownGoogleWorkspaceUserChange.mockRejectedValue(
-      new client.ApiError("Not available.", 409, "user_change_resolution_not_available")
+      new client.ApiError("Not available.", 409, code)
     );
     await events.type(await suspendCard().findByLabelText(/ACKNOWLEDGE UNKNOWN/), "ACKNOWLEDGE UNKNOWN");
     await events.click(suspendCard().getByRole("button", { name: "Check Google and resolve" }));

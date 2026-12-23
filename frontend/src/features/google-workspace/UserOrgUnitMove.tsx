@@ -279,6 +279,8 @@ export function UserOrgUnitMove({
 
   async function reconcile(change: GoogleWorkspaceUserOrgUnitMovePreview, current: number) {
     setBusy("reconcile");
+    // The form is shown again after the check; it must not take the focus then.
+    setReference((shown) => (shown === "reopened" ? "open" : shown));
     try {
       const result = await reconcileGoogleWorkspaceUserOrgUnitMove(
         organizationId,
