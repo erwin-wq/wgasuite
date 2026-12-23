@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ComponentProps } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -502,6 +502,88 @@ describe("UserLicenses in the offboarding assistant", () => {
     );
     const { onChanged } = await removeStarter();
     expect(await screen.findByText(/review the change again/)).toBeVisible();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  const reference = "11111111-2222-3333-4444-555555555555";
+
+  async function parkUnknown(leave: (user: ReturnType<typeof userEvent.setup>) => Promise<void> | void) {
+    vi.mocked(executeGoogleWorkspaceLicenseChange).mockRejectedValue(ambiguous);
+    vi.mocked(reconcileGoogleWorkspaceLicenseChange).mockResolvedValue(observed("unknown", "Not observed."));
+    const result = await removeStarter();
+    await screen.findByText("Outcome remains unknown");
+    await leave(result.user);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText(reference)).toBeVisible();
+    return result;
+  }
+  const leaveWithButton = (user: ReturnType<typeof userEvent.setup>) =>
+    user.click(screen.getByRole("button", { name: "Leave unresolved" }));
+
+  it.each([
+    ["the button", leaveWithButton],
+    ["Escape", (user: ReturnType<typeof userEvent.setup>) => user.keyboard("{Escape}")],
+    ["an outside click", () => {
+      fireEvent.mouseDown(document.querySelector(".ui-modal-backdrop")!);
+    }]
+  ])("keeps the reference after leaving with %s and reopens the same step", async (_label, leave) => {
+    const { user, onChanged } = await parkUnknown(leave);
+    const reopen = screen.getByRole("button", { name: "Resolve this change" });
+    expect(reopen).toHaveFocus();
+    expect(screen.getByRole("button", { name: `Remove ${starter.sku_name}` })).toBeDisabled();
+    expect(onChanged).not.toHaveBeenCalled();
+
+    await user.click(reopen);
+    vi.mocked(resolveGoogleWorkspaceLicenseChangeUnknown).mockResolvedValue(
+      observed("observed_applied_unattributed", "Resolved as removed.")
+    );
+    await resolveUnknown(user);
+    expect(await screen.findByText("Resolved as removed.")).toBeVisible();
+    expect(vi.mocked(resolveGoogleWorkspaceLicenseChangeUnknown).mock.calls[0][1]).toBe(reference);
+    expect(screen.queryByText(reference)).not.toBeInTheDocument();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the notice through repeated, failed and empty loads until the user changes", async () => {
+    const { user, rerender } = await parkUnknown(leaveWithButton);
+    let finish!: (value: typeof inventory) => void;
+    vi.mocked(listGoogleWorkspaceUserLicenses).mockReturnValueOnce(
+      new Promise((resolve) => { finish = resolve; })
+    );
+    await user.click(screen.getByRole("button", { name: "Refresh licenses" }));
+    expect(screen.getByText("Loading licenses.")).toBeInTheDocument();
+    expect(screen.getByText(reference)).toBeVisible();
+    finish({ ...inventory, assignments: [] });
+    expect(await screen.findByText(/no catalogued license assignment/)).toBeVisible();
+    expect(screen.getByText(reference)).toBeVisible();
+
+    vi.mocked(listGoogleWorkspaceUserLicenses).mockRejectedValueOnce(new Error("offline"));
+    await user.click(screen.getByRole("button", { name: "Refresh licenses" }));
+    expect(await screen.findByRole("heading", { name: "Licenses unavailable" })).toBeVisible();
+    expect(screen.getByText(reference)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Resolve this change" }));
+    expect(screen.getByText("Outcome remains unknown")).toBeVisible();
+    await leaveWithButton(user);
+
+    rerender({ ...target });
+    expect(screen.getByText(reference)).toBeVisible();
+    rerender({ ...target, id: "another-user" });
+    expect(screen.queryByText(reference)).not.toBeInTheDocument();
+  });
+
+  it("can dismiss the reference only after WGASuite no longer accepts it", async () => {
+    const { user, onChanged } = await parkUnknown(leaveWithButton);
+    expect(screen.queryByRole("button", { name: "Dismiss reference" })).not.toBeInTheDocument();
+    vi.mocked(resolveGoogleWorkspaceLicenseChangeUnknown).mockRejectedValue(
+      new ApiError("private", 409, "license_change_reconciliation_not_available")
+    );
+    await user.click(screen.getByRole("button", { name: "Resolve this change" }));
+    await resolveUnknown(user);
+    expect(await screen.findByText(/No unresolved license change/)).toBeVisible();
+    await leaveWithButton(user);
+    await user.click(screen.getByRole("button", { name: "Dismiss reference" }));
+    expect(screen.queryByText(reference)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `Remove ${starter.sku_name}` })).toBeEnabled();
     expect(onChanged).not.toHaveBeenCalled();
   });
 });
