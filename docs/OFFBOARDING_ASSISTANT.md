@@ -20,17 +20,27 @@ existing guarded flow for that single item, with its own preview, confirmation a
 | 3 | Connected apps | Each app is revoked separately. Revoking does not block the app. |
 | 4 | App passwords | Each app password is deleted separately. |
 | 5 | Group memberships | Direct memberships in groups of the organization. |
-| 6 | Organizational unit | Moves the user to the unit chosen for former users. |
+| 6 | Organizational unit | Moves the user to a unit you choose. **Keep the current unit** skips the step. |
 | 7 | Licenses | Last, because removing a license can delete data. |
 
-The order is advice, except where Google or WGASuite refuses a change in another state.
+The order is advice, with one exception: the license actions open only when every other step is done
+or skipped.
+
+Two steps behave differently from what you may expect:
+
+- **Mailbox delegates after the suspension.** Gmail no longer answers for a suspended owner, so this
+  step becomes *Blocked* again, even if it was done before. Skip it to finish. The report then says
+  that it was skipped.
+- **Organizational unit.** WGASuite does not know which unit is right. The step is done only when a
+  read shows another unit than when the page was opened. That starting point is not kept: after a
+  reload the step is open again. Use **Keep the current unit** then.
 
 ## Statuses
 
 | Status | Meaning |
 | --- | --- |
-| Loading | Not read yet, or being read again after a change. |
-| Open | A complete read shows something is still attached, and WGASuite can act on it. |
+| Reading | Not read yet, or being read again after a change. |
+| To do (*Open* in the report) | A complete read shows something is still attached, and WGASuite can act on it. |
 | Done | A complete, fresh read shows nothing left to do. |
 | Blocked | The read succeeded, but WGASuite cannot act. The step says why and what to do instead. |
 | Unknown | The read failed, was cut off or was incomplete. |
@@ -39,7 +49,8 @@ The order is advice, except where Google or WGASuite refuses a change in another
 - **Done** is an observation at the time of the read. It does not say that WGASuite made the change,
   and the state can change afterwards.
 - **Skipped** is a choice of the administrator, not a status from Google. The report shows a skipped
-  step as skipped, with its state and what was still attached.
+  step as skipped, with its state and what was still attached. A skipped step that a read proves done
+  counts as done.
 
 ## Report
 
@@ -48,7 +59,7 @@ Ctrl+P gives the same report. The time of the report is set at the moment of pri
 also shows the time of its own read.
 
 The headline is *Complete* only when all seven steps are done, *Complete with N skipped* when the
-rest was skipped, and *Not complete* in every other case. The button is disabled while a step is
+other steps were skipped (the usual result, because of the delegates step), and *Not complete* in every other case. The button is disabled while a step is
 being read. Ctrl+P cannot be disabled; a report printed at that moment says *Not complete*.
 
 ## Limits
@@ -74,7 +85,11 @@ Known refusals:
 ## Privacy
 
 - `sessionStorage` holds only the organization ID, the immutable Google user ID, the skipped steps
-  and a version number, under `wgasuite.offboarding.v1`. The browser drops it when the tab closes.
+  and a version number, under `wgasuite.offboarding.v1`. It is removed when you leave the user, change
+  the organization or sign out, and the browser drops it when the tab closes.
+- After a reload the page looks the user up again by ID and reads every step again. This works only
+  for the organization that WGASuite selects at startup. If you worked in another organization, the
+  progress is dropped and you start again with the address.
 - Names, addresses and read results are not put in browser storage, the URL, the page title or the
   console.
 - The report is made in the browser and is not sent to or stored by WGASuite. The printed page or
@@ -84,16 +99,20 @@ Known refusals:
 
 After a timeout Google may still have applied the change. WGASuite never sends it again by itself.
 
-1. Stay on the page and use **Check status**, where the step offers it. This only reads.
+While a change is unresolved, its step stays *Unknown* on the page and in the report, whatever a new
+read shows.
+
+1. Stay on the page. Reading again or hiding the actions of a step keeps the unresolved change;
+   leaving the user, reloading or changing the organization loses it.
 2. If a correlation ID is shown, keep it. It is also in the audit log.
-3. If the check gives no answer:
+3. Check or resolve the change in the step itself:
 
 | Change | Way out |
 | --- | --- |
-| Suspend, OU move | Resolve by correlation ID, on this step or under **Resolve an earlier unknown user change** on the user lookup page. |
-| App, app password | Resolve by correlation ID ([DIR-0015_RECOVERY.md](DIR-0015_RECOVERY.md)). |
-| License | Resolve by correlation ID ([LIC-001.2_RECOVERY.md](LIC-001.2_RECOVERY.md)). |
-| Delegate, group membership, group role | Wait until the five-minute confirmation has expired (ten minutes if the request itself was interrupted) and make a new preview. If the change was already applied, a new read shows that and nothing is left to do. |
+| Suspend, OU move | **Check status** or **Check again**, or resolve by correlation ID, on this step or under **Resolve an earlier unknown user change** on the user lookup page. |
+| App, app password | Resolve in the dialog. After closing it, a notice with the correlation ID stays; **Resolve this change** opens it again ([DIR-0015_RECOVERY.md](DIR-0015_RECOVERY.md)). |
+| License | The same dialog and notice ([LIC-001.2_RECOVERY.md](LIC-001.2_RECOVERY.md)). |
+| Delegate, group membership | **Check status** or **Check current state**. When WGASuite can no longer check it, **Stop checking and refresh** reads the list again; this claims nothing about the outcome. If the item is still there, review the removal again. |
 
 Resolving only records what Google shows; it does not prove what caused it. A step becomes **Done**
 only through a new read.

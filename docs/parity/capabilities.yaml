@@ -34217,8 +34217,10 @@
         "status": "partial",
         "parity": "partial",
         "backend_or_frontend_paths": [
-          "frontend/src/features/google-workspace/offboarding/offboardingContract.ts",
-          "frontend/src/features/google-workspace/offboarding/OffboardingReport.tsx"
+          "frontend/src/features/google-workspace/offboarding/OffboardingAssistant.tsx",
+          "frontend/src/features/google-workspace/offboarding/offboardingReads.ts",
+          "frontend/src/features/google-workspace/offboarding/OffboardingReport.tsx",
+          "frontend/src/features/google-workspace/UserGroupRemoval.tsx"
         ],
         "evidence_refs": [],
         "limitations": "Guided page for one user that reuses the existing guarded single-item flows for mailbox delegates, suspension, connected apps, app passwords, direct group memberships, OU move and license removal, plus a printable report. Each change keeps its own preview, confirmation and outcome; no bulk, CSV or selectors, and no write, endpoint or scope of its own. No data transfer, mail forwarding, automatic reply or administrator-role removal; administrators and archived users are largely refused. Mocked automated evidence only; live acceptance not performed. See docs/OFFBOARDING_ASSISTANT.md."
