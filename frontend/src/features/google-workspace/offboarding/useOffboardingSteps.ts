@@ -8,13 +8,15 @@ import {
   type OffboardingStepStates
 } from "./offboardingContract";
 import {
+  delegatesFor,
   isProtectedAdministrator,
   loadingStep,
   readDelegatesStep,
   readGroupsStep,
   readLicenseStep,
   readSecuritySteps,
-  readUserSteps
+  readUserSteps,
+  settleDelegates
 } from "./offboardingReads";
 
 type ReadId = "user" | "delegates" | "security" | "groups" | "license";
@@ -68,6 +70,11 @@ export function useOffboardingSteps(organizationId: string) {
   /** The unit first read per user on this page visit. Deliberately never stored. */
   const firstPaths = useRef(new Map<string, string>());
 
+  /** Time of the read that proved that there are no delegates. Never stored either. */
+  const delegatesProvenAt = useRef<string | null>(null);
+  /** A read that overlaps with a delegate change proves nothing about the state after it. */
+  const delegateChange = useRef({ count: 0, isOpen: false });
+
   const abortAll = useCallback(() => {
     for (const controller of Object.values(controllers.current)) controller.abort();
     controllers.current = {};
@@ -107,7 +114,17 @@ export function useOffboardingSteps(organizationId: string) {
         } else if (read === "security") {
           results = await readSecuritySteps(organizationId, user, signal);
         } else if (read === "delegates") {
-          results = [await readDelegatesStep(organizationId, user.id, signal)];
+          const changesBefore = delegateChange.current.count;
+          const result = await readDelegatesStep(organizationId, user.id, signal);
+          if (controllers.current[read] !== controller) return null;
+          const settled = settleDelegates(
+            result,
+            delegatesProvenAt.current,
+            latestUser.current?.suspended === true
+          );
+          const { count, isOpen } = delegateChange.current;
+          delegatesProvenAt.current = isOpen || count !== changesBefore ? null : settled.provenAt;
+          results = [settled.step];
         } else if (read === "groups") {
           results = [await readGroupsStep(organizationId, user, signal)];
         } else {
@@ -136,6 +153,14 @@ export function useOffboardingSteps(organizationId: string) {
           void run("security", freshUser);
           void run("license", freshUser);
         }
+        if (
+          previous &&
+          // After a reactivation the old proof no longer counts, so a running read is replaced too.
+          (!reads.includes("delegates") || !freshUser.suspended) &&
+          (previous.suspended !== freshUser.suspended || previous.archived !== freshUser.archived)
+        ) {
+          void run("delegates", freshUser);
+        }
         return freshUser;
       }
 
@@ -145,9 +170,15 @@ export function useOffboardingSteps(organizationId: string) {
     [organizationId]
   );
 
+  const forgetDelegates = useCallback(() => {
+    delegatesProvenAt.current = null;
+    delegateChange.current.isOpen = false;
+  }, []);
+
   const start = useCallback(
     (nextUser: GoogleWorkspaceUser) => {
       abortAll();
+      forgetDelegates();
       if (nextUser.org_unit_path && !firstPaths.current.has(nextUser.id)) {
         firstPaths.current.set(nextUser.id, nextUser.org_unit_path);
       }
@@ -155,15 +186,16 @@ export function useOffboardingSteps(organizationId: string) {
       setUser(nextUser);
       void runReads(ALL_READS);
     },
-    [abortAll, runReads]
+    [abortAll, forgetDelegates, runReads]
   );
 
   const stop = useCallback(() => {
     abortAll();
+    forgetDelegates();
     latestUser.current = null;
     setUser(null);
     setSteps(loadingStates(OFFBOARDING_STEP_IDS) as OffboardingStepStates);
-  }, [abortAll]);
+  }, [abortAll, forgetDelegates]);
 
   const refreshAll = useCallback(() => void runReads(ALL_READS), [runReads]);
   const refreshStep = useCallback((id: OffboardingStepId) => void runReads([STEP_READ[id]]), [runReads]);
@@ -172,5 +204,22 @@ export function useOffboardingSteps(organizationId: string) {
     [runReads]
   );
 
-  return { user, steps, start, stop, refreshAll, refreshStep, refreshAfterChange };
+  /** Must be told when a delegate change is submitted and when it is settled. */
+  const trackDelegateChange = useCallback((isOpen: boolean) => {
+    delegateChange.current.isOpen = isOpen;
+    if (!isOpen) return;
+    delegateChange.current.count += 1;
+    delegatesProvenAt.current = null;
+  }, []);
+
+  return {
+    user,
+    steps: { ...steps, delegates: delegatesFor(user, steps.delegates) },
+    trackDelegateChange,
+    start,
+    stop,
+    refreshAll,
+    refreshStep,
+    refreshAfterChange
+  };
 }

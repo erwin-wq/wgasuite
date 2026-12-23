@@ -140,20 +140,65 @@ export function deriveDelegates(
   );
 }
 
+export interface DelegatesRead {
+  /** The user as read just before the delegates; null when that read failed. */
+  user: GoogleWorkspaceUser | null;
+  step: OffboardingStepState;
+}
+
 export async function readDelegatesStep(
   organizationId: string,
   userId: string,
   signal: AbortSignal
-): Promise<OffboardingStepState> {
+): Promise<DelegatesRead> {
+  let user: GoogleWorkspaceUser | null = null;
   try {
-    const user = await getGoogleWorkspaceUserById(organizationId, userId, signal);
-    return (
+    const found = await getGoogleWorkspaceUserById(organizationId, userId, signal);
+    if (found.id !== userId) throw new Error("Unexpected user");
+    user = found;
+    const step =
       delegatesUnreadable(user) ??
-      deriveDelegates(user, await listGmailDelegates(organizationId, user.primary_email, signal))
-    );
+      deriveDelegates(user, await listGmailDelegates(organizationId, user.primary_email, signal));
+    return { user, step };
   } catch (error) {
-    return failedStep("delegates", offboardingReadError(error));
+    return { user, step: failedStep("delegates", offboardingReadError(error)) };
   }
+}
+
+/** The delegates step as it may be shown for the user as last read, whichever read came first. */
+export function delegatesFor(
+  user: GoogleWorkspaceUser | null,
+  delegates: OffboardingStepState
+): OffboardingStepState {
+  if (delegates.status !== "done" || !(user?.suspended || user?.archived)) return delegates;
+  if (user.archived) return delegatesUnreadable(user) ?? delegates;
+  return {
+    ...delegates,
+    summary: "There were no delegates at the last check, before the account was suspended.",
+    detail:
+      "Gmail does not show the delegates of a suspended user, so this cannot be checked again now. The time of the read is that of the earlier check."
+  };
+}
+
+/**
+ * Gmail stops answering after a suspension, so an empty list read just before it stays the proof.
+ * `provenAt` is the time of that read. Every later read of an active account replaces or drops it.
+ */
+export function settleDelegates(
+  { user, step: result }: DelegatesRead,
+  provenAt: string | null,
+  lastKnownSuspended: boolean
+): { step: OffboardingStepState; provenAt: string | null } {
+  if (user?.suspended && !user.archived) {
+    if (!provenAt) return { step: result, provenAt };
+    return {
+      step: delegatesFor(user, { ...result, status: "done", readAt: provenAt }),
+      provenAt
+    };
+  }
+  // Without a user read nothing was learned about an account that was already suspended.
+  if (!user && lastKnownSuspended) return { step: result, provenAt };
+  return { step: result, provenAt: result.status === "done" ? result.readAt : null };
 }
 
 // Suspension and organizational unit, both from one fresh user read

@@ -28,9 +28,13 @@ or skipped.
 
 Two steps behave differently from what you may expect:
 
-- **Mailbox delegates after the suspension.** Gmail no longer answers for a suspended owner, so this
-  step becomes *Blocked* again, even if it was done before. Skip it to finish. The report then says
-  that it was skipped.
+- **Mailbox delegates after the suspension.** Gmail no longer answers for a suspended owner. If the
+  last read before the suspension showed no delegates, the step stays *Done*, says that this cannot
+  be checked again now, and keeps the time of that earlier read, also in the report. That proof is
+  kept in memory only. It is gone after a reload or after leaving the user, and when a later read of
+  the active account finds delegates or fails, or a delegate change is submitted after it. The step
+  is then *Blocked*, as it is for a user who was already suspended when you opened the page: skip
+  it, or reactivate the account to read the delegates.
 - **Organizational unit.** WGASuite does not know which unit is right. The step is done only when a
   read shows another unit than when the page was opened. That starting point is not kept: after a
   reload the step is open again. Use **Keep the current unit** then.
@@ -41,7 +45,7 @@ Two steps behave differently from what you may expect:
 | --- | --- |
 | Reading | Not read yet, or being read again after a change. |
 | To do (*Open* in the report) | A complete read shows something is still attached, and WGASuite can act on it. |
-| Done | A complete, fresh read shows nothing left to do. |
+| Done | A complete read shows nothing left to do. For delegates of a suspended user this is the last read before the suspension. |
 | Blocked | The read succeeded, but WGASuite cannot act. The step says why and what to do instead. |
 | Unknown | The read failed, was cut off or was incomplete. |
 
@@ -59,8 +63,8 @@ Ctrl+P gives the same report. The time of the report is set at the moment of pri
 also shows the time of its own read.
 
 The headline is *Complete* only when all seven steps are done, *Complete with N skipped* when the
-other steps were skipped (the usual result, because of the delegates step), and *Not complete* in every other case. The button is disabled while a step is
-being read. Ctrl+P cannot be disabled; a report printed at that moment says *Not complete*.
+other steps were skipped, and *Not complete* in every other case. The button is disabled while a step
+is being read. Ctrl+P cannot be disabled; a report printed at that moment says *Not complete*.
 
 ## Limits
 

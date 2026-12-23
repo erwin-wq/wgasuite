@@ -22,7 +22,8 @@ import {
   readGroupsStep,
   readLicenseStep,
   readSecuritySteps,
-  readUserSteps
+  readUserSteps,
+  settleDelegates
 } from "./offboardingReads";
 
 vi.mock("../../../api/client", async (importOriginal) => ({
@@ -61,7 +62,7 @@ describe("delegates", () => {
     "is blocked with an explanation, without a Gmail read, for %o",
     async (changes) => {
       vi.mocked(getGoogleWorkspaceUserById).mockResolvedValue({ ...testUser, ...changes });
-      const state = await readDelegatesStep("org-1", "user-1", signal);
+      const { step: state } = await readDelegatesStep("org-1", "user-1", signal);
       expect(state.status).toBe("blocked");
       expect(state.detail).toBeTruthy();
       expect(listGmailDelegates).not.toHaveBeenCalled();
@@ -71,7 +72,67 @@ describe("delegates", () => {
   it("is unknown after a failed read", async () => {
     vi.mocked(listGmailDelegates).mockRejectedValue(new ApiError("x", 409, "gmail_user_ineligible"));
     expect(delegatesUnreadable(testUser)).toBeNull();
-    expect(await readDelegatesStep("org-1", "user-1", signal)).toMatchObject({ status: "unknown", readAt: null });
+    expect(await readDelegatesStep("org-1", "user-1", signal)).toMatchObject({
+      user: { id: "user-1" },
+      step: { status: "unknown", readAt: null }
+    });
+  });
+
+  it("does not accept the answer for another user", async () => {
+    vi.mocked(getGoogleWorkspaceUserById).mockResolvedValue({ ...testUser, id: "other" });
+    expect(await readDelegatesStep("org-1", "user-1", signal)).toMatchObject({
+      user: null,
+      step: { status: "unknown" }
+    });
+    expect(listGmailDelegates).not.toHaveBeenCalled();
+  });
+
+  describe("proof from before the suspension", () => {
+    const PROVEN = "2026-12-23T09:00:00.000Z";
+    const found = {
+      ...list,
+      delegates: [{ primary_email: "d@example.test", verification_status: "accepted" as const }]
+    };
+    const suspended = { ...testUser, suspended: true };
+    const blocked = (user: typeof testUser) => ({ user, step: delegatesUnreadable(user)! });
+    const failed = async (user: typeof testUser | null) => {
+      if (user) vi.mocked(getGoogleWorkspaceUserById).mockResolvedValue(user);
+      else vi.mocked(getGoogleWorkspaceUserById).mockRejectedValue(new TypeError("offline"));
+      vi.mocked(listGmailDelegates).mockRejectedValue(new TypeError("offline"));
+      return readDelegatesStep("org-1", "user-1", signal);
+    };
+
+    it("keeps the step done with the time and the limits of the earlier read", () => {
+      const settled = settleDelegates(blocked(suspended), PROVEN, true);
+      expect(settled).toMatchObject({ provenAt: PROVEN, step: { status: "done", readAt: PROVEN } });
+      expect(settled.step.summary).toContain("before the account was suspended");
+      expect(settled.step.detail).toContain("cannot be checked again now");
+    });
+
+    it("stays blocked without proof, and for an archived user", () => {
+      expect(settleDelegates(blocked(suspended), null, true).step.status).toBe("blocked");
+      expect(settleDelegates(blocked({ ...suspended, archived: true }), PROVEN, true)).toMatchObject({
+        provenAt: null,
+        step: { status: "blocked" }
+      });
+    });
+
+    it("is replaced or dropped by every later read of an active account", async () => {
+      const empty = deriveDelegates(testUser, list);
+      expect(settleDelegates({ user: testUser, step: empty }, PROVEN, false).provenAt).toBe(empty.readAt);
+      expect(
+        settleDelegates({ user: testUser, step: deriveDelegates(testUser, found) }, PROVEN, false).provenAt
+      ).toBeNull();
+      expect(settleDelegates(await failed(testUser), PROVEN, false).provenAt).toBeNull();
+      expect(settleDelegates(await failed(null), PROVEN, false).provenAt).toBeNull();
+    });
+
+    it("survives a failed user read of a suspended account, which itself is unknown", async () => {
+      expect(settleDelegates(await failed(null), PROVEN, true)).toMatchObject({
+        provenAt: PROVEN,
+        step: { status: "unknown" }
+      });
+    });
   });
 });
 

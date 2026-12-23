@@ -94,8 +94,16 @@ function Assistant({
   canManage,
   onOpenGroup
 }: OffboardingAssistantProps) {
-  const { user, steps: readSteps, start, stop, refreshAll, refreshStep, refreshAfterChange } =
-    useOffboardingSteps(organizationId);
+  const {
+    user,
+    steps: readSteps,
+    start,
+    stop,
+    refreshAll,
+    refreshStep,
+    refreshAfterChange,
+    trackDelegateChange
+  } = useOffboardingSteps(organizationId);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -336,6 +344,7 @@ function Assistant({
       delete next[id];
       return next;
     });
+    if (id === "delegates") trackDelegateChange(unresolved);
     if (!unresolved && !rereadSteps.current.has(id)) void refreshAfterChange(id);
   }
 
@@ -635,7 +644,7 @@ function Assistant({
                     hidden={!isOpen}
                     {...(isInert ? { inert: "" } : {})}
                   >
-                    {id === "delegates" && state.status === "blocked" ? (
+                    {id === "delegates" && (user.suspended || status === "blocked") ? (
                       <Alert variant="info" role="note">
                         A list shown below was read earlier and may no longer be correct.
                       </Alert>
@@ -662,7 +671,7 @@ function Assistant({
             ? `${summary.doneCount} of ${summary.views.length} steps are done. Skipped: ${summary.skipped
                 .map((id) => OFFBOARDING_STEP_TITLES[id])
                 .join(", ")}.`
-            : "A new read from Google confirmed every step."}
+            : "Google showed nothing left to do for any step at the time of its read."}
         </Alert>
       ) : null}
 

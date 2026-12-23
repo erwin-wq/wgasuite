@@ -80,7 +80,7 @@ vi.mock("../UserOrgUnitMove", () => ({
 }));
 vi.mock("./OffboardingReport", () => ({
   OffboardingReport: ({ skipped, steps }: OffboardingReportProps) => (
-    <div data-testid="report" data-delegates={steps.delegates.status}>{skipped.join()}</div>
+    <div data-testid="report" data-delegates={steps.delegates.status} data-read-at={steps.delegates.readAt}>{skipped.join()}</div>
   )
 }));
 
@@ -345,6 +345,125 @@ describe("OffboardingAssistant", () => {
     expect(getGoogleWorkspaceUserById).toHaveBeenCalledTimes(reads);
   });
 
+  describe("delegates proven before the suspension", () => {
+    const delegates = () => stepCard(/Mailbox delegates/);
+    const provenText = /There were no delegates at the last check/;
+    const list = (emails: string[]) => ({
+      owner_primary_email: testUser.primary_email,
+      delegates: emails.map((primary_email) => ({ primary_email, verification_status: "accepted" as const }))
+    });
+    const readAll = (events: ReturnType<typeof userEvent.setup>) =>
+      events.click(screen.getByRole("button", { name: "Read everything again" }));
+
+    it("stays done with the earlier read time through every read while suspended", async () => {
+      renderPage();
+      const events = await openUser();
+      await delegates().findByText("Done");
+      const readAt = screen.getByTestId("report").getAttribute("data-read-at");
+      vi.mocked(getGoogleWorkspaceUserById).mockResolvedValue(suspended);
+      const lists = vi.mocked(listGmailDelegates).mock.calls.length;
+
+      // Only the user is read here; finding the suspension also updates the delegates step.
+      await events.click(screen.getByRole("button", { name: "Read Suspend the account again" }));
+      expect(await delegates().findByText(provenText)).toBeVisible();
+      await readAll(events);
+      expect(await delegates().findByText(provenText)).toBeVisible();
+      await events.click(screen.getByRole("button", { name: "Read Mailbox delegates again" }));
+      expect(await delegates().findByText(provenText)).toBeVisible();
+      expect(delegates().getByText("Done")).toBeVisible();
+      expect(screen.getByTestId("report")).toHaveAttribute("data-read-at", readAt);
+      expect(listGmailDelegates).toHaveBeenCalledTimes(lists);
+
+      // After a reactivation a normal read decides again.
+      vi.mocked(getGoogleWorkspaceUserById).mockResolvedValue(testUser);
+      vi.mocked(listGmailDelegates).mockResolvedValue(list(["d@example.test"]));
+      await readAll(events);
+      expect(await delegates().findByText("To do")).toBeVisible();
+      vi.mocked(getGoogleWorkspaceUserById).mockResolvedValue(suspended);
+      await readAll(events);
+      expect(await delegates().findByText("Blocked")).toBeVisible();
+    });
+
+    it("is gone after a delegate change was submitted, also with a read that was already running", async () => {
+      renderPage();
+      const events = await openUser();
+      await delegates().findByText("Done");
+      await events.click(screen.getByRole("button", { name: "Show actions for Mailbox delegates" }));
+      const slow = deferred<ReturnType<typeof list>>();
+      vi.mocked(listGmailDelegates).mockReturnValueOnce(slow.promise);
+      await events.click(screen.getByRole("button", { name: "Read Mailbox delegates again" }));
+      await events.click(screen.getByRole("button", { name: "Start delegates" }));
+      await act(async () => slow.resolve(list([])));
+      vi.mocked(getGoogleWorkspaceUserById).mockResolvedValue(suspended);
+      await events.click(screen.getByRole("button", { name: "Give up delegates" }));
+      expect(await delegates().findByText("Blocked")).toBeVisible();
+    });
+
+    it.each(["delegates", "user"])("counts a read that itself saw an active account (%s first)", async (first) => {
+      renderPage();
+      const events = await openUser();
+      await delegates().findByText("Done");
+      const slowList = deferred<ReturnType<typeof list>>();
+      const slowUser = deferred<typeof testUser>();
+      // Within one full read the step read of the user sees the suspension, the delegates read does not.
+      vi.mocked(getGoogleWorkspaceUserById)
+        .mockReturnValueOnce(slowUser.promise)
+        .mockResolvedValueOnce(testUser);
+      vi.mocked(listGmailDelegates).mockReturnValueOnce(slowList.promise);
+      await readAll(events);
+      if (first === "delegates") {
+        await act(async () => slowList.resolve(list([])));
+        await act(async () => slowUser.resolve(suspended));
+      } else {
+        await act(async () => slowUser.resolve(suspended));
+        await act(async () => slowList.resolve(list([])));
+      }
+      expect(await delegates().findByText(provenText)).toBeVisible();
+      expect(delegates().getByText("Done")).toBeVisible();
+    });
+
+    it("does not count for an archived user", async () => {
+      renderPage();
+      const events = await openUser();
+      await delegates().findByText("Done");
+      vi.mocked(getGoogleWorkspaceUserById).mockResolvedValue({ ...suspended, archived: true });
+      await readAll(events);
+      expect(await delegates().findByText("Blocked")).toBeVisible();
+    });
+
+    it("comes from the read after a confirmed change", async () => {
+      renderPage();
+      const events = await openUser();
+      await delegates().findByText("Done");
+      await events.click(screen.getByRole("button", { name: "Show actions for Mailbox delegates" }));
+      await events.click(screen.getByRole("button", { name: "Start delegates" }));
+      await events.click(screen.getByRole("button", { name: "Confirm delegates" }));
+      await delegates().findByText("Done");
+      vi.mocked(getGoogleWorkspaceUserById).mockResolvedValue(suspended);
+      await readAll(events);
+      expect(await delegates().findByText(provenText)).toBeVisible();
+    });
+
+    it("does not come back for a user who is opened again or after a reload", async () => {
+      const { unmount } = renderPage();
+      const events = await openUser();
+      await delegates().findByText("Done");
+      vi.mocked(getGoogleWorkspaceUserById).mockResolvedValue(suspended);
+      await readAll(events);
+      await delegates().findByText(provenText);
+      expect(window.sessionStorage.getItem(OFFBOARDING_PROGRESS_KEY)).not.toMatch(/readAt|proven|T\d\d:/);
+      unmount();
+      renderPage();
+      expect(await screen.findByRole("heading", { name: "Example Person" })).toBeVisible();
+      expect(await delegates().findByText("Blocked")).toBeVisible();
+
+      await events.click(screen.getByRole("button", { name: "Choose another user" }));
+      await events.click(screen.getByRole("button", { name: "Leave this user" }));
+      await openUser(suspended);
+      expect(await delegates().findByText("Blocked")).toBeVisible();
+    });
+  });
+
   it("warns about remaining delegates without blocking the suspension", async () => {
     vi.mocked(listGmailDelegates).mockResolvedValue({
       owner_primary_email: testUser.primary_email,
@@ -393,7 +512,7 @@ describe("OffboardingAssistant", () => {
     const { events, card } = await suspendWithUnknownOutcome();
     vi.mocked(getGoogleWorkspaceUserById).mockResolvedValue(suspended);
     await events.click(screen.getByRole("button", { name: "Read everything again" }));
-    expect(await stepCard(/Mailbox delegates/).findByText("Blocked")).toBeVisible();
+    expect(await stepCard(/Mailbox delegates/).findByText(/before the account was suspended/)).toBeVisible();
     expect(await card.findByText("Unknown")).toBeVisible();
     expect(card.queryByText("Done")).not.toBeInTheDocument();
     expect(card.getByRole("button", { name: "Suspend user" })).toBeDisabled();
@@ -412,7 +531,7 @@ describe("OffboardingAssistant", () => {
     expect(await card.findByText(/Google confirmed the change to the account access/)).toBeVisible();
     expect(await card.findByText("Done")).toBeVisible();
     expect(await card.findByRole("button", { name: "Reactivate user" })).toBeVisible();
-    expect(await stepCard(/Mailbox delegates/).findByText("Blocked")).toBeVisible();
+    expect(await stepCard(/Mailbox delegates/).findByText("Done")).toBeVisible();
   });
 
   it("closes the offboarding when a resolution finds that the user is gone", async () => {

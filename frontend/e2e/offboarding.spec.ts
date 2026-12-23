@@ -94,6 +94,13 @@ async function confirmSecurityChange(dialog: Locator, typed: string, action: str
   await confirm.click();
 }
 
+/** The line of the report with the time of the read behind a step. */
+async function readTime(page: Page, title: Title) {
+  const text = await reportStep(page, title).locator(".offboarding-report__read").innerText();
+  expect(text).toMatch(/Read from Google: \d/);
+  return text;
+}
+
 async function suspend(page: Page) {
   await show(page, "Suspend the account");
   await step(page, "Suspend the account").getByRole("button", { name: "Suspend user" }).click();
@@ -268,7 +275,7 @@ test("an unknown suspension stays unresolved through re-reads and collapsing unt
   expectClean();
 });
 
-test("delegates of a suspended user are blocked, never finished", async ({ page }, testInfo) => {
+test("delegates of a user who was already suspended when opened are blocked, never finished", async ({ page }, testInfo) => {
   desktopOnly(testInfo);
   const base = attachedState();
   const { expectClean } = await setUp(page, {
@@ -440,6 +447,8 @@ test("a full offboarding sends one confirmed write per change and ends with an h
   await expect(badge(page, "Mailbox delegates")).toHaveText("Done");
   await expect(step(page, "Mailbox delegates")).not.toContainText(DELEGATE);
 
+  const delegatesReadAt = await readTime(page, "Mailbox delegates");
+
   await suspend(page);
   await expect(badge(page, "Suspend the account")).toHaveText("Done");
 
@@ -469,9 +478,11 @@ test("a full offboarding sends one confirmed write per change and ends with an h
   await move.getByRole("button", { name: "Confirm move" }).click();
   await expect(badge(page, "Organizational unit")).toHaveText("Done");
 
-  // Gmail no longer answers for the suspended owner, so the earlier proof is gone.
-  await expect(badge(page, "Mailbox delegates")).toHaveText("Blocked");
-  await step(page, "Mailbox delegates").getByRole("button", { name: "Skip this step" }).click();
+  // Gmail no longer answers for the suspended owner; the read before the suspension stays the proof.
+  await page.getByRole("button", { name: "Read everything again" }).click();
+  await expect(badge(page, "Mailbox delegates")).toHaveText("Done");
+  await expect(step(page, "Mailbox delegates")).toContainText("before the account was suspended");
+  await expect(reportStep(page, "Mailbox delegates")).toContainText(delegatesReadAt);
 
   await show(page, "Licenses");
   await page.getByRole("button", { name: "Load licenses" }).click();
@@ -484,9 +495,10 @@ test("a full offboarding sends one confirmed write per change and ends with an h
   await license.getByRole("button", { name: "Remove license once" }).click();
   await expect(badge(page, "Licenses")).toHaveText("Done");
 
-  await expect(page.getByText("Finished with 1 skipped step")).toBeVisible();
-  await expect(report(page)).toContainText("Complete with 1 skipped");
-  await expect(reportStep(page, "Mailbox delegates")).toContainText("Skipped by choice. State: Blocked");
+  await expect(page.getByText("All steps are done", { exact: true })).toBeVisible();
+  await expect(report(page)).toContainText("Complete: all 7 steps are done");
+  await expect(reportStep(page, "Mailbox delegates")).toContainText("cannot be checked again now");
+  await expect(reportStep(page, "Mailbox delegates")).toContainText(delegatesReadAt);
   expect(writes(tenant)).toEqual([
     "gmail-delegates/remove",
     "users/suspend",
