@@ -34175,12 +34175,33 @@
         ]
       },
       "google": {
-        "api": "Admin SDK Directory API",
-        "methods": [],
-        "scopes": [],
-        "auth_context": "Requires capability-specific administrator or delegated-user authorization",
-        "feasibility": "unknown",
-        "limitation": "The pinned upstream evidence proves the administrative result but does not uniquely establish one current REST method/scope combination. Confirm it in PAR-003 before implementation."
+        "api": "Admin SDK Directory API; Gmail API; Enterprise License Manager API",
+        "methods": [
+          "users.settings.delegates.list",
+          "users.settings.delegates.delete",
+          "users.update",
+          "Tokens.List",
+          "Tokens.Delete",
+          "Asps.List",
+          "Asps.Delete",
+          "members.delete",
+          "members.patch",
+          "LicenseAssignments.Get",
+          "LicenseAssignments.ListForProductAndSku",
+          "LicenseAssignments.ListForProduct",
+          "LicenseAssignments.Delete"
+        ],
+        "scopes": [
+          "https://www.googleapis.com/auth/gmail.settings.basic",
+          "https://www.googleapis.com/auth/gmail.settings.sharing",
+          "https://www.googleapis.com/auth/admin.directory.user",
+          "https://www.googleapis.com/auth/admin.directory.user.security",
+          "https://www.googleapis.com/auth/admin.directory.group.member",
+          "https://www.googleapis.com/auth/admin.directory.orgunit.readonly",
+          "https://www.googleapis.com/auth/apps.licensing"
+        ],
+        "auth_context": "Existing WGASuite service-account DWD scope sets of the reused single-item flows; no new grant",
+        "feasibility": "composed"
       },
       "execution": {
         "single": true,
@@ -34193,11 +34214,14 @@
         ]
       },
       "wgasuite": {
-        "status": "missing",
-        "parity": "missing",
-        "backend_or_frontend_paths": [],
+        "status": "partial",
+        "parity": "partial",
+        "backend_or_frontend_paths": [
+          "frontend/src/features/google-workspace/offboarding/offboardingContract.ts",
+          "frontend/src/features/google-workspace/offboarding/OffboardingReport.tsx"
+        ],
         "evidence_refs": [],
-        "limitations": "No matching WGASuite administrative workflow at the frozen baseline."
+        "limitations": "Guided page for one user that reuses the existing guarded single-item flows for mailbox delegates, suspension, connected apps, app passwords, direct group memberships, OU move and license removal, plus a printable report. Each change keeps its own preview, confirmation and outcome; no bulk, CSV or selectors, and no write, endpoint or scope of its own. No data transfer, mail forwarding, automatic reply or administrator-role removal; administrators and archived users are largely refused. Mocked automated evidence only; live acceptance not performed. See docs/OFFBOARDING_ASSISTANT.md."
       },
       "roadmap": {
         "epic": "DIR-001",
@@ -34205,13 +34229,15 @@
         "task_url": "https://app.asana.com/1/1198172217694356/project/1218820278337058/task/1218820231919456"
       },
       "verification": {
-        "automated_tests": false,
+        "automated_tests": true,
         "live_google": false,
         "evidence_refs": []
       },
       "evidence_refs": [
         "upstream.psgsuite.source",
-        "google.directory.reference"
+        "google.directory.reference",
+        "wgasuite.source",
+        "wgasuite.tests"
       ],
       "notes": "Stable administrative result; syntax aliases, print/show forms, and selector variants are linked in source_inventory."
     },
