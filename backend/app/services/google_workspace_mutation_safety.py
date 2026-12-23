@@ -683,9 +683,9 @@ def conflicting_user_mutation_exists(
 
     ``ignore_confirmation_id`` lets a caller that is about to replace one specific, already
     final row (for example a completed user delete replaced by a restore preview) skip it.
-    ``own_model_recovering_stale`` lets a family without a resolver (user status, user OU move)
-    skip only its *own* stale in-flight row (``confirmation_is_stale_in_flight``), which its
-    preview then re-issues; it is not a release of the claim for any other workflow.
+    ``own_model_recovering_stale`` lets a family that recovers by preview (user status, user OU
+    move) skip only its *own* stale in-flight rows (``confirmation_is_stale_in_flight``), one of
+    which its preview may re-issue; it is not a release of the claim for any other workflow.
     ``include_user_security=False`` is only for the DIR-001.5 user-security family itself, which
     serializes its own items per (operation, item) instead of per user.
     """
@@ -702,25 +702,27 @@ def conflicting_user_mutation_exists(
         GoogleWorkspaceUserUpdateConfirmation,
     )
     for model in models:
-        confirmation = db.scalar(
-            select(model).where(
+        # Every row counts: user status keeps one row per operation (suspend and reactivate), so
+        # a stale or final row must never hide a live one.
+        rows = db.execute(
+            select(model.id, model.status, model.expires_at, model.consumed_at).where(
                 model.organization_id == organization_id,
                 model.target_google_id == target_google_id,
             )
-        )
-        if confirmation is None or (
-            ignore_confirmation_id is not None and confirmation.id == ignore_confirmation_id
-        ):
-            continue
-        if model is own_model_recovering_stale and confirmation_is_stale_in_flight(
-            confirmation.status, confirmation.expires_at, confirmation.consumed_at
-        ):
-            # The caller's own family (no resolver) is about to replace its stale in-flight row
-            # through ``reissue_confirmation(..., recover_stale_in_flight=True)``. Every other
-            # workflow still treats that row as an active claim until it is replaced.
-            continue
-        if confirmation_claim_is_active(confirmation.status, confirmation.expires_at):
-            return True
+        ).all()
+        for row_id, status, expires_at, consumed_at in rows:
+            if ignore_confirmation_id is not None and row_id == ignore_confirmation_id:
+                continue
+            if model is own_model_recovering_stale and confirmation_is_stale_in_flight(
+                status, expires_at, consumed_at
+            ):
+                # The caller's own family recovers its stale in-flight row by a new preview
+                # (``reissue_confirmation(..., recover_stale_in_flight=True)``). Every other
+                # workflow still treats that row as an active claim until it is replaced or
+                # resolved.
+                continue
+            if confirmation_claim_is_active(status, expires_at):
+                return True
     if include_user_security:
         # DIR-001.5 keeps several rows per user (one per item); a write to Google that is still
         # executing or has an unknown outcome blocks the other user write families.

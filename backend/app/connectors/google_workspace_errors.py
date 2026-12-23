@@ -345,6 +345,11 @@ class GoogleWorkspaceErrorCode(StrEnum):
     USER_SECURITY_WRITE_RECONCILIATION_NOT_AVAILABLE = (
         "user_security_write_reconciliation_not_available"
     )
+    USER_CHANGE_RESOLUTION_NOT_AVAILABLE = "user_change_resolution_not_available"
+    USER_CHANGE_RESOLUTION_IN_PROGRESS = "user_change_resolution_in_progress"
+    USER_CHANGE_RESOLUTION_TOO_EARLY = "user_change_resolution_too_early"
+    USER_CHANGE_RESOLUTION_CONNECTION_CHANGED = "user_change_resolution_connection_changed"
+    USER_CHANGE_RESOLUTION_PRIVILEGE_REQUIRED = "user_change_resolution_privilege_required"
     GROUP_DELETE_REFUSED = "group_delete_refused"
     GROUP_DELETE_EVIDENCE_UNAVAILABLE = "group_delete_evidence_unavailable"
     GOOGLE_SUBJECT_NOT_FOUND = "google_subject_not_found"
@@ -1260,6 +1265,26 @@ SAFE_ERROR_MESSAGES = {
     ),
     GoogleWorkspaceErrorCode.USER_SECURITY_WRITE_RECONCILIATION_NOT_AVAILABLE: (
         "No unresolved user security change is available for reconciliation."
+    ),
+    GoogleWorkspaceErrorCode.USER_CHANGE_RESOLUTION_NOT_AVAILABLE: (
+        "No unresolved status, Organizational Unit, profile, rename or alias change with this "
+        "correlation ID exists for this organization. It may already be closed. Delete, restore "
+        "and password changes are resolved by a platform administrator."
+    ),
+    GoogleWorkspaceErrorCode.USER_CHANGE_RESOLUTION_IN_PROGRESS: (
+        "The original request may still be running. Try again 10 minutes after it was started."
+    ),
+    GoogleWorkspaceErrorCode.USER_CHANGE_RESOLUTION_TOO_EARLY: (
+        "Google does not show the requested state yet and may still apply the request. Nothing "
+        "was closed. Try again 10 minutes after the change was submitted."
+    ),
+    GoogleWorkspaceErrorCode.USER_CHANGE_RESOLUTION_CONNECTION_CHANGED: (
+        "This change was made through a different customer or Google Workspace connection than "
+        "the organization uses now, so an observation proves nothing. Nothing was closed."
+    ),
+    GoogleWorkspaceErrorCode.USER_CHANGE_RESOLUTION_PRIVILEGE_REQUIRED: (
+        "Google did not return this user, but the delegated administrator has no verified "
+        "customer-wide privilege to read users, so the user may still exist. Nothing was closed."
     ),
     GoogleWorkspaceErrorCode.ORGANIZATION_ACCESS_DENIED: (
         "The current actor cannot operate this organization's connector."

@@ -867,6 +867,18 @@ to `unknown`; the write is never retried. Reconciliation uses only
 and current suspension state. That observation does not prove which request caused the state.
 Unknown outcomes remain visible with a **Check status** action.
 
+When that is no longer possible (confirmation expired, token lost, original administrator absent),
+any customer administrator can close the unknown status change by its correlation ID:
+
+```text
+POST /api/v1/organizations/{organization_id}/google-workspace/users/changes/resolve-unknown
+```
+
+The same endpoint covers user OU moves, profile edits, primary-email renames and user aliases. It
+needs the typed `ACKNOWLEDGE UNKNOWN`, reads the user once and never resends the change. In the UI
+it appears next to the unknown outcome and as **Resolve an earlier unknown user change** on the
+user lookup page. The conclusions per observed state are in `docs/MUTATION_SAFETY.md`.
+
 Mutation and reconciliation audits are separate. They retain actor, organization/customer,
 immutable target ID, previous/requested state, sanitized outcome/reason, and safe correlation data;
 they never store confirmation tokens, credentials, OAuth tokens, raw Google responses or full user

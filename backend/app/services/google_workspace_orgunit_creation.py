@@ -8,7 +8,7 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -34,6 +34,7 @@ from app.services.google_workspace_mutation_safety import (
     ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
     bound_connector_is_current,
+    conclude_unknown_confirmation,
     confirmation_blocks_preview_without_resolver,
     confirmation_is_expired,
     confirmation_token_digest,
@@ -42,7 +43,6 @@ from app.services.google_workspace_mutation_safety import (
     finish_confirmation_execution,
     is_ambiguous_mutation_error,
     issue_confirmation,
-    mark_confirmation_reconciled,
     orgunit_claim,
     orgunit_delete_is_active,
     reissue_confirmation,
@@ -709,11 +709,13 @@ class GoogleWorkspaceOrgUnitCreationReconciliationService:
                         attempts,
                         confirmation.expected_path,
                     )
-                if not mark_confirmation_reconciled(
+                if not conclude_unknown_confirmation(
                     self.db,
                     GoogleWorkspaceOrgUnitCreationConfirmation,
                     confirmation.id,
+                    "reconciled",
                     token_digest=digest,
+                    values={"created_org_unit_id": unit.id},
                 ):
                     self.db.refresh(confirmation)
                     # Only a concurrent reconcile of this same attempt counts as concluded.
@@ -724,12 +726,6 @@ class GoogleWorkspaceOrgUnitCreationReconciliationService:
                             attempts,
                             confirmation.expected_path,
                         )
-                self.db.execute(
-                    update(GoogleWorkspaceOrgUnitCreationConfirmation)
-                    .where(GoogleWorkspaceOrgUnitCreationConfirmation.id == confirmation.id)
-                    .values(created_org_unit_id=unit.id)
-                )
-                self.db.commit()
                 return self._result(confirmation, unit, attempts)
         return self._result(confirmation, None, attempts)
 

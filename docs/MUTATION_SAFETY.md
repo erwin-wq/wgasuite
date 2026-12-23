@@ -99,11 +99,63 @@ send a second write. `backend/tests/test_confirmation_reissue_race.py` injects t
 into the re-issue window for all 19 families (incl. group create, update and delete) (and `..._postgres.py` across real sessions for
 Gmail delegation and user status); user status execute also takes the preview's `user:` claim.
 
-### Families without a resolver: recovery by a new preview
+### User changes: customer-admin resolver by correlation ID
 
-Gmail delegation, group membership add/remove, group member role, OU create, OU description,
-user OU move and user status have no reconcile-by-correlation or stale-lease resolver; their only
-way out of a timed-out write is a new preview. They pass
+`POST /api/v1/organizations/{id}/google-workspace/users/changes/resolve-unknown` (body
+`correlation_id`, typed `ACKNOWLEDGE UNKNOWN`) closes one stuck user status, OU move, profile,
+primary-email rename or user alias confirmation
+(`google_workspace_user_change_resolution.py`). It exists because those rows lock *every* write
+workflow of that user, while reconcile needs the unexpired token of the original actor and a new
+preview is refused when Google already applied the change ("already suspended", "unchanged").
+
+- Any customer administrator of the organization may call it, also after expiry and without the
+  token. The ID comes from the unknown-outcome message, or from the audit log (every
+  covered preview audits it, so it is also available when the request itself was interrupted).
+- It performs read-only Google calls only and never sends or resends the change. The result says
+  what Google shows, never that WGASuite caused it.
+- A row that is `executing` inside `EXECUTION_LEASE` is refused before any Google read.
+
+| Google shows | Row becomes | Result | When |
+| --- | --- | --- | --- |
+| the requested state | `reconciled` | `observed_unattributed` | any time; a late write can only set the same state |
+| the previous state | `failed` | `observed_not_applied` | once `EXECUTION_LEASE` has passed since consumption |
+| another state (moved or renamed elsewhere) | `failed` | `observed_not_visible`, naming the observed value: not visible now, may have been applied earlier | same |
+| no such user | `failed` | `observed_not_visible` | same, and only with the evidence below |
+| a changed profile | `reconciled` | `acknowledged_not_comparable` | same; only a digest of the requested values is stored, so no outcome is claimed |
+
+The audit event has outcome `success` only for `observed_unattributed` and `failure` for
+`observed_not_applied`; `observed_not_visible` and `acknowledged_not_comparable` are audited as
+`unknown`, because the evidence does not say whether the change was ever applied.
+
+Before the lease has passed, every conclusion except the requested state returns
+`user_change_resolution_too_early` and the row stays, because Google may still apply the write.
+
+A missing user is believed only when the delegated administrator belongs to the same verified
+Google customer and is a super administrator or holds customer-scoped `USERS_RETRIEVE`; otherwise
+an OU-scoped role would look like a deletion. The refusal is
+`user_change_resolution_privilege_required` or `google_tenant_mismatch`. A replaced connector or
+customer binding is `user_change_resolution_connection_changed`; a new configuration revision of
+the same connector is allowed. Eligibility rules (administrator, archived, guest) are not applied
+to the observation, otherwise a user promoted in the meantime would stay locked.
+
+A row resolved as `reconciled` keeps the normal claim until its five-minute confirmation window
+ends; `failed` releases it at once.
+
+Known limit: a requested state may be concluded before the lease ends, so the user can be free for
+other workflows while the original request could in theory still reach Google. If another change
+is made in that gap, such a late write would set the requested state again. This is accepted: the
+request is sent once without retries, and the alternative is a longer lock after a visible result.
+
+Delete, restore and password rows keep their
+platform-administrator endpoint (`users/unresolved-changes/resolve`). Standard-user creation rows
+are not covered: they deliberately claim the address, so closing one is an address-claim decision.
+
+### Recovery by a new preview
+
+Gmail delegation, group membership add/remove, group member role, OU create and OU description
+have no reconcile-by-correlation or stale-lease resolver; their only way out of a timed-out write
+is a new preview. User OU move and user status also keep this path, next to the resolver above;
+it helps only while the user still differs from the requested state. These families pass
 `reissue_confirmation(..., recover_stale_in_flight=True)` and gate the preview with
 `confirmation_blocks_preview_without_resolver`, which agree on one rule
 (`confirmation_is_stale_in_flight`):
@@ -117,10 +169,11 @@ way out of a timed-out write is a new preview. They pass
 A fresh in-flight row gives the family's normal "confirmation in use" error. User OU move and
 user status also skip only their *own* stale row in the shared user claim
 (`conflicting_user_mutation_exists(..., own_model_recovering_stale=...)`); for every other user
-workflow that row stays an active claim until it is replaced. The OU delete conflict check treats
+workflow that row stays an active claim until it is replaced or resolved. The conflict check
+reads every row of the user in each table (user status keeps one row per operation), so a final or
+stale row never hides a live one. The OU delete conflict check treats
 a stale in-flight user OU move, OU create or OU description row as no longer conflicting (the same
-rule); standard-user creation rows stay strict. Families with a resolver keep the strict
-re-issue. `backend/tests/test_confirmation_stale_in_flight_recovery.py` covers every family and
+rule); standard-user creation rows stay strict. All other families keep the strict re-issue. `backend/tests/test_confirmation_stale_in_flight_recovery.py` covers every family and
 status (fresh blocked, inside-lease blocked, aged recoverable).
 
 ## Claim-lock order

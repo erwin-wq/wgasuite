@@ -23,6 +23,12 @@ import type {
   GoogleWorkspaceUser,
   GoogleWorkspaceUserOrgUnitMovePreview
 } from "../../types";
+import {
+  type UnresolvedUserChange,
+  UserChangeUnknownResolution,
+  type UserChangeResolvedHandler
+} from "./UserChangeUnknownResolution";
+import { EARLIER_UNKNOWN_USER_CHANGE_HINT } from "./googleWorkspaceUserPresentation";
 import { UserOrgUnitMoveAdminCoverage } from "./UserOrgUnitMoveAdminCoverage";
 
 interface UserOrgUnitMoveProps {
@@ -31,6 +37,8 @@ interface UserOrgUnitMoveProps {
   user: GoogleWorkspaceUser;
   canMutate: boolean;
   onRefresh: () => Promise<void>;
+  /** Receives a resolved unknown change; the parent shows the outcome and re-reads the user. */
+  onChangeResolved: UserChangeResolvedHandler;
 }
 
 interface FlatUnit {
@@ -94,9 +102,11 @@ function errorMessage(error: unknown): string {
   if (!(error instanceof ApiError)) {
     return "The Organizational Unit move could not be completed.";
   }
+  if (error.code === "google_orgunit_confirmation_used") {
+    return `The user or destination changed, or the confirmation was already used. Refresh and review again. ${EARLIER_UNKNOWN_USER_CHANGE_HINT}`;
+  }
   if (
     error.code === "google_orgunit_confirmation_expired" ||
-    error.code === "google_orgunit_confirmation_used" ||
     error.code === "google_orgunit_state_changed"
   ) {
     return "The user or destination changed, or the confirmation expired. Refresh and review again.";
@@ -127,7 +137,8 @@ export function UserOrgUnitMove({
   connectorConfig,
   user,
   canMutate,
-  onRefresh
+  onRefresh,
+  onChangeResolved
 }: UserOrgUnitMoveProps) {
   const [open, setOpen] = useState(false);
   const [units, setUnits] = useState<GoogleWorkspaceOrganizationalUnitTreeNode[]>([]);
@@ -135,6 +146,7 @@ export function UserOrgUnitMove({
   const [preview, setPreview] = useState<GoogleWorkspaceUserOrgUnitMovePreview | null>(null);
   const [ambiguousPreview, setAmbiguousPreview] =
     useState<GoogleWorkspaceUserOrgUnitMovePreview | null>(null);
+  const [unresolved, setUnresolved] = useState<UnresolvedUserChange | null>(null);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState<"load" | "preview" | "move" | "reconcile" | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error" | "warning"; message: string } | null>(null);
@@ -174,6 +186,7 @@ export function UserOrgUnitMove({
     setSelectedId(null);
     setPreview(null);
     setAmbiguousPreview(null);
+    setUnresolved(null);
     setConfirmed(false);
     setBusy(null);
     setFeedback(null);
@@ -244,6 +257,7 @@ export function UserOrgUnitMove({
         setOpen(false);
         setPreview(null);
         setAmbiguousPreview(null);
+        setUnresolved(null);
         setFeedback({ type: "success", message: result.message });
         setBusy(null);
         await onRefresh();
@@ -287,7 +301,13 @@ export function UserOrgUnitMove({
         error.reconciliationAvailable &&
         AMBIGUOUS_CODES.has(error.code ?? "")
       ) {
+        setOpen(false);
         setAmbiguousPreview(change);
+        setUnresolved(error.correlationId ? {
+          correlationId: error.correlationId,
+          label: "Organizational Unit move",
+          targetEmail: change.target_primary_email
+        } : null);
         setFeedback({
           type: "warning",
           message: "Google did not confirm the response. Checking without repeating the move…"
@@ -330,6 +350,20 @@ export function UserOrgUnitMove({
             </button>
           )}
         </div>
+      )}
+      {canMutate && unresolved && busy !== "reconcile" && (
+        <UserChangeUnknownResolution
+          key={unresolved.correlationId}
+          organizationId={organizationId}
+          change={unresolved}
+          onResolved={async (result) => {
+            setUnresolved(null);
+            setAmbiguousPreview(null);
+            setFeedback(null);
+            await onChangeResolved(result);
+          }}
+          onDismiss={() => setUnresolved(null)}
+        />
       )}
       {open && (
         <div className="ou-move-backdrop" role="presentation">

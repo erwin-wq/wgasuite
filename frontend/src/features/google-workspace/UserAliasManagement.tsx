@@ -17,6 +17,10 @@ import type {
   GoogleWorkspaceUserAliasInventory,
   GoogleWorkspaceUserAliasPreview
 } from "../../types";
+import {
+  EARLIER_UNKNOWN_USER_CHANGE_HINT,
+  unknownUserChangeReference
+} from "./googleWorkspaceUserPresentation";
 
 interface UserAliasManagementProps {
   organizationId: string;
@@ -29,9 +33,11 @@ function aliasError(error: unknown): string {
   if (!(error instanceof ApiError)) return "The alias operation could not be completed safely.";
   const reviewAgain = new Set([
     "google_user_alias_state_changed",
-    "google_user_alias_confirmation_expired",
-    "google_user_alias_confirmation_used"
+    "google_user_alias_confirmation_expired"
   ]);
+  if (error.code === "google_user_alias_confirmation_used") {
+    return `The protected preview is no longer available. Refresh and review again. ${EARLIER_UNKNOWN_USER_CHANGE_HINT}`;
+  }
   if (reviewAgain.has(error.code ?? "")) {
     return "The user, alias inventory, or protected preview changed. Refresh and review again.";
   }
@@ -201,9 +207,15 @@ export function UserAliasManagement({
             preview.confirmation_token,
             preview.alias
           );
-          if (generation.current === currentGeneration) setError(result.message);
+          if (generation.current === currentGeneration) {
+            setError(result.message + (
+              result.status === "unknown" ? unknownUserChangeReference(requestError.correlationId) : ""
+            ));
+          }
         } catch (reconciliationError) {
-          if (generation.current === currentGeneration) setError(aliasError(reconciliationError));
+          if (generation.current === currentGeneration) {
+            setError(aliasError(reconciliationError) + unknownUserChangeReference(requestError.correlationId));
+          }
         }
       } else if (generation.current === currentGeneration) {
         setError(aliasError(requestError));

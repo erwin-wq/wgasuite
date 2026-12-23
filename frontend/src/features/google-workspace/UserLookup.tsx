@@ -4,6 +4,8 @@ import {
   BriefcaseBusiness,
   Building2,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   FolderTree,
   Mail,
   MailCheck,
@@ -22,6 +24,7 @@ import { Input } from "../../components/ui/FormControls";
 import type {
   ConnectorConfig,
   GoogleWorkspaceUser,
+  GoogleWorkspaceUserChangeResolutionResult,
   GoogleWorkspaceUserProfileContacts,
   GoogleWorkspaceUserProfileValue
 } from "../../types";
@@ -30,6 +33,7 @@ import { UserAdminRoleAssignments } from "./UserAdminRoleAssignments";
 import { UserLicenses } from "./UserLicenses";
 import { UserSecurity } from "./UserSecurity";
 import { UserAliasManagement } from "./UserAliasManagement";
+import { UserChangeUnknownResolution } from "./UserChangeUnknownResolution";
 import { UserDeletion } from "./UserDeletion";
 import { UserGroupMemberships } from "./UserGroupMemberships";
 import { UserOrgUnitMove } from "./UserOrgUnitMove";
@@ -101,6 +105,8 @@ export function UserLookup({
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [resolved, setResolved] = useState<GoogleWorkspaceUserChangeResolutionResult | null>(null);
+  const [resolveOpen, setResolveOpen] = useState(false);
   const requestSequence = useRef(0);
   const requestController = useRef<AbortController | null>(null);
   const searchInput = useRef<HTMLInputElement>(null);
@@ -118,6 +124,7 @@ export function UserLookup({
     setResult(null);
     setError(null);
     setNotice(null);
+    setResolved(null);
     setIsLoading(true);
 
     try {
@@ -168,7 +175,9 @@ export function UserLookup({
     setResult(null);
     setError(null);
     setNotice(null);
+    setResolved(null);
     setIsLoading(false);
+    setResolveOpen(false);
   }, [organizationId]);
 
   useEffect(() => {
@@ -183,6 +192,19 @@ export function UserLookup({
     if (result) resultHeading.current?.focus();
   }, [result]);
 
+  async function handleChangeResolved(resolution: GoogleWorkspaceUserChangeResolutionResult) {
+    setResolved(resolution);
+    setResolveOpen(false);
+    if (result?.id !== resolution.target_google_id) return;
+    if (resolution.observed_state === "user_absent") {
+      requestSequence.current += 1;
+      requestController.current?.abort();
+      setResult(null);
+      return;
+    }
+    await runLookupById(resolution.target_google_id);
+  }
+
   function clearLookup() {
     requestSequence.current += 1;
     requestController.current?.abort();
@@ -191,6 +213,7 @@ export function UserLookup({
     setResult(null);
     setError(null);
     setNotice(null);
+    setResolved(null);
     setIsLoading(false);
     searchInput.current?.focus();
   }
@@ -260,13 +283,42 @@ export function UserLookup({
                 {isLoading ? null : <Search aria-hidden="true" />}
                 {isLoading ? "Searching" : "Look up user"}
               </Button>
-              <Button type="button" variant="secondary" onClick={clearLookup} disabled={!query && !result && !error && !notice}>
+              <Button type="button" variant="secondary" onClick={clearLookup} disabled={!query && !result && !error && !notice && !resolved}>
                 <X aria-hidden="true" /> Clear
               </Button>
             </div>
           </form>
 
           {notice ? <Alert variant="success" title="Deletion accepted">{notice}</Alert> : null}
+          {resolved ? (
+            <Alert
+              variant={resolved.status === "observed_unattributed" ? "success" : "warning"}
+              title={`Unknown change resolved for ${resolved.target_primary_email}`}
+              role="status"
+            >
+              {resolved.message}
+            </Alert>
+          ) : null}
+          {canManageDelegates ? <div className="group-alias-earlier-unknown">
+            <Button
+              size="sm"
+              variant="ghost"
+              aria-expanded={resolveOpen}
+              aria-controls={resolveOpen ? "user-change-earlier-unknown-panel" : undefined}
+              onClick={() => setResolveOpen((open) => !open)}
+            >
+              {resolveOpen ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+              Resolve an earlier unknown user change
+            </Button>
+            {resolveOpen ? <div id="user-change-earlier-unknown-panel">
+              <UserChangeUnknownResolution
+                key={organizationId}
+                organizationId={organizationId}
+                onResolved={handleChangeResolved}
+                onDismiss={() => setResolveOpen(false)}
+              />
+            </div> : null}
+          </div> : null}
 
           {error ? (
             <div className="user-lookup-state error" role="alert">
@@ -406,6 +458,7 @@ export function UserLookup({
                     user={result}
                     canMutate={canManageDelegates}
                     onRefresh={() => runLookup(result.primary_email)}
+                    onChangeResolved={handleChangeResolved}
                   />
                   <UserOrgUnitMove
                     organizationId={organizationId}
@@ -413,6 +466,7 @@ export function UserLookup({
                     user={result}
                     canMutate={canManageDelegates}
                     onRefresh={() => runLookup(result.primary_email)}
+                    onChangeResolved={handleChangeResolved}
                   />
                   <UserDeletion
                     organizationId={organizationId}

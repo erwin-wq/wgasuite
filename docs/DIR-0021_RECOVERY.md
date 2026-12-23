@@ -51,7 +51,8 @@
   approved state is `reconciled` (`observed_unattributed`); the opposite state at the end of the
   bounded window is `failed` (new status `observed_not_applied`). Transitions are conditional on
   the row still being `unknown`/`executing`, and an `executing` row is only concluded negatively
-  once its write cannot still be running (five minutes after consumption).
+  once its write cannot still be running (since 2026-12-23: the kernel execution lease, ten
+  minutes after consumption; before that five minutes, and a match closed it at once).
 - Privileged escape: `POST /organizations/{id}/google-workspace/groups/aliases/resolve-unknown`
   with `{"correlation_id": ..., "typed_acknowledgement": "RESOLVE UNKNOWN"}`. Any customer
   administrator of the tenant can close an `unknown` (or stale `executing`) confirmation by its

@@ -91,6 +91,8 @@ class AliasPreview:
     confirmation_token: str
     expires_at: datetime
     effect: str
+    # Audited at preview, so an interrupted request can still be resolved by correlation ID.
+    correlation_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -224,7 +226,7 @@ class GoogleWorkspaceUserAliasService:
             )
         elif normalized not in editable:
             raise GoogleWorkspaceError(GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_NOT_FOUND)
-        token, expires_at = self._issue(
+        correlation_id, token, expires_at = self._issue(
             actor=actor,
             organization=organization,
             connector=connector,
@@ -251,6 +253,7 @@ class GoogleWorkspaceUserAliasService:
             confirmation_token=token,
             expires_at=expires_at,
             effect=effect,
+            correlation_id=correlation_id,
         )
 
     def execute(
@@ -554,7 +557,7 @@ class GoogleWorkspaceUserAliasService:
         operation: AliasOperation,
         alias: str,
         state_fingerprint: str,
-    ) -> tuple[str, datetime]:
+    ) -> tuple[str, str, datetime]:
         existing = self.db.scalar(
             select(GoogleWorkspaceUserUpdateConfirmation).where(
                 GoogleWorkspaceUserUpdateConfirmation.organization_id == organization.id,
@@ -610,7 +613,7 @@ class GoogleWorkspaceUserAliasService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_ALIAS_CONFIRMATION_USED
             ) from None
-        return grant.token, grant.expires_at
+        return str(existing.id), grant.token, grant.expires_at
 
     def _confirmation(
         self,

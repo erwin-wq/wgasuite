@@ -22,6 +22,7 @@ from app.api.v1.group_delete import group_delete_router
 from app.api.v1.license_changes import license_changes_router
 from app.api.v1.orgunit_delete import orgunit_delete_router
 from app.api.v1.router import api_router
+from app.api.v1.user_change_resolution import user_change_resolution_router
 from app.api.v1.user_lifecycle import user_lifecycle_router
 from app.api.v1.user_security_writes import user_security_writes_router
 
@@ -44,6 +45,7 @@ def _write_routes() -> list[APIRoute]:
         for route in [
             *api_router.routes,
             *user_lifecycle_router.routes,
+            *user_change_resolution_router.routes,
             *license_changes_router.routes,
             *group_changes_router.routes,
             *group_delete_router.routes,
@@ -128,6 +130,7 @@ def test_sensitive_route_discovery_covers_known_families() -> None:
         f"{prefix}/users/password/reset",
         f"{prefix}/users/delete/reauthenticate",
         f"{prefix}/users/unresolved-changes/resolve",
+        f"{prefix}/users/changes/resolve-unknown",
         f"{prefix}/users/update/reconcile",
         f"{prefix}/users/licenses/changes/reauthenticate",
         f"{prefix}/users/licenses/changes/preview",

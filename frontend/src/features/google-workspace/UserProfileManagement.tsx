@@ -19,6 +19,10 @@ import type {
   GoogleWorkspaceUserProfileUpdatePreview,
   GoogleWorkspaceUserRenamePreview
 } from "../../types";
+import {
+  EARLIER_UNKNOWN_USER_CHANGE_HINT,
+  unknownUserChangeReference
+} from "./googleWorkspaceUserPresentation";
 
 interface UserProfileManagementProps {
   organizationId: string;
@@ -101,11 +105,13 @@ function updateError(error: unknown): string {
   if (error.code === "google_user_update_ambiguous_profile") {
     return "Google returned multiple profile records without a safe unique selection. No change was made.";
   }
+  if (error.code === "google_user_update_confirmation_used") {
+    return `The protected preview is no longer available. Refresh and review a new operation. ${EARLIER_UNKNOWN_USER_CHANGE_HINT}`;
+  }
   if (
     [
       "google_user_update_state_changed",
-      "google_user_update_confirmation_expired",
-      "google_user_update_confirmation_used"
+      "google_user_update_confirmation_expired"
     ].includes(error.code ?? "")
   ) {
     return "The user or protected preview changed. Refresh and review a new operation.";
@@ -230,10 +236,14 @@ export function UserProfileManagement({
             profilePreview.confirmation_token,
             { changes }
           );
-          if (requestGeneration.current === generation) setError(result.message);
+          if (requestGeneration.current === generation) {
+            setError(result.message + (
+              result.status === "unknown" ? unknownUserChangeReference(requestError.correlationId) : ""
+            ));
+          }
         } catch (reconciliationError) {
           if (requestGeneration.current === generation) {
-            setError(updateError(reconciliationError));
+            setError(updateError(reconciliationError) + unknownUserChangeReference(requestError.correlationId));
           }
         }
       } else {
@@ -292,10 +302,14 @@ export function UserProfileManagement({
             renamePreview.confirmation_token,
             { new_primary_email: renamePreview.new_primary_email }
           );
-          if (requestGeneration.current === generation) setError(result.message);
+          if (requestGeneration.current === generation) {
+            setError(result.message + (
+              result.status === "unknown" ? unknownUserChangeReference(requestError.correlationId) : ""
+            ));
+          }
         } catch (reconciliationError) {
           if (requestGeneration.current === generation) {
-            setError(updateError(reconciliationError));
+            setError(updateError(reconciliationError) + unknownUserChangeReference(requestError.correlationId));
           }
         }
       } else {

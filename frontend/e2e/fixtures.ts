@@ -163,6 +163,7 @@ export const group = {
   restriction_reason: null
 };
 
+export const USER_SUSPEND_CORRELATION = "11111111-2222-4333-8444-999999999999";
 export const GROUP_DELETE_CORRELATION = "11111111-2222-4333-8444-777777777777";
 
 export const groupDeleteEvidence = {
@@ -780,6 +781,51 @@ export async function installApiHarness(
         expires_at: "2099-11-21T08:05:00Z",
         effect: "Google permanently deletes this group, its address and all its aliases. WGASuite cannot restore the group.",
         known_limitations: []
+      });
+    }
+    if (path.endsWith("/google-workspace/users/suspend/preview") && method === "POST") {
+      return respond({
+        operation: "suspend",
+        organization_id: "organization-fictional",
+        customer_id: "customer-fictional",
+        target_google_id: directoryUser.id,
+        target_primary_email: directoryUser.primary_email,
+        previous_suspended: false,
+        requested_suspended: true,
+        confirmation_token: "fictional-user-suspend-preview-token",
+        expires_at: "2099-01-01T00:00:00Z",
+        effect: "The user will be suspended and lose access. Their data is not deleted."
+      });
+    }
+    if (path.endsWith("/google-workspace/users/suspend") && method === "POST") {
+      return respond({
+        detail: {
+          code: "google_timeout",
+          message: "Google did not respond in time.",
+          correlation_id: USER_SUSPEND_CORRELATION,
+          reconciliation_available: true
+        }
+      }, 504);
+    }
+    if (path.endsWith("/google-workspace/users/suspend/reconcile") && method === "POST") {
+      return respond({
+        detail: { code: "google_user_confirmation_expired", message: "The confirmation expired." }
+      }, 409);
+    }
+    if (path.endsWith("/google-workspace/users/changes/resolve-unknown") && method === "POST") {
+      const payload = request.postDataJSON() ?? {};
+      if (payload.typed_acknowledgement !== "ACKNOWLEDGE UNKNOWN") rejectedWrites.push(`UNACKNOWLEDGED ${path}`);
+      if (payload.correlation_id !== USER_SUSPEND_CORRELATION) rejectedWrites.push(`UNEXPECTED_REFERENCE ${path}`);
+      return respond({
+        correlation_id: USER_SUSPEND_CORRELATION,
+        operation: "suspend",
+        target_google_id: directoryUser.id,
+        target_primary_email: directoryUser.primary_email,
+        status: "observed_unattributed",
+        observed_state: "requested_state",
+        previous_status: "unknown",
+        resolved_by_original_actor: true,
+        message: "Google shows the requested account status. WGASuite cannot tell which request caused it."
       });
     }
     if (path.endsWith("/google-workspace/groups/delete/execute") && method === "POST") {

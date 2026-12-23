@@ -74,6 +74,8 @@ class UserStatusChangePreview:
     confirmation_token: str
     expires_at: datetime
     effect: str
+    # Audited at preview, so an interrupted request can still be resolved by correlation ID.
+    correlation_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -254,6 +256,7 @@ class GoogleWorkspaceUserStatusService:
                 else "The administrator-controlled suspension will be removed and access to "
                 "Google Workspace services may be restored."
             ),
+            correlation_id=str(confirmation.id),
         )
 
     def execute_change(
@@ -538,8 +541,9 @@ class GoogleWorkspaceUserStatusService:
     def _confirmation_blocks_new_preview(
         confirmation: GoogleWorkspaceUserStatusConfirmation,
     ) -> bool:
-        # No resolver exists for this family: an aged in-flight row is recoverable by a new
-        # preview, a fresh one blocks (same rule as reissue_confirmation's opt-in).
+        # An aged in-flight row is recoverable by a new preview, a fresh one blocks (same rule as
+        # reissue_confirmation's opt-in). When Google did apply the change, a new preview is
+        # refused as unchanged; GoogleWorkspaceUserChangeResolutionService then closes the row.
         return confirmation_blocks_preview_without_resolver(
             confirmation.status, confirmation.expires_at, confirmation.consumed_at
         )

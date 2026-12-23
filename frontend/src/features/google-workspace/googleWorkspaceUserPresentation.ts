@@ -46,3 +46,13 @@ export function administratorLabel(user: GoogleWorkspaceUser): string {
   if (user.is_super_admin === null || user.is_delegated_admin === null) return "Unknown";
   return "Standard user";
 }
+
+/** Appended where another workflow is refused because of an open confirmation for the same user. */
+export const EARLIER_UNKNOWN_USER_CHANGE_HINT =
+  "If an earlier change to this user has an unknown outcome, resolve it first with “Resolve an earlier unknown user change” below the search field.";
+
+/** Names the reference an administrator needs to resolve an unknown user change later. */
+export function unknownUserChangeReference(correlationId: string | null): string {
+  if (!correlationId) return "";
+  return ` Reference: ${correlationId}. Use it with “Resolve an earlier unknown user change” below the search field if the outcome stays unknown.`;
+}

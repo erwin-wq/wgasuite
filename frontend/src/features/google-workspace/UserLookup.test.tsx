@@ -2,13 +2,23 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ApiError, lookupGoogleWorkspaceUser } from "../../api/client";
+import {
+  ApiError,
+  getGoogleWorkspaceUserById,
+  lookupGoogleWorkspaceUser,
+  resolveUnknownGoogleWorkspaceUserChange
+} from "../../api/client";
 import type { ConnectorConfig, GoogleWorkspaceUser } from "../../types";
 import { UserLookup } from "./UserLookup";
 
 vi.mock("../../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../api/client")>();
-  return { ...actual, lookupGoogleWorkspaceUser: vi.fn() };
+  return {
+    ...actual,
+    getGoogleWorkspaceUserById: vi.fn(),
+    lookupGoogleWorkspaceUser: vi.fn(),
+    resolveUnknownGoogleWorkspaceUserChange: vi.fn()
+  };
 });
 
 vi.mock("./MailboxDelegates", () => ({
@@ -430,5 +440,72 @@ describe("UserLookup", () => {
       expect(screen.queryByRole("heading", { name: "Stale Search Result" })).not.toBeInTheDocument()
     );
     expect(screen.getByRole("heading", { name: "Newest Search Result" })).toBeVisible();
+  });
+
+  const EARLIER_CORRELATION = "11111111-2222-4333-8444-888888888888";
+
+  async function resolveEarlier(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(screen.getByRole("button", { name: "Resolve an earlier unknown user change" }));
+    const submit = screen.getByRole("button", { name: "Check Google and resolve" });
+    await user.type(screen.getByLabelText(/Type “ACKNOWLEDGE UNKNOWN”/), "ACKNOWLEDGE UNKNOWN");
+    await user.type(screen.getByLabelText("Correlation ID"), "not-a-reference");
+    expect(submit).toBeDisabled();
+    await user.clear(screen.getByLabelText("Correlation ID"));
+    await user.type(screen.getByLabelText("Correlation ID"), EARLIER_CORRELATION);
+    await user.click(submit);
+  }
+
+  function resolution(overrides = {}) {
+    return {
+      correlation_id: EARLIER_CORRELATION,
+      operation: "suspend" as const,
+      target_google_id: aliasResult.id,
+      target_primary_email: aliasResult.primary_email,
+      status: "observed_unattributed" as const,
+      observed_state: "requested_state" as const,
+      previous_status: "unknown" as const,
+      resolved_by_original_actor: false,
+      message: "Google shows the requested status.",
+      ...overrides
+    };
+  }
+
+  it("resolves an earlier unknown change without a found user", async () => {
+    vi.mocked(resolveUnknownGoogleWorkspaceUserChange).mockResolvedValue(
+      resolution({ status: "observed_not_visible", observed_state: "user_absent", message: "The user is gone." })
+    );
+    const user = userEvent.setup();
+    renderLookup();
+    await resolveEarlier(user);
+
+    expect(await screen.findByText("The user is gone.")).toBeVisible();
+    expect(resolveUnknownGoogleWorkspaceUserChange).toHaveBeenCalledWith(
+      "organization-1", EARLIER_CORRELATION, expect.any(AbortSignal)
+    );
+    expect(getGoogleWorkspaceUserById).not.toHaveBeenCalled();
+    expect(screen.queryByLabelText("Correlation ID")).not.toBeInTheDocument();
+  });
+
+  it("re-reads the shown user after resolving and keeps the outcome visible", async () => {
+    vi.mocked(lookupGoogleWorkspaceUser).mockResolvedValue(aliasResult);
+    vi.mocked(getGoogleWorkspaceUserById).mockResolvedValue({ ...aliasResult, suspended: true });
+    vi.mocked(resolveUnknownGoogleWorkspaceUserChange).mockResolvedValue(resolution());
+    const user = userEvent.setup();
+    renderLookup();
+    await user.type(screen.getByLabelText("Primary email or user alias"), "person@primary.example{enter}");
+    await screen.findByRole("heading", { name: "Example Person" });
+    await resolveEarlier(user);
+
+    expect(await screen.findByText("Suspended")).toBeVisible();
+    expect(screen.getByText("Google shows the requested status.")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByText("Google shows the requested status.")).not.toBeInTheDocument();
+  });
+
+  it("hides the resolution from operators who cannot change users", () => {
+    renderLookup({ canManageDelegates: false });
+    expect(
+      screen.queryByRole("button", { name: "Resolve an earlier unknown user change" })
+    ).not.toBeInTheDocument();
   });
 });

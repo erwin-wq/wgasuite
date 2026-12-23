@@ -42,9 +42,11 @@ from app.services.google_workspace_mutation_safety import (
     BoundedReconciliationWindow,
     ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
+    conclude_unresolved_confirmation,
     confirmation_blocks_new_preview,
     confirmation_claim_is_active,
     confirmation_is_expired,
+    confirmation_is_unresolved,
     confirmation_token_digest,
     conflicting_user_mutation_exists,
     consume_confirmation,
@@ -86,6 +88,8 @@ class ProfileUpdatePreview:
     confirmation_token: str
     expires_at: datetime
     effect: str
+    # Audited at preview, so an interrupted request can still be resolved by correlation ID.
+    correlation_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -109,6 +113,8 @@ class RenamePreview:
     confirmation_token: str
     expires_at: datetime
     effect: str
+    # Audited at preview, so an interrupted request can still be resolved by correlation ID.
+    correlation_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -202,7 +208,6 @@ class GoogleWorkspaceUserUpdateService:
             changed_fields=sorted(payload),
             state_fingerprint=self._state_fingerprint(raw),
         )
-        del confirmation
         return ProfileUpdatePreview(
             target_google_id=target.id,
             primary_email=target.primary_email,
@@ -213,6 +218,7 @@ class GoogleWorkspaceUserUpdateService:
                 "Only the listed work-profile fields will change. Hidden personal and unrelated "
                 "Google profile entries are preserved from an authoritative server-side read."
             ),
+            correlation_id=str(confirmation.id),
         )
 
     def execute_profile(
@@ -282,7 +288,7 @@ class GoogleWorkspaceUserUpdateService:
         domain = self._validated_domain(actor, organization_id, email)
         self._ensure_address_available(actor, organization_id, target.customer_id, email)
         raw = self._read_raw(actor, organization_id, target.id)
-        _, token, expires_at = self._issue(
+        confirmation, token, expires_at = self._issue(
             actor=actor,
             organization=organization,
             connector=connector,
@@ -308,6 +314,7 @@ class GoogleWorkspaceUserUpdateService:
                 "normally retains the old address as an alias; propagation can take up to 10 "
                 "minutes and external SSO, HR or ITSM integrations may require attention."
             ),
+            correlation_id=str(confirmation.id),
         )
 
     def execute_rename(
@@ -401,7 +408,10 @@ class GoogleWorkspaceUserUpdateService:
                 GoogleWorkspaceUserUpdateConfirmation.operation.in_(USER_UPDATE_OPERATIONS),
             )
         )
-        if confirmation is None or confirmation.status not in {"unknown", "executing"}:
+        # An executing row inside its lease may belong to a live request and is never closed here.
+        if confirmation is None or not confirmation_is_unresolved(
+            confirmation.status, confirmation.consumed_at
+        ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_RECONCILIATION_NOT_AVAILABLE
             )
@@ -414,6 +424,7 @@ class GoogleWorkspaceUserUpdateService:
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_CONFIRMATION_INVALID
             )
+        operation: Operation = confirmation.operation  # type: ignore[assignment]
         attempts = 0
         observed_email: str | None = None
         for attempt in BoundedReconciliationWindow(
@@ -434,12 +445,24 @@ class GoogleWorkspaceUserUpdateService:
             observed_email = self._required_text(raw.get("primaryEmail"))
             matches = (
                 self._profile_matches(raw, supplied)
-                if confirmation.operation == "profile_update"
+                if operation == "profile_update"
                 else observed_email.casefold() == supplied["new_primary_email"]
             )
             if matches:
+                # Compare-and-set on this attempt; without it the user would stay locked for
+                # every other workflow after a successful observation.
+                if not conclude_unresolved_confirmation(
+                    self.db,
+                    GoogleWorkspaceUserUpdateConfirmation,
+                    confirmation.id,
+                    "reconciled",
+                    token_digest=digest,
+                ):
+                    raise GoogleWorkspaceError(
+                        GoogleWorkspaceErrorCode.GOOGLE_USER_UPDATE_RECONCILIATION_NOT_AVAILABLE
+                    )
                 return UserUpdateReconciliationResult(
-                    operation=confirmation.operation,  # type: ignore[arg-type]
+                    operation=operation,
                     status="observed_unattributed",
                     target_google_id=confirmation.target_google_id,
                     observed_primary_email=observed_email,
@@ -451,7 +474,7 @@ class GoogleWorkspaceUserUpdateService:
                     ),
                 )
         return UserUpdateReconciliationResult(
-            operation=confirmation.operation,  # type: ignore[arg-type]
+            operation=operation,
             status="unknown",
             target_google_id=confirmation.target_google_id,
             observed_primary_email=observed_email,
