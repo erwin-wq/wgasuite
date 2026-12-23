@@ -160,7 +160,8 @@
   kan door elke customer admin van de organisatie worden gesloten via de correlation-ID
   (`.../users/changes/resolve-unknown`, getypte bevestiging `ACKNOWLEDGE UNKNOWN`, geaudit,
   tenant-gebonden), ook na het verlopen van de confirmation. Dit is één read-only observatie zonder
-  Google-write of retry. "Niet toegepast" kan pas na de execution lease van 10 minuten, en een
+  Google-write of retry. Een andere conclusie dan "gevraagde toestand zichtbaar" kan pas na de
+  execution lease van 10 minuten, en een
   ontbrekende user telt alleen met customer-scoped `USERS_RETRIEVE` of super-adminbewijs.
 - User-restore (undelete) is een aparte workflow met een eigen reauthenticatie-grant (purpose
   `google_workspace_user_undelete`) en een eigen getypte bevestiging (`RESTORE <adres>`); delete-

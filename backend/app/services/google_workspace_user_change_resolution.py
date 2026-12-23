@@ -14,9 +14,10 @@ What an observation concludes:
 
 * requested state visible -> ``reconciled`` (``observed_unattributed``), at any age: a late write
   could only set the same state again;
-* previous state, another state, or the user no longer exists -> ``failed``
-  (``observed_not_applied``), but only once ``EXECUTION_LEASE`` has passed since the write was
-  submitted. Until then Google may still apply it, so nothing is concluded ("too early");
+* previous state -> ``failed`` (``observed_not_applied``); another state, or the user no longer
+  exists -> ``failed`` (``observed_not_visible``: the change may have been applied earlier and
+  overtaken since, so "not applied" is not claimed). Both only once ``EXECUTION_LEASE`` has
+  passed since the write was submitted; until then Google may still apply it ("too early");
 * profile update whose user record changed since the preview -> ``reconciled``
   (``acknowledged_not_comparable``) after the same age: only a digest of the requested values is
   stored, so WGASuite says that it cannot compare them.
@@ -84,7 +85,10 @@ ObservedState = Literal[
     "requested_state", "previous_state", "other_state", "user_absent", "not_comparable"
 ]
 ResolutionStatus = Literal[
-    "observed_unattributed", "observed_not_applied", "acknowledged_not_comparable"
+    "observed_unattributed",
+    "observed_not_applied",
+    "observed_not_visible",
+    "acknowledged_not_comparable",
 ]
 
 
@@ -200,7 +204,9 @@ class GoogleWorkspaceUserChangeResolutionService:
             self.db,
             model,
             confirmation.id,
-            "failed" if status == "observed_not_applied" else "reconciled",
+            "failed"
+            if status in {"observed_not_applied", "observed_not_visible"}
+            else "reconciled",
             token_digest=attempt_digest,
         ):
             raise GoogleWorkspaceError(
@@ -355,6 +361,12 @@ class GoogleWorkspaceUserChangeResolutionService:
                 f"{shown}. WGASuite does not store the requested values, so it cannot tell "
                 "whether this change was applied. The change is closed; check the profile before "
                 "a new update."
+            )
+        if observation.state in {"other_state", "user_absent"}:
+            return "observed_not_visible", (
+                f"{shown}. The requested state is not visible now; it may have been applied "
+                "earlier. The change is closed; nothing was sent again. Start a new review if it "
+                "is still needed."
             )
         return "observed_not_applied", (
             f"{shown}, which is not the requested state. The uncertain change is recorded as not "

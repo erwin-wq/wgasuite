@@ -283,7 +283,11 @@ export interface GoogleWorkspaceUserChangeResolutionResult {
     | "user_alias_remove";
   target_google_id: string;
   target_primary_email: string;
-  status: "observed_unattributed" | "observed_not_applied" | "acknowledged_not_comparable";
+  status:
+    | "observed_unattributed"
+    | "observed_not_applied"
+    | "observed_not_visible"
+    | "acknowledged_not_comparable";
   observed_state:
     | "requested_state"
     | "previous_state"

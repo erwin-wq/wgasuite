@@ -4451,7 +4451,13 @@ def _preview_user_alias_change(
         object_type="google_workspace_user",
         object_id=result.target_google_id,
         customer_id=organization.customer_id,
-        metadata=mutation_audit_metadata({"alias_operation": operation, "alias": result.alias}),
+        metadata=mutation_audit_metadata(
+            {
+                "alias_operation": operation,
+                "correlation_id": result.correlation_id,
+                "alias": result.alias,
+            }
+        ),
     )
     return UserAliasPreviewRead(**result.__dict__)
 
@@ -5581,7 +5587,10 @@ def preview_google_workspace_user_profile_update(
         object_id=result.target_google_id,
         customer_id=organization.customer_id,
         metadata=mutation_audit_metadata(
-            {"changed_fields": [change.field for change in result.changes]}
+            {
+                "correlation_id": result.correlation_id,
+                "changed_fields": [change.field for change in result.changes],
+            }
         ),
     )
     return GoogleWorkspaceUserProfilePreviewRead(**result.__dict__)
@@ -5691,7 +5700,11 @@ def preview_google_workspace_user_rename(
         object_id=result.target_google_id,
         customer_id=organization.customer_id,
         metadata=mutation_audit_metadata(
-            {"changed_fields": ["primary_email"], "destination_domain": result.destination_domain}
+            {
+                "correlation_id": result.correlation_id,
+                "changed_fields": ["primary_email"],
+                "destination_domain": result.destination_domain,
+            }
         ),
     )
     return GoogleWorkspaceUserRenamePreviewRead(**result.__dict__)

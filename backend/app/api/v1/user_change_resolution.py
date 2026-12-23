@@ -47,6 +47,14 @@ REJECTION_HTTP_STATUS = {
     GoogleWorkspaceErrorCode.TENANT_IDENTITY_UNVERIFIED: status.HTTP_409_CONFLICT,
     GoogleWorkspaceErrorCode.TENANT_LIFECYCLE_BLOCKED: status.HTTP_409_CONFLICT,
 }
+# Only an observed requested state is a success; where the evidence says nothing about whether the
+# change was ever applied, the audited outcome stays "unknown" although the row is closed.
+RESOLUTION_AUDIT_OUTCOME = {
+    "observed_unattributed": "success",
+    "observed_not_applied": "failure",
+    "observed_not_visible": "unknown",
+    "acknowledged_not_comparable": "unknown",
+}
 HTTP_STATUS = {**USER_STATUS_HTTP_STATUS, **REJECTION_HTTP_STATUS}
 
 
@@ -97,7 +105,7 @@ def resolve_google_workspace_user_change_unknown(
         object_type=OBJECT_TYPE,
         object_id=result.target_google_id,
         customer_id=organization.customer_id,
-        outcome="failure" if result.status == "observed_not_applied" else "success",
+        outcome=RESOLUTION_AUDIT_OUTCOME[result.status],
         reason=result.status,
         metadata=mutation_audit_metadata(
             {

@@ -23,7 +23,12 @@ class UserChangeResolutionRead(BaseModel):
     ]
     target_google_id: str
     target_primary_email: str
-    status: Literal["observed_unattributed", "observed_not_applied", "acknowledged_not_comparable"]
+    status: Literal[
+        "observed_unattributed",
+        "observed_not_applied",
+        "observed_not_visible",
+        "acknowledged_not_comparable",
+    ]
     observed_state: Literal[
         "requested_state", "previous_state", "other_state", "user_absent", "not_comparable"
     ]

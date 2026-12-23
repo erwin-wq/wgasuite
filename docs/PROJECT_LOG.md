@@ -14,12 +14,16 @@ data model; WGASuite is the current product name.
   `ACKNOWLEDGE UNKNOWN`), the pattern already used for OU delete, licenses, group changes and user
   security, instead of letting reconcile accept expired tokens: a lost token or an absent original
   actor would still have left the row stuck. It covers status, OU move, profile, rename and user
-  alias rows. "Not applied" conclusions wait for the ten-minute execution lease. No migration.
+  alias rows. Conclusions other than "requested state visible" wait for the ten-minute execution
+  lease, and a state that was overtaken is reported as not visible now, not as not applied. All
+  covered previews audit the correlation ID, so an interrupted request is findable. No migration.
   Rules per observed state are in `docs/MUTATION_SAFETY.md`.
 - Same class, fixed here: profile/rename reconcile now closes the row it verified; group alias
   resolution uses the kernel execution lease instead of its own five minutes, so it can no longer
   close a live request; the user conflict check reads all rows instead of one arbitrary row per
-  table; OU creation reconcile stores the created OU ID within the guarded transition.
+  table; OU creation reconcile stores the created OU ID within the guarded transition. The profile
+  preview route returned HTTP 500 on every valid change (response schema could not read the
+  service result); it now has an endpoint-level test.
 - Consequence: a stale row of the other status operation (for example an old suspend next to a
   new reactivation) now always blocks until it is resolved; before, that depended on row order.
 - UI: the user detail offers the resolution next to an unknown suspension or move, and the lookup

@@ -26,6 +26,7 @@ from app.models import (
     GoogleWorkspaceUserOrgUnitConfirmation,
     GoogleWorkspaceUserStatusConfirmation,
     GoogleWorkspaceUserUpdateConfirmation,
+    User,
 )
 from app.services.google_workspace_mutation_safety import (
     EXECUTION_LEASE,
@@ -44,6 +45,7 @@ from app.services.google_workspace_user_update import (
     GoogleWorkspaceUserUpdateService,
     UserUpdateAmbiguousError,
 )
+from tests import test_google_workspace_user_alias as alias_tests
 from tests import test_google_workspace_user_orgunit as move_tests
 from tests import test_google_workspace_user_status as status_tests
 from tests import test_google_workspace_user_update as update_tests
@@ -377,7 +379,7 @@ def test_late_apply_after_too_early_is_observed_on_the_next_attempt(db_session: 
         ("primary_email_rename", {"primary_email": "third@example.test"}, "third@example.test"),
     ],
 )
-def test_state_changed_outside_wgasuite_closes_as_not_applied_and_names_it(
+def test_state_changed_outside_wgasuite_closes_without_claiming_not_applied(
     db_session: Session, operation: str, changes: dict[str, Any], shown: str
 ) -> None:
     setup = make_setup(db_session)
@@ -389,7 +391,8 @@ def test_state_changed_outside_wgasuite_closes_as_not_applied_and_names_it(
 
     result = setup.resolve(fresh.id)
 
-    assert (result.status, result.observed_state) == ("observed_not_applied", "other_state")
+    assert (result.status, result.observed_state) == ("observed_not_visible", "other_state")
+    assert "not visible now; it may have been applied earlier" in result.message
     assert shown in result.message
     assert status_of(setup, fresh) == "failed"
 
@@ -413,14 +416,16 @@ def test_changed_profile_is_acknowledged_without_claiming_an_outcome(db_session:
 
 
 @pytest.mark.parametrize("operation", sorted(PREVIOUS))
-def test_deleted_user_closes_as_not_applied(db_session: Session, operation: str) -> None:
+def test_deleted_user_closes_without_claiming_not_applied(
+    db_session: Session, operation: str
+) -> None:
     setup = make_setup(db_session)
     row = add_row(setup, operation)
     setup.directory.user = None
 
     result = setup.resolve(row.id)
 
-    assert (result.status, result.observed_state) == ("observed_not_applied", "user_absent")
+    assert (result.status, result.observed_state) == ("observed_not_visible", "user_absent")
     assert status_of(setup, row) == "failed"
 
 
@@ -712,6 +717,91 @@ def test_profile_reconcile_leaves_unobserved_and_live_rows_open(db_session: Sess
     assert row.status == "executing"
 
 
+# --- a request that dies mid-write is findable from its preview audit ------------------------
+
+
+class ProcessDied(BaseException):
+    """Not an Exception: no handler may turn it into a recorded outcome."""
+
+
+@pytest.mark.parametrize(
+    "operation",
+    ["profile_update", "primary_email_rename", "user_alias_add", "user_alias_remove"],
+)
+def test_crashed_request_is_resolvable_with_the_id_from_the_preview_audit(
+    client: TestClient, auth_headers: dict[str, str], db_session: Session, operation: str
+) -> None:
+    free: dict[str, Any] = {"users": []}
+    raw = update_tests.raw_user()
+    execute_arguments: dict[str, Any]
+    if operation.startswith("user_alias"):
+        existing = [ALIAS] if operation == "user_alias_remove" else []
+        reads = [alias_tests.alias_list(*existing)]
+        if operation == "user_alias_add":
+            reads.append(free)
+        real: Any = alias_tests.setup_service(db_session, [*reads, *reads], aliases=existing)
+        path = "aliases/add" if operation == "user_alias_add" else "aliases/remove"
+        action = "alias"
+        change: dict[str, Any] = {"alias": ALIAS}
+        execute = real.service.execute
+        execute_arguments = {"operation": operation, "typed_confirmation": ALIAS, **change}
+        write, factory = "_write", "GoogleWorkspaceUserAliasService"
+    elif operation == "primary_email_rename":
+        real = update_tests.setup_service(db_session, [free, raw, free, raw])
+        path, action = "rename", "rename"
+        change = {"new_primary_email": NEW_EMAIL}
+        execute = real.service.execute_rename
+        execute_arguments = {"typed_confirmation": NEW_EMAIL, **change}
+        write, factory = "_guarded_write", "GoogleWorkspaceUserUpdateService"
+    else:
+        real = update_tests.setup_service(db_session, [raw, raw])
+        path, action = "profile", "profile"
+        change = {"changes": {"given_name": "Changed"}}
+        execute = real.service.execute_profile
+        execute_arguments = change
+        write, factory = "_guarded_write", "GoogleWorkspaceUserUpdateService"
+
+    with patch(f"app.api.v1.router.{factory}.from_settings", return_value=real.service):
+        preview = client.post(
+            f"/api/v1/organizations/{real.organization.id}/google-workspace/users/{path}/preview",
+            json={"target_google_id": "user-1", **change},
+            headers=auth_headers,
+        )
+    assert preview.status_code == 200, preview.text
+    event = db_session.scalars(
+        select(AuditEvent).where(
+            AuditEvent.action.contains(action), AuditEvent.outcome == "success"
+        )
+    ).one()
+    assert event.metadata_json is not None
+    if operation == "profile_update":  # the response carries the reviewed fields
+        assert preview.json()["changes"][0]["proposed"] == "Changed"
+    correlation_id = UUID(event.metadata_json["correlation_id"])
+
+    row = db_session.scalars(select(GoogleWorkspaceUserUpdateConfirmation)).one()
+    with patch.object(real.service, write, side_effect=ProcessDied), pytest.raises(ProcessDied):
+        execute(
+            actor=db_session.get(User, row.actor_user_id),
+            organization_id=real.organization.id,
+            confirmation_token=preview.json()["confirmation_token"],
+            **execute_arguments,
+        )
+    connector = real.organization.connector_configs[0]
+    setup = Setup(db_session, Directory(), FakeAdminRoles(), real.actor, connector)
+    PREVIOUS[operation](setup)
+    assert status_of(setup, row) == "executing"
+    assert setup.refused(correlation_id) == Code.USER_CHANGE_RESOLUTION_IN_PROGRESS
+
+    row.consumed_at = datetime.now(UTC) - EXECUTION_LEASE - timedelta(seconds=1)
+    row.expires_at = datetime.now(UTC) - timedelta(minutes=5)
+    db_session.commit()
+    assert setup.blocks()
+    result = setup.resolve(correlation_id)
+
+    assert (result.operation, result.previous_status) == (operation, "executing")
+    assert not setup.blocks()
+
+
 # --- endpoint -------------------------------------------------------------------------------
 
 FROM_SETTINGS = (
@@ -760,6 +850,41 @@ def test_endpoint_resolves_and_audits_without_identities(
         "final_state": "observed_unattributed",
         "resolved_by_original_actor": True,
     }
+
+
+@pytest.mark.parametrize(
+    ("operation", "status", "outcome"),
+    [
+        ("suspend", "observed_not_applied", "failure"),
+        ("user_orgunit_move", "observed_not_visible", "unknown"),
+        ("profile_update", "acknowledged_not_comparable", "unknown"),
+    ],
+)
+def test_audit_outcome_never_reads_as_an_applied_change_without_evidence(
+    client: TestClient,
+    auth_headers: dict[str, str],
+    db_session: Session,
+    operation: str,
+    status: str,
+    outcome: str,
+) -> None:
+    setup = make_setup(db_session)
+    row = add_row(setup, operation)
+    setup.directory.raw["name"]["givenName"] = "Changed"
+    show(setup, org_unit_path="/Sales")
+    with patch(FROM_SETTINGS, return_value=setup.service()):
+        response = client.post(
+            _url(setup.connector.organization_id),
+            json={"correlation_id": str(row.id), "typed_acknowledgement": TYPED_ACKNOWLEDGEMENT},
+            headers=auth_headers,
+        )
+    assert response.json()["status"] == status
+    event = db_session.scalars(
+        select(AuditEvent).where(
+            AuditEvent.action == "google_workspace.user_change.unknown_resolved"
+        )
+    ).one()
+    assert (event.outcome, event.reason) == (outcome, status)
 
 
 @pytest.mark.parametrize("role", ["customer_user", "customer_viewer"])

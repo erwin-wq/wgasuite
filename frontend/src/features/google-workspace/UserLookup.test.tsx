@@ -472,7 +472,7 @@ describe("UserLookup", () => {
 
   it("resolves an earlier unknown change without a found user", async () => {
     vi.mocked(resolveUnknownGoogleWorkspaceUserChange).mockResolvedValue(
-      resolution({ status: "observed_not_applied", observed_state: "user_absent", message: "The user is gone." })
+      resolution({ status: "observed_not_visible", observed_state: "user_absent", message: "The user is gone." })
     );
     const user = userEvent.setup();
     renderLookup();

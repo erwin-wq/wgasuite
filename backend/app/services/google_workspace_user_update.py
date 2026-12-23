@@ -88,6 +88,8 @@ class ProfileUpdatePreview:
     confirmation_token: str
     expires_at: datetime
     effect: str
+    # Audited at preview, so an interrupted request can still be resolved by correlation ID.
+    correlation_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -111,6 +113,8 @@ class RenamePreview:
     confirmation_token: str
     expires_at: datetime
     effect: str
+    # Audited at preview, so an interrupted request can still be resolved by correlation ID.
+    correlation_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -204,7 +208,6 @@ class GoogleWorkspaceUserUpdateService:
             changed_fields=sorted(payload),
             state_fingerprint=self._state_fingerprint(raw),
         )
-        del confirmation
         return ProfileUpdatePreview(
             target_google_id=target.id,
             primary_email=target.primary_email,
@@ -215,6 +218,7 @@ class GoogleWorkspaceUserUpdateService:
                 "Only the listed work-profile fields will change. Hidden personal and unrelated "
                 "Google profile entries are preserved from an authoritative server-side read."
             ),
+            correlation_id=str(confirmation.id),
         )
 
     def execute_profile(
@@ -284,7 +288,7 @@ class GoogleWorkspaceUserUpdateService:
         domain = self._validated_domain(actor, organization_id, email)
         self._ensure_address_available(actor, organization_id, target.customer_id, email)
         raw = self._read_raw(actor, organization_id, target.id)
-        _, token, expires_at = self._issue(
+        confirmation, token, expires_at = self._issue(
             actor=actor,
             organization=organization,
             connector=connector,
@@ -310,6 +314,7 @@ class GoogleWorkspaceUserUpdateService:
                 "normally retains the old address as an alias; propagation can take up to 10 "
                 "minutes and external SSO, HR or ITSM integrations may require attention."
             ),
+            correlation_id=str(confirmation.id),
         )
 
     def execute_rename(

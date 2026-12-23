@@ -109,8 +109,8 @@ workflow of that user, while reconcile needs the unexpired token of the original
 preview is refused when Google already applied the change ("already suspended", "unchanged").
 
 - Any customer administrator of the organization may call it, also after expiry and without the
-  token. The ID comes from the unknown-outcome message, or from the audit log (status and move
-  audit it at preview, so it is also available when the request itself was interrupted).
+  token. The ID comes from the unknown-outcome message, or from the audit log (every
+  covered preview audits it, so it is also available when the request itself was interrupted).
 - It performs read-only Google calls only and never sends or resends the change. The result says
   what Google shows, never that WGASuite caused it.
 - A row that is `executing` inside `EXECUTION_LEASE` is refused before any Google read.
@@ -119,11 +119,15 @@ preview is refused when Google already applied the change ("already suspended", 
 | --- | --- | --- | --- |
 | the requested state | `reconciled` | `observed_unattributed` | any time; a late write can only set the same state |
 | the previous state | `failed` | `observed_not_applied` | once `EXECUTION_LEASE` has passed since consumption |
-| another state (moved or renamed elsewhere) | `failed` | `observed_not_applied`, naming the observed value | same |
-| no such user | `failed` | `observed_not_applied` | same, and only with the evidence below |
+| another state (moved or renamed elsewhere) | `failed` | `observed_not_visible`, naming the observed value: not visible now, may have been applied earlier | same |
+| no such user | `failed` | `observed_not_visible` | same, and only with the evidence below |
 | a changed profile | `reconciled` | `acknowledged_not_comparable` | same; only a digest of the requested values is stored, so no outcome is claimed |
 
-Before the lease has passed, the "not applied" conclusions return
+The audit event has outcome `success` only for `observed_unattributed` and `failure` for
+`observed_not_applied`; `observed_not_visible` and `acknowledged_not_comparable` are audited as
+`unknown`, because the evidence does not say whether the change was ever applied.
+
+Before the lease has passed, every conclusion except the requested state returns
 `user_change_resolution_too_early` and the row stays, because Google may still apply the write.
 
 A missing user is believed only when the delegated administrator belongs to the same verified
@@ -135,7 +139,14 @@ the same connector is allowed. Eligibility rules (administrator, archived, guest
 to the observation, otherwise a user promoted in the meantime would stay locked.
 
 A row resolved as `reconciled` keeps the normal claim until its five-minute confirmation window
-ends; `failed` releases it at once. Delete, restore and password rows keep their
+ends; `failed` releases it at once.
+
+Known limit: a requested state may be concluded before the lease ends, so the user can be free for
+other workflows while the original request could in theory still reach Google. If another change
+is made in that gap, such a late write would set the requested state again. This is accepted: the
+request is sent once without retries, and the alternative is a longer lock after a visible result.
+
+Delete, restore and password rows keep their
 platform-administrator endpoint (`users/unresolved-changes/resolve`). Standard-user creation rows
 are not covered: they deliberately claim the address, so closing one is an address-claim decision.
 
