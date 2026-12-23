@@ -8366,3 +8366,156 @@ h4 {
   font-size: var(--font-size-xs);
   overflow-wrap: anywhere;
 }
+
+/* Offboarding assistant */
+.offboarding,
+.offboarding-steps,
+.offboarding-card {
+  display: grid;
+  gap: var(--density-section-gap);
+  min-width: 0;
+}
+
+.offboarding-card {
+  gap: var(--space-3);
+}
+
+/* Direct children only: the embedded panels keep their own styling. */
+.offboarding-card > h2,
+.offboarding-card > p,
+.offboarding-user__identity h2,
+.offboarding-step__heading h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.offboarding-card > h2,
+.offboarding-user__identity h2 {
+  font-size: var(--font-size-lg);
+}
+
+.offboarding-step__heading h3 {
+  font-size: var(--font-size-md);
+}
+
+.offboarding-card.offboarding-user {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.offboarding-user > svg {
+  color: var(--color-text-secondary);
+  flex: 0 0 auto;
+}
+
+.offboarding-user__identity {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+
+.offboarding-user__identity span {
+  color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.offboarding-user__actions,
+.offboarding-actions,
+.offboarding-step__heading {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.offboarding-step__heading {
+  justify-content: space-between;
+}
+
+.offboarding-steps,
+.offboarding-overview,
+.offboarding-overview ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.offboarding-overview > li {
+  align-items: center;
+  border-top: 1px solid var(--color-border-subtle);
+  display: grid;
+  gap: var(--space-1) var(--space-3);
+  grid-template-columns: minmax(10rem, 1fr) 7rem minmax(0, 2fr);
+  padding: var(--space-3) 0;
+}
+
+.offboarding-overview > li > .ui-badge {
+  justify-self: start;
+}
+
+.offboarding-overview span {
+  overflow-wrap: anywhere;
+}
+
+.offboarding-overview details {
+  grid-column: 3;
+  min-width: 0;
+}
+
+.offboarding-overview summary {
+  color: var(--color-text-link);
+  cursor: pointer;
+  font-size: var(--font-size-sm);
+}
+
+.offboarding-overview details li {
+  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: space-between;
+  padding: var(--space-1) 0;
+}
+
+.offboarding-overview small,
+.offboarding-step__detail,
+.offboarding-step__note {
+  color: var(--color-text-secondary);
+}
+
+.offboarding-step__note,
+.offboarding-not-covered {
+  font-size: var(--font-size-sm);
+}
+
+.offboarding-not-covered {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-5);
+}
+
+.offboarding-panel {
+  border-top: 1px solid var(--color-border-subtle);
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+  padding-top: var(--space-4);
+}
+
+/* A collapsed panel stays mounted, so an unresolved change keeps its confirmation. */
+.offboarding-panel[hidden] {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  .offboarding-overview > li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .offboarding-overview > li > span:not(.ui-badge),
+  .offboarding-overview details {
+    grid-column: 1 / -1;
+  }
+}
