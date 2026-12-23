@@ -24,14 +24,16 @@ import type {
   GoogleWorkspaceUserLicenseAssignment
 } from "../../types";
 import { LICENSING_SCOPE_MESSAGE } from "./licensingPresentation";
+import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
 
 export const LICENSE_RESOLVE_ACKNOWLEDGEMENT = "ACKNOWLEDGE UNKNOWN";
 
-interface UserLicenseChangesProps {
+interface UserLicenseChangesProps extends Pick<OffboardingPanelProps, "removeOnly"> {
   organizationId: string;
   user: GoogleWorkspaceUser;
   assignments: GoogleWorkspaceUserLicenseAssignment[];
   canMutate: boolean;
+  /** Called once per confirmed change, never for one that turned out not to be applied. */
   onChanged: (message: string) => void;
 }
 
@@ -122,7 +124,8 @@ export function UserLicenseChanges({
   user,
   assignments,
   canMutate,
-  onChanged
+  onChanged,
+  removeOnly = false
 }: UserLicenseChangesProps) {
   const [catalogue, setCatalogue] = useState<GoogleWorkspaceLicenseWritableProduct[] | null>(null);
   const [catalogueError, setCatalogueError] = useState<string | null>(null);
@@ -378,12 +381,12 @@ export function UserLicenseChanges({
         nextController.signal
       );
       if (generation.current !== current) return;
-      if (result.status === "unknown") {
-        setUnknown({ correlationId: unknown.correlationId, result });
-      } else {
+      if (result.status === "observed_applied_unattributed") {
         setSelection(null);
         reset();
         onChanged(result.message);
+      } else {
+        setUnknown({ correlationId: unknown.correlationId, result });
       }
     } catch (requestError) {
       if (!nextController.signal.aborted && generation.current === current) {
@@ -409,17 +412,19 @@ export function UserLicenseChanges({
 
   return (
     <div className="user-license-changes">
-      <div className="user-license-changes__actions">
-        <Button
-          ref={trigger}
-          variant="secondary"
-          size="sm"
-          onClick={() => open("license_assign", null)}
-          disabled={catalogue === null || assignableProducts.length === 0}
-        >
-          <KeyRound aria-hidden="true" /> Assign license
-        </Button>
-      </div>
+      {removeOnly ? null : (
+        <div className="user-license-changes__actions">
+          <Button
+            ref={trigger}
+            variant="secondary"
+            size="sm"
+            onClick={() => open("license_assign", null)}
+            disabled={catalogue === null || assignableProducts.length === 0}
+          >
+            <KeyRound aria-hidden="true" /> Assign license
+          </Button>
+        </div>
+      )}
       {catalogueError ? <Alert variant="warning">{catalogueError}</Alert> : null}
       {assignments.length > 0 ? (
         <ul className="user-license-changes__list" aria-label="License changes">
@@ -429,15 +434,17 @@ export function UserLicenseChanges({
             return (
               <li key={`${assignment.product_id}:${assignment.sku_id}`}>
                 <span>{assignment.sku_name}</span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  disabled={blocked}
-                  onClick={() => open("license_reassign", assignment)}
-                  aria-label={`Change ${assignment.sku_name}`}
-                >
-                  Change
-                </Button>
+                {removeOnly ? null : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    disabled={blocked}
+                    onClick={() => open("license_reassign", assignment)}
+                    aria-label={`Change ${assignment.sku_name}`}
+                  >
+                    Change
+                  </Button>
+                )}
                 <Button
                   variant="danger"
                   size="sm"

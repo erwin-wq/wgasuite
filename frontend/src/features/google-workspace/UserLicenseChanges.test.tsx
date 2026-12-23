@@ -7,6 +7,7 @@ import {
   ApiError,
   executeGoogleWorkspaceLicenseChange,
   getGoogleWorkspaceLicenseChangeCatalogue,
+  listGoogleWorkspaceUserLicenses,
   previewGoogleWorkspaceLicenseChange,
   reauthenticateGoogleWorkspaceLicenseChange,
   reconcileGoogleWorkspaceLicenseChange,
@@ -18,6 +19,7 @@ import type {
   GoogleWorkspaceUserLicenseAssignment
 } from "../../types";
 import { LICENSE_RESOLVE_ACKNOWLEDGEMENT, UserLicenseChanges } from "./UserLicenseChanges";
+import { UserLicenses } from "./UserLicenses";
 
 vi.mock("../../api/client", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../api/client")>();
@@ -25,6 +27,7 @@ vi.mock("../../api/client", async (importOriginal) => {
     ...actual,
     executeGoogleWorkspaceLicenseChange: vi.fn(),
     getGoogleWorkspaceLicenseChangeCatalogue: vi.fn(),
+    listGoogleWorkspaceUserLicenses: vi.fn(),
     previewGoogleWorkspaceLicenseChange: vi.fn(),
     reauthenticateGoogleWorkspaceLicenseChange: vi.fn(),
     reconcileGoogleWorkspaceLicenseChange: vi.fn(),
@@ -340,5 +343,165 @@ describe("UserLicenseChanges", () => {
       expect.any(AbortSignal)
     );
     expect(executeGoogleWorkspaceLicenseChange).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("UserLicenses in the offboarding assistant", () => {
+  const typed = `REMOVE LICENSE ${target.primary_email}`;
+  const inventory = {
+    user: { id: target.id, primary_email: target.primary_email, display_name: null },
+    assignments: [starter],
+    unavailable_product_ids: [],
+    incomplete: false,
+    unchecked_sku_count: 0,
+    checked_product_count: 1,
+    google_request_count: 1,
+    read_only: true
+  } as Awaited<ReturnType<typeof listGoogleWorkspaceUserLicenses>>;
+  const ambiguous = new ApiError("Timed out.", 504, "google_timeout", {
+    correlationId: "11111111-2222-3333-4444-555555555555",
+    reconciliationAvailable: true
+  });
+
+  function observed(
+    status: "observed_applied_unattributed" | "observed_not_applied" | "unknown",
+    message: string
+  ) {
+    return {
+      operation: "license_remove" as const,
+      product_id: starter.product_id,
+      sku_id: starter.sku_id,
+      new_sku_id: null,
+      status,
+      target_google_id: target.id,
+      attempts: 1,
+      correlation_id: "11111111-2222-3333-4444-555555555555",
+      previous_status: "unknown" as const,
+      resolved_by_original_actor: true,
+      message
+    };
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(getGoogleWorkspaceLicenseChangeCatalogue).mockResolvedValue(catalogue);
+    vi.mocked(listGoogleWorkspaceUserLicenses).mockResolvedValue(inventory);
+    vi.mocked(reauthenticateGoogleWorkspaceLicenseChange).mockResolvedValue({
+      reauthentication_token: "reauthentication-token-kept-in-memory-123456",
+      expires_at: "2099-12-12T12:05:00Z"
+    });
+    vi.mocked(previewGoogleWorkspaceLicenseChange).mockResolvedValue(
+      preview({
+        operation: "license_remove",
+        product_id: starter.product_id,
+        sku_id: starter.sku_id,
+        typed_confirmation: typed
+      })
+    );
+  });
+
+  async function removeStarter() {
+    const user = userEvent.setup();
+    const onChanged = vi.fn();
+    const element = (organizationUser = target) => (
+      <UserLicenses
+        organizationId="organization-1"
+        user={organizationUser}
+        canMutate
+        removeOnly
+        onChanged={onChanged}
+      />
+    );
+    const view = render(element());
+    await user.click(screen.getByRole("button", { name: "Load licenses" }));
+    const remove = await screen.findByRole("button", { name: `Remove ${starter.sku_name}` });
+    await waitFor(() => expect(remove).toBeEnabled());
+    expect(screen.queryByRole("button", { name: /Assign license/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Change / })).not.toBeInTheDocument();
+    await user.click(remove);
+    await user.click(screen.getByRole("checkbox", { name: /access, data and billing impact/ }));
+    await user.type(screen.getByLabelText("Your WGASuite password"), "local-password-marker");
+    await user.click(screen.getByRole("button", { name: "Reauthenticate and review" }));
+    await user.type(await screen.findByLabelText(`Type “${typed}” to confirm`), typed);
+    expect(onChanged).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Remove license once" }));
+    return { user, onChanged, rerender: (next: GoogleWorkspaceUser) => view.rerender(element(next)) };
+  }
+
+  async function resolveUnknown(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(
+      await screen.findByLabelText(`Type “${LICENSE_RESOLVE_ACKNOWLEDGEMENT}” to confirm`),
+      LICENSE_RESOLVE_ACKNOWLEDGEMENT
+    );
+    await user.click(screen.getByRole("button", { name: "Check Google and resolve" }));
+  }
+
+  it("reports a removal once and keeps the message when the reload fails", async () => {
+    vi.mocked(executeGoogleWorkspaceLicenseChange).mockImplementation(async () => {
+      vi.mocked(listGoogleWorkspaceUserLicenses).mockRejectedValue(new Error("offline"));
+      return { message: "Removal accepted." } as Awaited<
+        ReturnType<typeof executeGoogleWorkspaceLicenseChange>
+      >;
+    });
+    const { onChanged, rerender } = await removeStarter();
+
+    expect(await screen.findByRole("heading", { name: "Licenses unavailable" })).toBeVisible();
+    expect(screen.getByText("Removal accepted.")).toBeVisible();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    rerender({ ...target });
+    expect(screen.getByText("Removal accepted.")).toBeVisible();
+    rerender({ ...target, id: "another-user" });
+    expect(screen.queryByText("Removal accepted.")).not.toBeInTheDocument();
+  });
+
+  it("reports a removal once when the reconciliation proves it", async () => {
+    vi.mocked(executeGoogleWorkspaceLicenseChange).mockRejectedValue(ambiguous);
+    vi.mocked(reconcileGoogleWorkspaceLicenseChange).mockResolvedValue(
+      observed("observed_applied_unattributed", "Now removed.")
+    );
+    const { onChanged } = await removeStarter();
+    expect(await screen.findByText("Now removed.")).toBeVisible();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an unknown outcome through an equal user and reports it once when resolved", async () => {
+    vi.mocked(executeGoogleWorkspaceLicenseChange).mockRejectedValue(ambiguous);
+    vi.mocked(reconcileGoogleWorkspaceLicenseChange).mockResolvedValue(observed("unknown", "Not observed."));
+    const { user, onChanged, rerender } = await removeStarter();
+    expect(await screen.findByText("Outcome remains unknown")).toBeVisible();
+    rerender({ ...target });
+    expect(screen.getByText("Outcome remains unknown")).toBeVisible();
+    expect(onChanged).not.toHaveBeenCalled();
+
+    vi.mocked(resolveGoogleWorkspaceLicenseChangeUnknown).mockResolvedValue(
+      observed("observed_applied_unattributed", "Resolved as removed.")
+    );
+    await resolveUnknown(user);
+    expect(await screen.findByText("Resolved as removed.")).toBeVisible();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not present a removal resolved as not applied as a change", async () => {
+    vi.mocked(executeGoogleWorkspaceLicenseChange).mockRejectedValue(ambiguous);
+    vi.mocked(reconcileGoogleWorkspaceLicenseChange).mockResolvedValue(observed("unknown", "Not observed."));
+    vi.mocked(resolveGoogleWorkspaceLicenseChangeUnknown).mockResolvedValue(
+      observed("observed_not_applied", "The license is still assigned.")
+    );
+    const { user, onChanged } = await removeStarter();
+    await resolveUnknown(user);
+
+    expect(await screen.findByText("License change was not applied")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Close without retrying" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("does not report a refused removal", async () => {
+    vi.mocked(executeGoogleWorkspaceLicenseChange).mockRejectedValue(
+      new ApiError("changed", 409, "license_change_state_changed")
+    );
+    const { onChanged } = await removeStarter();
+    expect(await screen.findByText(/review the change again/)).toBeVisible();
+    expect(onChanged).not.toHaveBeenCalled();
   });
 });
