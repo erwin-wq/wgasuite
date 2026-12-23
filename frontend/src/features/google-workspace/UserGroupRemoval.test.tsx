@@ -457,4 +457,15 @@ describe("UserGroupRemoval", () => {
     expect(await removeSales()).toBeDisabled();
     expect(screen.getByText(/Only customer administrators/)).toBeVisible();
   });
+
+  it("reads the current address after a removal that was running during a rename", async () => {
+    const execution = deferred<GroupMembershipMutationResult>();
+    api.executeGroupMembershipChange.mockReturnValue(execution.promise);
+    const { interaction, update } = setup();
+    await confirmSales(interaction);
+    update({ user: { ...target, primary_email: "renamed@primary.example" } });
+    await act(async () => execution.resolve(removed));
+    expect(await screen.findByText(removed.message)).toBeVisible();
+    expect(api.listGoogleWorkspaceUserGroupMemberships.mock.lastCall?.[1]).toBe("renamed@primary.example");
+  });
 });
