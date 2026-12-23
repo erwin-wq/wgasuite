@@ -8,6 +8,7 @@ const routes = [
   { path: "/directory/users", title: "User directory", marker: ".user-directory" },
   { path: "/directory/users/lookup", title: "Exact user lookup", marker: ".user-lookup" },
   { path: "/directory/users/deleted", title: "Deleted users", marker: ".deleted-user-inventory" },
+  { path: "/directory/users/offboarding", title: "Offboard a user", marker: ".user-lookup" },
   { path: "/directory/groups", title: "Groups", marker: ".group-management" },
   { path: "/directory/domains", title: "Domains", marker: ".domains-inventory" },
   { path: "/directory/admin-roles", title: "Admin roles & assignments", marker: ".admin-roles-inventory" },
