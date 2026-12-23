@@ -5,6 +5,28 @@ decisions. It is intentionally a curated history rather than a transcript of ind
 sessions. DREAD references describe the risk-assessment methodology and compatibility-sensitive
 data model; WGASuite is the current product name.
 
+## 2026-12-23 — Stuck user changes can be closed by a read-only observation
+
+- Closes the 2026-12-22 follow-up. A suspend, reactivation or user OU move that timed out while
+  Google applied it could not be reconciled after five minutes nor previewed again, and its row
+  blocked every other write workflow of that user.
+- Decision: a customer-admin resolver by correlation ID (`users/changes/resolve-unknown`, typed
+  `ACKNOWLEDGE UNKNOWN`), the pattern already used for OU delete, licenses, group changes and user
+  security, instead of letting reconcile accept expired tokens: a lost token or an absent original
+  actor would still have left the row stuck. It covers status, OU move, profile, rename and user
+  alias rows. "Not applied" conclusions wait for the ten-minute execution lease. No migration.
+  Rules per observed state are in `docs/MUTATION_SAFETY.md`.
+- Same class, fixed here: profile/rename reconcile now closes the row it verified; group alias
+  resolution uses the kernel execution lease instead of its own five minutes, so it can no longer
+  close a live request; the user conflict check reads all rows instead of one arbitrary row per
+  table; OU creation reconcile stores the created OU ID within the guarded transition.
+- Consequence: a stale row of the other status operation (for example an old suspend next to a
+  new reactivation) now always blocks until it is resolved; before, that depended on row order.
+- UI: the user detail offers the resolution next to an unknown suspension or move, and the lookup
+  page has "Resolve an earlier unknown user change", which also works when the user is gone.
+- Left open: unresolved standard-user creation rows (closing one is an address-claim decision).
+- Mock-tested only (backend, PostgreSQL race, vitest, Playwright/axe); no live Google call.
+
 ## 2026-12-22 — First live reads of DIR-001.4 and the DIR-003.7 emptiness check
 
 - The owner added the `admin.directory.user.security` and

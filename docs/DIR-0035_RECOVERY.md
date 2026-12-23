@@ -61,6 +61,9 @@
   with the privileges above (or verify the super-administrator assignment), then preview again.
 - Unknown outcome: use the existing reconcile endpoint with the same confirmation token; it reads
   only (`orgunits.list`/`orgunits.get`/`users.get`) and never retries the write.
+- Unknown user OU move after the confirmation expired or without its token (added 2026-12-23): any
+  customer administrator uses `POST .../users/changes/resolve-unknown` with the correlation ID; see
+  `docs/MUTATION_SAFETY.md`.
 - Downgrade: `alembic downgrade 0031_user_delete_undelete` is blocked while any OU confirmation row
   carries a binding (`Downgrade blocked: retain bound Organizational Unit write confirmations …`).
   Export or archive those rows deliberately first; do not delete evidence to force a downgrade.
