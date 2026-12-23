@@ -113,9 +113,12 @@ non-empty OU remains the second line of defence and maps to `google_orgunit_dele
 - Rollback: revert the three commits; the migration downgrade refuses while evidence rows exist
   (archive or delete them deliberately first).
 
-## Live acceptance (not performed)
+## Live acceptance (read-only check done, delete not performed)
 
-Mock-tested only. Before marking the capability verified:
+On 2026-12-22 the emptiness check ran live on the empty synthetic OU `/WGASuite-Create-QA`: all four
+checks completed and reported zero, so the delegated scopes work and Google accepts the request with
+the `id:<id>` device filter. It does not prove that the filter finds devices; step 2 is still open.
+No delete was previewed or executed. Before marking the capability verified:
 
 1. delegate `https://www.googleapis.com/auth/admin.directory.device.chromeos.readonly` to the
    service account;

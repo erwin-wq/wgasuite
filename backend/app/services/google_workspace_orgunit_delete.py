@@ -925,13 +925,14 @@ class GoogleWorkspaceOrgUnitDeleteService:
 
     @staticmethod
     def _count_check(
-        key: CheckKey, count: int, noun: str, *, complete: bool = True
+        key: CheckKey, count: int, noun: str, *, complete: bool = True, suffix: str = ""
     ) -> EmptinessCheck:
         if count == 0 and complete:
-            return EmptinessCheck(key, "empty", 0, True, None, f"No {noun}s.")
+            return EmptinessCheck(key, "empty", 0, True, None, f"No {noun}s{suffix}.")
         bound = "" if complete else "at least "
         plural = noun if count == 1 and complete else f"{noun}s"
-        return EmptinessCheck(key, "not_empty", count, complete, None, f"{bound}{count} {plural}.")
+        detail = f"{bound}{count} {plural}{suffix}."
+        return EmptinessCheck(key, "not_empty", count, complete, None, detail)
 
     @staticmethod
     def _unverifiable(key: CheckKey, reason: str) -> EmptinessCheck:
@@ -1003,7 +1004,10 @@ class GoogleWorkspaceOrgUnitDeleteService:
             and normalize_orgunit_id(assignment.org_unit_id) == wanted
         )
         return self._count_check(
-            "admin_role_assignments", count, "admin role assignment scoped to this OU"
+            "admin_role_assignments",
+            count,
+            "admin role assignment",
+            suffix=" scoped to this OU",
         )
 
     def _device_check(

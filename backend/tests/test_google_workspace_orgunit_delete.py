@@ -410,6 +410,8 @@ def test_check_proves_all_four_checks_empty_with_read_only_calls(db_session: Ses
         "admin_role_assignments": "empty",
     }
     assert all(item.count == 0 and item.count_complete for item in result.checks)
+    details = {item.key: item.detail for item in result.checks}
+    assert details["admin_role_assignments"] == ("No admin role assignments scoped to this OU.")
     assert result.typed_confirmation == TYPED
     assert setup.occupancy.calls[0]["path"] == "/QA-Delete"
     assert setup.occupancy.calls[0]["customer_id"] == CUSTOMER
