@@ -297,3 +297,134 @@ describe("UserSecurity guarded writes", () => {
     expect(reconcileGoogleWorkspaceUserSecurityWrite).not.toHaveBeenCalled();
   });
 });
+
+describe("UserSecurity in the offboarding assistant", () => {
+  type Observation = Awaited<ReturnType<typeof reconcileGoogleWorkspaceUserSecurityWrite>>;
+  const ambiguous = new ApiError("timeout", 504, "google_timeout", {
+    correlationId: "corr-fictional-1",
+    reconciliationAvailable: true
+  });
+
+  function observed(status: Observation["status"], message: string): Observation {
+    return {
+      operation: "oauth_app_revoke",
+      status,
+      user_id: selectedUser.id,
+      item_key: CLIENT_ID,
+      attempts: 1,
+      correlation_id: "corr-fictional-1",
+      previous_status: "unknown",
+      resolved_by_original_actor: true,
+      message
+    };
+  }
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(getGoogleWorkspaceUserSecurity).mockResolvedValue(overview());
+    vi.mocked(reauthenticateGoogleWorkspaceUserSecurityWrite).mockResolvedValue({
+      reauthentication_token: "reauthentication-token-fictional-0123456789",
+      expires_at: new Date(Date.now() + 5 * 60_000).toISOString()
+    });
+    vi.mocked(previewGoogleWorkspaceUserSecurityWrite).mockResolvedValue(revokePreview());
+  });
+
+  async function revoke() {
+    const user = userEvent.setup();
+    const onChanged = vi.fn();
+    const element = (next = selectedUser) => (
+      <UserSecurity organizationId="organization-1" user={next} sections="apps" onChanged={onChanged} />
+    );
+    const view = render(element());
+    await user.click(screen.getByRole("button", { name: "Load connected apps" }));
+    await screen.findByRole("table", { name: "Connected apps" });
+    const dialog = await openRevokeAndPreview(user);
+    await user.type(within(dialog).getByLabelText(`Type “${TYPED_REVOKE}” to confirm`), TYPED_REVOKE);
+    expect(onChanged).not.toHaveBeenCalled();
+    await user.click(within(dialog).getByRole("button", { name: "Revoke access once" }));
+    return { user, onChanged, rerender: (next: GoogleWorkspaceUser) => view.rerender(element(next)) };
+  }
+
+  async function resolveUnknown(user: ReturnType<typeof userEvent.setup>) {
+    await user.type(
+      await screen.findByLabelText(`Type “${USER_SECURITY_RESOLVE_ACKNOWLEDGEMENT}” to confirm`),
+      USER_SECURITY_RESOLVE_ACKNOWLEDGEMENT
+    );
+    await user.click(screen.getByRole("button", { name: "Check Google and resolve" }));
+  }
+
+  it("shows only the chosen section, with separate names when both are on one page", async () => {
+    const user = userEvent.setup();
+    render(
+      <>
+        <UserSecurity organizationId="organization-1" user={selectedUser} sections="apps" />
+        <UserSecurity organizationId="organization-1" user={selectedUser} sections="app_passwords" />
+      </>
+    );
+    const apps = screen.getByRole("region", { name: "Connected apps" });
+    const passwords = screen.getByRole("region", { name: "App passwords" });
+
+    await user.click(within(apps).getByRole("button", { name: "Load connected apps" }));
+    expect(await within(apps).findByText("Fictional Calendar Sync")).toBeVisible();
+    expect(within(apps).queryByText("Fictional mail client")).not.toBeInTheDocument();
+    await user.click(within(passwords).getByRole("button", { name: "Load app passwords" }));
+    expect(await within(passwords).findByText("Fictional mail client")).toBeVisible();
+    expect(within(passwords).queryByText("Fictional Calendar Sync")).not.toBeInTheDocument();
+    expect(screen.queryByText(/2SV/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/backup codes available/)).not.toBeInTheDocument();
+  });
+
+  it("reports an accepted revocation once and keeps its message for an equal user", async () => {
+    vi.mocked(executeGoogleWorkspaceUserSecurityWrite).mockResolvedValue({
+      operation: "oauth_app_revoke",
+      user_id: selectedUser.id,
+      item_key: CLIENT_ID,
+      outcome: "revoked",
+      message: "Revocation accepted."
+    });
+    const { onChanged, rerender } = await revoke();
+    expect(await screen.findByText("Revocation accepted.")).toBeVisible();
+    rerender({ ...selectedUser });
+    expect(screen.getByText("Revocation accepted.")).toBeVisible();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("reports a revocation once when the reconciliation proves it", async () => {
+    vi.mocked(executeGoogleWorkspaceUserSecurityWrite).mockRejectedValue(ambiguous);
+    vi.mocked(reconcileGoogleWorkspaceUserSecurityWrite).mockResolvedValue(
+      observed("observed_absent_unattributed", "Now absent.")
+    );
+    const { onChanged } = await revoke();
+    expect(await screen.findByText("Now absent.")).toBeVisible();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an unknown outcome for an equal user and reports it once when resolved", async () => {
+    vi.mocked(executeGoogleWorkspaceUserSecurityWrite).mockRejectedValue(ambiguous);
+    vi.mocked(reconcileGoogleWorkspaceUserSecurityWrite).mockResolvedValue(observed("unknown", "Not observed."));
+    vi.mocked(resolveGoogleWorkspaceUserSecurityWriteUnknown).mockResolvedValue(
+      observed("observed_absent_unattributed", "Resolved as absent.")
+    );
+    const { user, onChanged, rerender } = await revoke();
+    expect(await screen.findByText("Outcome remains unknown")).toBeVisible();
+    rerender({ ...selectedUser });
+    expect(screen.getByText("Outcome remains unknown")).toBeVisible();
+    expect(onChanged).not.toHaveBeenCalled();
+    await resolveUnknown(user);
+    expect(await screen.findByText("Resolved as absent.")).toBeVisible();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ["a refusal", new ApiError("changed", 409, "user_security_write_state_changed"), /refresh and try again/],
+    ["an item that is still present", ambiguous, /is still present/]
+  ])("does not report %s", async (_label, failure, expected) => {
+    vi.mocked(executeGoogleWorkspaceUserSecurityWrite).mockRejectedValue(failure);
+    vi.mocked(reconcileGoogleWorkspaceUserSecurityWrite).mockResolvedValue(
+      observed("observed_present", "Google still returns it.")
+    );
+    const { onChanged } = await revoke();
+    expect(await screen.findByText(expected)).toBeVisible();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+});
