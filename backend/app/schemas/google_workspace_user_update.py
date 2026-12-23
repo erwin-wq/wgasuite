@@ -78,6 +78,8 @@ class GoogleWorkspaceUserProfilePreviewRequest(BaseModel):
 
 
 class GoogleWorkspaceUserFieldChangeRead(BaseModel):
+    # The service returns dataclasses; without this the preview response fails validation (500).
+    model_config = ConfigDict(from_attributes=True)
     field: str
     current: str | list[str] | None
     proposed: str | list[str] | None
