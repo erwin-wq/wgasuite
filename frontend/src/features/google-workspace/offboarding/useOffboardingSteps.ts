@@ -73,13 +73,22 @@ export function useOffboardingSteps(organizationId: string) {
     controllers.current = {};
   }, []);
 
-  useEffect(() => abortAll, [abortAll]);
+  /** Panels report their reset while the page unmounts; that must not start new reads. */
+  const isActive = useRef(false);
+
+  useEffect(() => {
+    isActive.current = true;
+    return () => {
+      isActive.current = false;
+      abortAll();
+    };
+  }, [abortAll]);
 
   /** Resolves with the fresh user, or null when that read failed, was replaced or was not asked. */
   const runReads = useCallback(
     async (reads: readonly ReadId[]): Promise<GoogleWorkspaceUser | null> => {
       const target = latestUser.current;
-      if (!target) return null;
+      if (!target || !isActive.current) return null;
 
       async function run(read: ReadId, user: GoogleWorkspaceUser): Promise<GoogleWorkspaceUser | null> {
         controllers.current[read]?.abort();

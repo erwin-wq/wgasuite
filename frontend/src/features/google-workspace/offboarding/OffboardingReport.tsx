@@ -5,12 +5,11 @@ import { flushSync } from "react-dom";
 import { Button } from "../../../components/ui/Button";
 import {
   OFFBOARDING_NOT_COVERED,
-  OFFBOARDING_STEP_IDS,
   OFFBOARDING_STEP_TITLES,
   type OffboardingReportProps,
-  type OffboardingStepState,
   type OffboardingStepStatus
 } from "./offboardingContract";
+import { summarizeOffboarding } from "./offboardingSummary";
 
 const STATUS_WORDS: Record<OffboardingStepStatus, string> = {
   loading: "Still being read",
@@ -33,11 +32,6 @@ const TIME_FORMAT = new Intl.DateTimeFormat("en-GB", {
 function formatTime(value: string | null): string | null {
   const date = value ? new Date(value) : null;
   return date && !Number.isNaN(date.getTime()) ? TIME_FORMAT.format(date) : null;
-}
-
-/** A finished step without the time of its read has no proof, so it is reported as unknown. */
-function provenStatus(step: OffboardingStepState): OffboardingStepStatus {
-  return step.status === "done" && !formatTime(step.readAt) ? "unknown" : step.status;
 }
 
 function countSteps(count: number): string {
@@ -67,24 +61,18 @@ export function OffboardingReport({ organizationName, user, steps, skipped }: Of
     };
   }, []);
 
-  const rows = OFFBOARDING_STEP_IDS.map((id) => {
-    const status = provenStatus(steps[id]);
-    return { id, step: steps[id], status, isSkipped: status !== "done" && skipped.includes(id) };
-  });
-  const loading = rows.filter((row) => row.status === "loading");
-  const skippedCount = rows.filter((row) => row.isSkipped).length;
-  const unfinishedCount = rows.filter((row) => row.status !== "done" && !row.isSkipped).length;
+  const { views, loading, skipped: skippedIds, leftCount } = summarizeOffboarding(steps, skipped);
 
   let headline: string;
   if (loading.length > 0) {
     headline = `Not complete: ${countSteps(loading.length)} still being read`;
-  } else if (unfinishedCount > 0) {
-    const skippedPart = skippedCount > 0 ? `, ${skippedCount} skipped` : "";
-    headline = `Not complete: ${countSteps(unfinishedCount)} of ${rows.length} not done${skippedPart}`;
-  } else if (skippedCount > 0) {
-    headline = `Complete with ${skippedCount} skipped`;
+  } else if (leftCount > 0) {
+    const skippedPart = skippedIds.length > 0 ? `, ${skippedIds.length} skipped` : "";
+    headline = `Not complete: ${countSteps(leftCount)} of ${views.length} not done${skippedPart}`;
+  } else if (skippedIds.length > 0) {
+    headline = `Complete with ${skippedIds.length} skipped`;
   } else {
-    headline = `Complete: all ${rows.length} steps are done`;
+    headline = `Complete: all ${views.length} steps are done`;
   }
 
   return (
@@ -101,7 +89,7 @@ export function OffboardingReport({ organizationName, user, steps, skipped }: Of
         {loading.length > 0 ? (
           <p id={reasonId} role="status">
             Printing is available when every step has been read. Still being read:{" "}
-            {loading.map((row) => OFFBOARDING_STEP_TITLES[row.id]).join(", ")}.
+            {loading.map((id) => OFFBOARDING_STEP_TITLES[id]).join(", ")}.
           </p>
         ) : null}
       </div>
@@ -128,7 +116,7 @@ export function OffboardingReport({ organizationName, user, steps, skipped }: Of
         </header>
 
         <ol className="offboarding-report__steps">
-          {rows.map(({ id, step, status, isSkipped }) => (
+          {views.map(({ id, state: step, status, isSkipped }) => (
             <li key={id} aria-label={OFFBOARDING_STEP_TITLES[id]}>
               <div className="offboarding-report__step-head">
                 <h3>{OFFBOARDING_STEP_TITLES[id]}</h3>

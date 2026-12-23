@@ -17,8 +17,9 @@ import {
   resolveUnknownGoogleWorkspaceUserChange
 } from "../../../api/client";
 import type { GoogleWorkspaceUser } from "../../../types";
+import { useUnresolvedReport } from "../useUnresolvedReport";
 import { OffboardingAssistant } from "./OffboardingAssistant";
-import { OFFBOARDING_PROGRESS_KEY } from "./offboardingContract";
+import { OFFBOARDING_PROGRESS_KEY, type OffboardingPanelProps, type OffboardingReportProps } from "./offboardingContract";
 import { testConnector, testGroups, testLicenses, testSecurity, testUser } from "./offboardingFixtures";
 
 vi.mock("../../../api/client", async (importOriginal) => ({
@@ -39,13 +40,26 @@ const panels = vi.hoisted(() => ({ unmounted: [] as string[] }));
 
 /** A panel with local state, like the real ones: losing that state means losing a confirmation. */
 function stubPanel(name: string) {
-  return function StubPanel({ onChanged }: { onChanged?: () => void }) {
+  return function StubPanel({
+    onChanged,
+    onUnresolvedChange
+  }: Pick<OffboardingPanelProps, "onChanged" | "onUnresolvedChange">) {
     const [started, setStarted] = useState(false);
+    useUnresolvedReport(started, onUnresolvedChange);
     useEffect(() => () => void panels.unmounted.push(name), []);
     return (
       <div data-testid={name}>
         <button type="button" onClick={() => setStarted(true)}>Start {name}</button>
-        <button type="button" onClick={onChanged}>Confirm {name}</button>
+        <button
+          type="button"
+          onClick={() => {
+            setStarted(false);
+            onChanged?.();
+          }}
+        >
+          Confirm {name}
+        </button>
+        <button type="button" onClick={() => setStarted(false)}>Give up {name}</button>
         {started ? <span>Unknown {name}</span> : null}
       </div>
     );
@@ -65,8 +79,8 @@ vi.mock("../UserOrgUnitMove", () => ({
   )
 }));
 vi.mock("./OffboardingReport", () => ({
-  OffboardingReport: ({ skipped }: { skipped: readonly string[] }) => (
-    <div data-testid="report">{skipped.join()}</div>
+  OffboardingReport: ({ skipped, steps }: OffboardingReportProps) => (
+    <div data-testid="report" data-delegates={steps.delegates.status}>{skipped.join()}</div>
   )
 }));
 
@@ -177,7 +191,8 @@ describe("OffboardingAssistant", () => {
     renderPage();
     await screen.findByRole("heading", { name: "Example Person" });
     expect(lookupGoogleWorkspaceUser).not.toHaveBeenCalled();
-    expect(stepCard(/Group memberships/).getByText("Skipped")).toBeVisible();
+    // A read that proves the step done wins over the restored skip.
+    expect(await stepCard(/Group memberships/).findByText("Done")).toBeVisible();
     await waitFor(() => expect(listGoogleWorkspaceUserLicenses).toHaveBeenCalledTimes(1));
   });
 
@@ -261,6 +276,75 @@ describe("OffboardingAssistant", () => {
     await waitFor(() => expect(listGmailDelegates).toHaveBeenCalledTimes(reads + 1));
   });
 
+  it("shows an unresolved change as unknown, whatever the read says, until it is given up", async () => {
+    renderPage();
+    const events = await openUser();
+    const card = stepCard(/Mailbox delegates/);
+    await card.findByText("Done");
+    await events.click(card.getByRole("button", { name: "Show actions for Mailbox delegates" }));
+    await events.click(card.getByRole("button", { name: "Start delegates" }));
+    expect(card.getByText("Unknown")).toBeVisible();
+    expect(card.getByText("A change in this step has no confirmed outcome yet.")).toBeVisible();
+    expect(screen.getByTestId("report")).toHaveAttribute("data-delegates", "unknown");
+
+    const reads = vi.mocked(listGmailDelegates).mock.calls.length;
+    await events.click(card.getByRole("button", { name: "Read Mailbox delegates again" }));
+    await waitFor(() => expect(listGmailDelegates).toHaveBeenCalledTimes(reads + 1));
+    expect(await card.findByText("Unknown")).toBeVisible();
+
+    await events.click(screen.getByRole("button", { name: "Choose another user" }));
+    expect(screen.getByText(/unknown outcome in: Mailbox delegates\./)).toBeVisible();
+    expect(screen.queryByText("Your skipped steps are forgotten.")).not.toBeInTheDocument();
+    await events.click(screen.getByRole("button", { name: "Stay" }));
+
+    await events.click(card.getByRole("button", { name: "Give up delegates" }));
+    expect(await card.findByText("Done")).toBeVisible();
+    expect(listGmailDelegates).toHaveBeenCalledTimes(reads + 2);
+  });
+
+  it("keeps the two security steps apart", async () => {
+    renderPage();
+    const events = await openUser();
+    const apps = stepCard(/Connected apps/);
+    await apps.findByText("Done");
+    await events.click(apps.getByRole("button", { name: "Show actions for Connected apps" }));
+    await events.click(apps.getByRole("button", { name: "Start security" }));
+    expect(apps.getByText("Unknown")).toBeVisible();
+    expect(stepCard(/App passwords/).getByText("Done")).toBeVisible();
+  });
+
+  it("lets a proven step win over its skip, and the skip return when it is open again", async () => {
+    vi.mocked(listGoogleWorkspaceUserGroupMemberships).mockResolvedValue(testGroups(["g@example.test"]));
+    renderPage();
+    const events = await openUser();
+    const card = stepCard(/Group memberships/);
+    await card.findByText("To do");
+    await events.click(card.getByRole("button", { name: /Skip this step/ }));
+    expect(card.getByText("Skipped")).toBeVisible();
+
+    vi.mocked(listGoogleWorkspaceUserGroupMemberships).mockResolvedValue(testGroups());
+    await events.click(card.getByRole("button", { name: "Read Group memberships again" }));
+    expect(await card.findByText("Done")).toBeVisible();
+    expect(card.queryByRole("button", { name: /Undo skip/ })).not.toBeInTheDocument();
+
+    vi.mocked(listGoogleWorkspaceUserGroupMemberships).mockResolvedValue(testGroups(["g@example.test"]));
+    await events.click(card.getByRole("button", { name: "Read Group memberships again" }));
+    expect(await card.findByRole("button", { name: /Undo skip/ })).toBeEnabled();
+    expect(card.getByText("Skipped")).toBeVisible();
+  });
+
+  it("starts no reads when it unmounts with an unresolved change", async () => {
+    const { unmount } = renderPage();
+    const events = await openUser();
+    const card = stepCard(/Mailbox delegates/);
+    await card.findByText("Done");
+    await events.click(card.getByRole("button", { name: "Show actions for Mailbox delegates" }));
+    await events.click(card.getByRole("button", { name: "Start delegates" }));
+    const reads = vi.mocked(getGoogleWorkspaceUserById).mock.calls.length;
+    unmount();
+    expect(getGoogleWorkspaceUserById).toHaveBeenCalledTimes(reads);
+  });
+
   it("warns about remaining delegates without blocking the suspension", async () => {
     vi.mocked(listGmailDelegates).mockResolvedValue({
       owner_primary_email: testUser.primary_email,
@@ -309,8 +393,10 @@ describe("OffboardingAssistant", () => {
     const { events, card } = await suspendWithUnknownOutcome();
     vi.mocked(getGoogleWorkspaceUserById).mockResolvedValue(suspended);
     await events.click(screen.getByRole("button", { name: "Read everything again" }));
-    expect(await card.findByText("Done")).toBeVisible();
-    expect(card.getByText("This panel shows an older state")).toBeVisible();
+    expect(await stepCard(/Mailbox delegates/).findByText("Blocked")).toBeVisible();
+    expect(await card.findByText("Unknown")).toBeVisible();
+    expect(card.queryByText("Done")).not.toBeInTheDocument();
+    expect(card.getByRole("button", { name: "Suspend user" })).toBeDisabled();
 
     vi.mocked(reconcileGoogleWorkspaceUserStatusChange).mockResolvedValue({
       status: "verified",
@@ -324,7 +410,7 @@ describe("OffboardingAssistant", () => {
       expect.anything()
     );
     expect(await card.findByText(/Google confirmed the change to the account access/)).toBeVisible();
-    await waitFor(() => expect(card.queryByText("This panel shows an older state")).not.toBeInTheDocument());
+    expect(await card.findByText("Done")).toBeVisible();
     expect(await card.findByRole("button", { name: "Reactivate user" })).toBeVisible();
     expect(await stepCard(/Mailbox delegates/).findByText("Blocked")).toBeVisible();
   });
@@ -381,8 +467,8 @@ describe("OffboardingAssistant", () => {
 
     const undo = stepCard(/Organizational unit/);
     await events.click(undo.getByRole("button", { name: /Undo skip/ }));
-    expect(card.getByText("Unknown license")).not.toBeVisible();
-    expect(card.getByText(/A change that you already started is kept/)).toBeVisible();
+    expect(card.getByText("Unknown license")).toBeVisible();
+    expect(card.getByTestId("license").closest("[inert]")).toBeNull();
     await events.click(undo.getByRole("button", { name: "Keep the current unit" }));
     expect(card.getByText("Unknown license")).toBeVisible();
     expect(panels.unmounted).toEqual([]);
@@ -390,6 +476,17 @@ describe("OffboardingAssistant", () => {
     vi.mocked(listGoogleWorkspaceUserLicenses).mockResolvedValue(testLicenses());
     await events.click(card.getByRole("button", { name: "Confirm license" }));
     expect(await screen.findByText("Finished with 2 skipped steps")).toBeVisible();
+
+    // A full read keeps the panel in view but locked, and withdraws the message, also for a skipped step.
+    const slow = deferred<GoogleWorkspaceUser>();
+    vi.mocked(getGoogleWorkspaceUserById).mockReturnValue(slow.promise);
+    await events.click(screen.getByRole("button", { name: "Read everything again" }));
+    expect(screen.queryByText("Finished with 2 skipped steps")).not.toBeInTheDocument();
+    expect(card.getByTestId("license")).toBeVisible();
+    expect(card.getByTestId("license").closest("[inert]")).not.toBeNull();
+    await act(async () => slow.resolve(suspended));
+    expect(await screen.findByText("Finished with 2 skipped steps")).toBeVisible();
+    expect(card.getByTestId("license").closest("[inert]")).toBeNull();
     expect(screen.queryByText("All steps are done")).not.toBeInTheDocument();
   });
 

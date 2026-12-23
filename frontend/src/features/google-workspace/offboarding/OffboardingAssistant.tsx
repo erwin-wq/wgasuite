@@ -47,6 +47,7 @@ import {
 import { isProtectedAdministrator } from "./offboardingReads";
 import { OffboardingReport } from "./OffboardingReport";
 import { OffboardingStatusBadge } from "./OffboardingStatusBadge";
+import { summarizeOffboarding, withUnresolvedChanges } from "./offboardingSummary";
 import { useOffboardingSteps } from "./useOffboardingSteps";
 
 interface OffboardingAssistantProps {
@@ -77,19 +78,6 @@ const STEP_NOTES: Record<OffboardingStepId, string> = {
     "The check covers only the license products reviewed by WGASuite. Licenses of administrators and archived users cannot be removed here."
 };
 
-/**
- * The user fields on which a panel resets itself. The page keeps the value the panel started with
- * until its change is finished; otherwise a re-read could throw away an unresolved change.
- */
-const PANEL_RESET_FIELD: Partial<
-  Record<OffboardingStepId, "primary_email" | "suspended" | "org_unit_path">
-> = {
-  delegates: "primary_email",
-  suspend: "suspended",
-  groups: "primary_email",
-  org_unit: "org_unit_path"
-};
-
 function isMissingUser(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 404 || error.code === "google_user_not_found");
 }
@@ -106,7 +94,7 @@ function Assistant({
   canManage,
   onOpenGroup
 }: OffboardingAssistantProps) {
-  const { user, steps, start, stop, refreshAll, refreshStep, refreshAfterChange } =
+  const { user, steps: readSteps, start, stop, refreshAll, refreshStep, refreshAfterChange } =
     useOffboardingSteps(organizationId);
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -115,10 +103,12 @@ function Assistant({
   const [confirmSwitch, setConfirmSwitch] = useState(false);
   const [skipped, setSkipped] = useState<readonly OffboardingStepId[]>([]);
   const [expanded, setExpanded] = useState<readonly OffboardingStepId[]>([]);
-  /** Opened panels stay mounted until another user is chosen; the value is the user they started with. */
-  const [panelUsers, setPanelUsers] = useState<
-    Partial<Record<OffboardingStepId, GoogleWorkspaceUser>>
-  >({});
+  /** Opened panels stay mounted until another user is chosen. */
+  const [mounted, setMounted] = useState<readonly OffboardingStepId[]>([]);
+  /** Steps with a running or unresolved change, with the user as it was when that change began. */
+  const [pending, setPending] = useState<Partial<Record<OffboardingStepId, GoogleWorkspaceUser>>>({});
+  /** Steps that were read again for a confirmed change in the update that is being rendered. */
+  const rereadSteps = useRef(new Set<OffboardingStepId>());
   const [outcomes, setOutcomes] = useState<Partial<Record<OffboardingStepId, string>>>({});
   const pickController = useRef<AbortController | null>(null);
   const hasUser = useRef(false);
@@ -134,7 +124,8 @@ function Assistant({
       writeOffboardingProgress(organizationId, nextUser.id, nextSkipped);
       setSkipped(nextSkipped);
       setExpanded([]);
-      setPanelUsers({});
+      setMounted([]);
+      setPending({});
       setOutcomes({});
       setConfirmSwitch(false);
       setQuery("");
@@ -195,6 +186,9 @@ function Assistant({
 
   useEffect(() => () => pickController.current?.abort(), []);
 
+  // The panels report first, because the effects of children run before those of their parent.
+  useEffect(() => rereadSteps.current.clear());
+
   useEffect(() => {
     if (user && focusUser.current) {
       focusUser.current = false;
@@ -230,7 +224,8 @@ function Assistant({
     stop();
     setSkipped([]);
     setExpanded([]);
-    setPanelUsers({});
+    setMounted([]);
+    setPending({});
     setOutcomes({});
     setConfirmSwitch(false);
     setNotice(message);
@@ -300,12 +295,13 @@ function Assistant({
 
   // The panels below only exist while a user is open, so these handlers can rely on this user.
   const currentUser = user;
-  const isHandled = (id: OffboardingStepId) => skipped.includes(id) || steps[id].status === "done";
-  const licenseReady = OFFBOARDING_STEP_IDS.every((id) => id === "license" || isHandled(id));
-  const isReading = OFFBOARDING_STEP_IDS.some((id) => steps[id].status === "loading");
-  const openSteps = OFFBOARDING_STEP_IDS.filter((id) => !isHandled(id));
-  const doneCount = OFFBOARDING_STEP_IDS.length - openSteps.length - skipped.length;
-  const progressText = `${doneCount} of ${OFFBOARDING_STEP_IDS.length} steps done, ${skipped.length} skipped, ${openSteps.length} left.`;
+  const steps = withUnresolvedChanges(readSteps, (id) => pending[id] !== undefined);
+  const summary = summarizeOffboarding(steps, skipped);
+  const licenseReady = summary.views.every((view) => view.id === "license" || view.isHandled);
+  const progressText = `${summary.doneCount} of ${summary.views.length} steps done, ${summary.skipped.length} skipped, ${summary.leftCount} left.`;
+  const pendingTitles = OFFBOARDING_STEP_IDS.filter((id) => pending[id]).map(
+    (id) => OFFBOARDING_STEP_TITLES[id]
+  );
 
   function toggleSkip(id: OffboardingStepId) {
     const next = skipped.includes(id) ? skipped.filter((other) => other !== id) : [...skipped, id];
@@ -314,37 +310,39 @@ function Assistant({
   }
 
   function togglePanel(id: OffboardingStepId) {
-    setPanelUsers((current) => (current[id] ? current : { ...current, [id]: currentUser }));
+    setMounted((current) => (current.includes(id) ? current : [...current, id]));
     setExpanded((current) =>
       current.includes(id) ? current.filter((other) => other !== id) : [...current, id]
     );
   }
 
-  function isPanelBehind(id: OffboardingStepId): boolean {
-    const field = PANEL_RESET_FIELD[id];
-    const started = panelUsers[id];
-    return Boolean(field && started && started[field] !== currentUser[field]);
+  /**
+   * These two panels reset themselves when the status or the unit changes. While their own change
+   * is unresolved they keep the user it began with, so a read cannot throw away the confirmation.
+   */
+  function panelUser(id: OffboardingStepId): GoogleWorkspaceUser {
+    return (id === "suspend" || id === "org_unit" ? pending[id] : null) ?? currentUser;
   }
 
-  function panelUser(id: OffboardingStepId): GoogleWorkspaceUser {
-    const started = panelUsers[id];
-    if (!started || !isPanelBehind(id)) return currentUser;
-    if (id === "suspend") {
-      return {
-        ...currentUser,
-        suspended: started.suspended,
-        suspension_reason: started.suspension_reason
-      };
-    }
-    if (id === "org_unit") return { ...currentUser, org_unit_path: started.org_unit_path };
-    return { ...currentUser, primary_email: started.primary_email };
+  function readAfterChange(id: OffboardingStepId): Promise<unknown> {
+    rereadSteps.current.add(id);
+    return refreshAfterChange(id);
+  }
+
+  function handleUnresolvedChange(id: OffboardingStepId, unresolved: boolean) {
+    setPending((current) => {
+      if (unresolved) return { [id]: currentUser, ...current };
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+    if (!unresolved && !rereadSteps.current.has(id)) void refreshAfterChange(id);
   }
 
   /** For the two panels that leave showing the outcome to their parent. */
   async function finishUserChange(id: "suspend" | "org_unit", message: string) {
     setOutcomes((current) => ({ ...current, [id]: message }));
-    const freshUser = await refreshAfterChange(id);
-    if (freshUser) setPanelUsers((current) => ({ ...current, [id]: freshUser }));
+    await readAfterChange(id);
   }
 
   async function handleChangeResolved(
@@ -360,7 +358,8 @@ function Assistant({
 
   function renderPanel(id: OffboardingStepId): ReactNode {
     const shared = { organizationId, user: panelUser(id), canMutate: true };
-    const onChanged = () => void refreshAfterChange(id);
+    const onChanged = () => void readAfterChange(id);
+    const onUnresolvedChange = (unresolved: boolean) => handleUnresolvedChange(id, unresolved);
     switch (id) {
       case "delegates":
         return (
@@ -370,6 +369,7 @@ function Assistant({
             canMutate
             removeOnly
             onChanged={onChanged}
+            onUnresolvedChange={onUnresolvedChange}
           />
         );
       case "suspend":
@@ -379,6 +379,7 @@ function Assistant({
             connectorConfig={connectorConfig}
             onRefresh={() => finishUserChange(id, "Google confirmed the change to the account access.")}
             onChangeResolved={(resolution) => handleChangeResolved(id, resolution)}
+            onUnresolvedChange={onUnresolvedChange}
           />
         );
       case "apps":
@@ -389,10 +390,17 @@ function Assistant({
             user={shared.user}
             sections={id}
             onChanged={onChanged}
+            onUnresolvedChange={onUnresolvedChange}
           />
         );
       case "groups":
-        return <UserGroupRemoval {...shared} onChanged={onChanged} />;
+        return (
+          <UserGroupRemoval
+            {...shared}
+            onChanged={onChanged}
+            onUnresolvedChange={onUnresolvedChange}
+          />
+        );
       case "org_unit":
         return (
           <UserOrgUnitMove
@@ -400,10 +408,18 @@ function Assistant({
             connectorConfig={connectorConfig}
             onRefresh={() => finishUserChange(id, "Google confirmed the move.")}
             onChangeResolved={(resolution) => handleChangeResolved(id, resolution)}
+            onUnresolvedChange={onUnresolvedChange}
           />
         );
       case "license":
-        return <UserLicenses {...shared} removeOnly onChanged={onChanged} />;
+        return (
+          <UserLicenses
+            {...shared}
+            removeOnly
+            onChanged={onChanged}
+            onUnresolvedChange={onUnresolvedChange}
+          />
+        );
     }
   }
 
@@ -429,7 +445,6 @@ function Assistant({
           {licenseReady ? null : (
             <Alert variant="info" role="note">
               The license actions become available when all other steps are done or skipped.
-              {panelUsers.license ? " A change that you already started is kept." : ""}
             </Alert>
           )}
         </>
@@ -441,7 +456,7 @@ function Assistant({
   return (
     <div className="offboarding">
       <p className="sr-only" aria-live="polite" aria-atomic="true">
-        {isReading ? "Reading the current state from Google." : progressText}
+        {summary.loading.length > 0 ? "Reading the current state from Google." : progressText}
       </p>
 
       <Card className="offboarding-card offboarding-user" aria-labelledby="offboarding-user-heading">
@@ -471,12 +486,13 @@ function Assistant({
       {confirmSwitch ? (
         <Alert variant="warning" title="Leave this user?">
           <p>
-            Your skipped steps are forgotten. If a change below is still running or has an unknown
-            outcome, finish or resolve it first.
+            {pendingTitles.length > 0
+              ? `A change is still running or has an unknown outcome in: ${pendingTitles.join(", ")}. Finish or resolve it first; after leaving you can no longer do that here.`
+              : "Your skipped steps are forgotten."}
           </p>
           <div className="offboarding-actions">
             <Button variant="danger" size="sm" onClick={() => leaveUser(null)}>
-              Leave this user
+              {pendingTitles.length > 0 ? "Leave anyway" : "Leave this user"}
             </Button>
             <Button variant="secondary" size="sm" onClick={() => setConfirmSwitch(false)}>
               Stay
@@ -503,10 +519,10 @@ function Assistant({
         <h2 id="offboarding-overview-heading">What is still attached</h2>
         <p>{progressText}</p>
         <ul className="offboarding-overview">
-          {OFFBOARDING_STEP_IDS.map((id) => (
+          {summary.views.map(({ id, status, isSkipped }) => (
             <li key={id}>
               <strong>{OFFBOARDING_STEP_TITLES[id]}</strong>
-              <OffboardingStatusBadge status={steps[id].status} skipped={skipped.includes(id)} />
+              <OffboardingStatusBadge status={status} skipped={isSkipped} />
               <span>{steps[id].summary}</span>
               {steps[id].items.length > 0 ? (
                 <details>
@@ -542,13 +558,14 @@ function Assistant({
       </Card>
 
       <ol className="offboarding-steps" aria-label="Offboarding steps">
-        {OFFBOARDING_STEP_IDS.map((id, index) => {
+        {summary.views.map(({ id, state, status, isSkipped }, index) => {
           const title = OFFBOARDING_STEP_TITLES[id];
-          const state = steps[id];
-          const isSkipped = skipped.includes(id);
-          const isLoading = state.status === "loading";
+          const isLoading = status === "loading";
           const isLocked = id === "license" && !licenseReady;
-          const isOpen = expanded.includes(id) && !isLocked;
+          const isMounted = mounted.includes(id);
+          const isOpen = expanded.includes(id);
+          // Visible but not usable for a new change; an unresolved change can always be finished.
+          const isInert = isLocked && !pending[id];
           const panelId = `offboarding-panel-${id}`;
           return (
             <li key={id}>
@@ -562,7 +579,7 @@ function Assistant({
                   <h3 id={`offboarding-step-${id}`}>
                     {index + 1}. {title}
                   </h3>
-                  <OffboardingStatusBadge status={state.status} skipped={isSkipped} />
+                  <OffboardingStatusBadge status={status} skipped={isSkipped} />
                 </div>
                 <p>{state.summary}</p>
                 {state.detail ? <p className="offboarding-step__detail">{state.detail}</p> : null}
@@ -577,9 +594,9 @@ function Assistant({
                   <Button
                     size="sm"
                     aria-expanded={isOpen}
-                    aria-controls={panelUsers[id] ? panelId : undefined}
+                    aria-controls={isMounted ? panelId : undefined}
                     aria-label={`${isOpen ? "Hide" : "Show"} actions for ${title}`}
-                    disabled={isLocked}
+                    disabled={isLocked && !isMounted}
                     onClick={() => togglePanel(id)}
                   >
                     {isOpen ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
@@ -594,7 +611,7 @@ function Assistant({
                   >
                     <RefreshCw aria-hidden="true" /> Read again
                   </Button>
-                  {isSkipped || state.status !== "done" ? (
+                  {status !== "done" ? (
                     <Button
                       variant="ghost"
                       size="sm"
@@ -611,24 +628,13 @@ function Assistant({
                     </Button>
                   ) : null}
                 </div>
-                {panelUsers[id] ? (
-                  <div id={panelId} className="offboarding-panel" hidden={!isOpen}>
-                    {isPanelBehind(id) ? (
-                      <Alert variant="warning" title="This panel shows an older state">
-                        <p>
-                          Google now shows something else than when you opened this panel. The panel
-                          was left alone so that a change with an unknown outcome is not lost. Finish
-                          or resolve that change first, then update the panel.
-                        </p>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          onClick={() => setPanelUsers((current) => ({ ...current, [id]: user }))}
-                        >
-                          Update this panel
-                        </Button>
-                      </Alert>
-                    ) : null}
+                {isMounted ? (
+                  <div
+                    id={panelId}
+                    className="offboarding-panel"
+                    hidden={!isOpen}
+                    {...(isInert ? { inert: "" } : {})}
+                  >
                     {id === "delegates" && state.status === "blocked" ? (
                       <Alert variant="info" role="note">
                         A list shown below was read earlier and may no longer be correct.
@@ -643,19 +649,17 @@ function Assistant({
         })}
       </ol>
 
-      {openSteps.length === 0 ? (
+      {summary.isFinished ? (
         <Alert
-          variant={skipped.length > 0 ? "warning" : "success"}
+          variant={summary.skipped.length > 0 ? "warning" : "success"}
           title={
-            skipped.length > 0
-              ? `Finished with ${skipped.length} skipped ${skipped.length === 1 ? "step" : "steps"}`
+            summary.skipped.length > 0
+              ? `Finished with ${summary.skipped.length} skipped ${summary.skipped.length === 1 ? "step" : "steps"}`
               : "All steps are done"
           }
         >
-          {skipped.length > 0
-            ? `${doneCount} of ${OFFBOARDING_STEP_IDS.length} steps are done. Skipped: ${OFFBOARDING_STEP_IDS.filter(
-                (id) => skipped.includes(id)
-              )
+          {summary.skipped.length > 0
+            ? `${summary.doneCount} of ${summary.views.length} steps are done. Skipped: ${summary.skipped
                 .map((id) => OFFBOARDING_STEP_TITLES[id])
                 .join(", ")}.`
             : "A new read from Google confirmed every step."}

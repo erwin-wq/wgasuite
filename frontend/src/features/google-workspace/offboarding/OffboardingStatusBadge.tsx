@@ -15,7 +15,7 @@ const STATUS: Record<
   skipped: { label: "Skipped", variant: "info", Icon: SkipForward }
 };
 
-/** Skipped always wins over the read result, so a skipped step is never shown as done. */
+/** `skipped` must come from the summary, where a step that is proven done is no longer skipped. */
 export function OffboardingStatusBadge({
   status,
   skipped
