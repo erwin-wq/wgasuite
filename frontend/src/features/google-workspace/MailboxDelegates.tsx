@@ -18,8 +18,9 @@ import type {
   GmailDelegateChangePreview,
   GoogleWorkspaceUser
 } from "../../types";
+import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
 
-interface MailboxDelegatesProps {
+interface MailboxDelegatesProps extends OffboardingPanelProps {
   organizationId: string;
   owner: GoogleWorkspaceUser;
   canMutate: boolean;
@@ -102,7 +103,9 @@ function verificationLabel(delegate: GmailDelegate): string {
 export function MailboxDelegates({
   organizationId,
   owner,
-  canMutate
+  canMutate,
+  onChanged,
+  removeOnly = false
 }: MailboxDelegatesProps) {
   const [delegates, setDelegates] = useState<GmailDelegate[]>([]);
   const [delegateEmail, setDelegateEmail] = useState("");
@@ -166,7 +169,11 @@ export function MailboxDelegates({
     reconciliationInFlight.current = false;
     mutationInFlight.current = false;
     void loadDelegates();
-    return () => readController.current?.abort();
+    return () => {
+      // A change that finishes after this point belongs to a previous mailbox.
+      requestSequence.current += 1;
+      readController.current?.abort();
+    };
   }, [loadDelegates]);
 
   async function previewChange(
@@ -238,6 +245,7 @@ export function MailboxDelegates({
         setActionFeedback({ type: "success", message: result.message });
         setIsReconciling(false);
         reconciliationInFlight.current = false;
+        onChanged?.();
         await loadDelegates(true);
         return;
       }
@@ -281,6 +289,7 @@ export function MailboxDelegates({
       setDelegateEmail("");
       setActionFeedback({ type: "success", message: result.message });
       setIsMutating(false);
+      onChanged?.();
       await loadDelegates(true);
     } catch (error) {
       if (requestSequence.current !== sequence) return;
@@ -299,8 +308,9 @@ export function MailboxDelegates({
     }
   }
 
-  const writeLocked =
-    isPreviewing || isMutating || isReconciling || ambiguousChange !== null;
+  // A list read aborts and supersedes a running request, so it has to wait for the change.
+  const readLocked = isPreviewing || isMutating || isReconciling;
+  const writeLocked = readLocked || ambiguousChange !== null;
   const columns: DataTableColumn<GmailDelegate>[] = [
     {
       id: "delegate",
@@ -356,7 +366,7 @@ export function MailboxDelegates({
           loading={isLoading}
           loadingLabel="Refreshing delegates"
           onClick={() => void loadDelegates()}
-          disabled={isPreviewing || isMutating || isReconciling}
+          disabled={readLocked}
         >
           <RefreshCw aria-hidden="true" /> Refresh
         </Button>
@@ -370,44 +380,46 @@ export function MailboxDelegates({
         loading={isLoading}
         error={listError}
         errorTitle="Delegates could not be loaded"
-        onRetry={() => void loadDelegates()}
+        onRetry={readLocked ? undefined : () => void loadDelegates()}
         emptyTitle="No delegates"
         emptyDescription="This mailbox has no delegated users."
         minWidth="38rem"
         className="delegate-data-table"
       />
 
-      <section className="delegate-add-panel" aria-labelledby="delegate-add-heading">
-        <div className="delegate-add-heading">
-          <h4 id="delegate-add-heading">Grant mailbox access</h4>
-          <p>Add an eligible internal user. You will review the exact change before it is submitted.</p>
-        </div>
-        <form className="delegate-add-form" onSubmit={handleAddSubmit} noValidate>
-          <Input
-            id="delegate-email"
-            label="Delegate primary email or alias"
-            hint="Enter one complete internal address. Partial names, wildcards, and bulk changes are not supported."
-            type="email"
-            autoComplete="off"
-            value={delegateEmail}
-            onChange={(event) => setDelegateEmail(event.target.value)}
-            placeholder="delegate@example.com"
-            disabled={!canMutate || writeLocked}
-          />
-          <Button
-            ref={addTriggerRef}
-            type="submit"
-            loading={isPreviewing}
-            loadingLabel="Validating delegate"
-            disabled={!canMutate || !delegateEmail.trim() || writeLocked}
-          >
-            <MailPlus aria-hidden="true" /> Review delegate
-          </Button>
-        </form>
-        <Alert variant="info" icon={<ShieldCheck />}>
-          Changes require review and explicit confirmation before they are submitted.
-        </Alert>
-      </section>
+      {removeOnly ? null : (
+        <section className="delegate-add-panel" aria-labelledby="delegate-add-heading">
+          <div className="delegate-add-heading">
+            <h4 id="delegate-add-heading">Grant mailbox access</h4>
+            <p>Add an eligible internal user. You will review the exact change before it is submitted.</p>
+          </div>
+          <form className="delegate-add-form" onSubmit={handleAddSubmit} noValidate>
+            <Input
+              id="delegate-email"
+              label="Delegate primary email or alias"
+              hint="Enter one complete internal address. Partial names, wildcards, and bulk changes are not supported."
+              type="email"
+              autoComplete="off"
+              value={delegateEmail}
+              onChange={(event) => setDelegateEmail(event.target.value)}
+              placeholder="delegate@example.com"
+              disabled={!canMutate || writeLocked}
+            />
+            <Button
+              ref={addTriggerRef}
+              type="submit"
+              loading={isPreviewing}
+              loadingLabel="Validating delegate"
+              disabled={!canMutate || !delegateEmail.trim() || writeLocked}
+            >
+              <MailPlus aria-hidden="true" /> Review delegate
+            </Button>
+          </form>
+          <Alert variant="info" icon={<ShieldCheck />}>
+            Changes require review and explicit confirmation before they are submitted.
+          </Alert>
+        </section>
+      )}
       {!canMutate && (
         <Alert variant="warning" title="Read-only access">
           Administrator access is required to change delegates.
