@@ -47,11 +47,11 @@ export function administratorLabel(user: GoogleWorkspaceUser): string {
   return "Standard user";
 }
 
-/** Appended where another workflow is refused because of an open confirmation for the same user. */
 /** For a preview whose immutable ID is not that of the user on the page. */
 export const DIFFERENT_ACCOUNT_MESSAGE =
   "Google returned a different account than the one shown here. Nothing was changed. Refresh the user and review again.";
 
+/** Appended where another workflow is refused because of an open confirmation for the same user. */
 export const EARLIER_UNKNOWN_USER_CHANGE_HINT =
   "If an earlier change to this user has an unknown outcome, resolve it first with “Resolve an earlier unknown user change” below the search field.";
 
