@@ -37,7 +37,7 @@ export const OFFBOARDING_STEP_TITLES: Record<OffboardingStepId, string> = {
 export type OffboardingStepStatus =
   /** Not read yet, or being read again after a change. Never shown as finished. */
   | "loading"
-  /** A complete read shows something is still attached and WGASuite can act on it. */
+  /** A complete read shows something is still to do and WGASuite can act on it. */
   | "open"
   /** A complete, fresh read proves there is nothing left to do. */
   | "done"
@@ -63,6 +63,8 @@ export interface OffboardingStepState {
   items: readonly OffboardingStepItem[];
   /** ISO time at which the read behind this state finished; null while loading or after a failure. */
   readAt: string | null;
+  /** A change is running or has no confirmed outcome. The step never counts as handled then. */
+  unresolved?: boolean;
 }
 
 export type OffboardingStepStates = Record<OffboardingStepId, OffboardingStepState>;

@@ -118,12 +118,19 @@ describe("App URL routing", () => {
       { id: "organization-2", customer_id: "customer-2", name: "Other Workspace", description: null, created_at: "2026-11-14T08:00:00Z", updated_at: "2026-11-14T08:00:00Z" }
     ]);
     const events = userEvent.setup();
+    window.sessionStorage.setItem(
+      OFFBOARDING_PROGRESS_KEY,
+      JSON.stringify({ version: 1, organizationId: "organization-1", userId: "google-1", skipped: [] })
+    );
     render(<MemoryRouter initialEntries={["/directory/users"]}><App /></MemoryRouter>);
     await screen.findByRole("heading", { level: 1, name: "User directory" });
+    expect(window.sessionStorage.getItem(OFFBOARDING_PROGRESS_KEY)).not.toBeNull();
     await events.click(screen.getByRole("button", { name: /Active workspace/i }));
     await events.selectOptions(screen.getByLabelText("Customer"), "customer-2");
     expect(await screen.findByRole("heading", { level: 1, name: "Workspace overview" })).toBeVisible();
     expect(screen.queryByText("Access unavailable")).not.toBeInTheDocument();
+    // The offboarding page is not open and this role has no access to it; the progress goes anyway.
+    expect(window.sessionStorage.getItem(OFFBOARDING_PROGRESS_KEY)).toBeNull();
   });
   for (const role of ["customer_user", "platform_support"] as const) {
     it(`hides the customer-admin Deleted users route from ${role}`, async () => {

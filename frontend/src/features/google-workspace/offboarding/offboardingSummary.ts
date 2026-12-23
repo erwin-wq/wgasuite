@@ -11,7 +11,7 @@ export interface OffboardingStepView {
   state: OffboardingStepState;
   /** Like `state.status`, but a finished step without the time of its read is `unknown`. */
   status: OffboardingStepStatus;
-  /** The skip applies only while no read proves the step done. */
+  /** The skip applies only while no read proves the step done and no change is unresolved. */
   isSkipped: boolean;
   isHandled: boolean;
 }
@@ -39,8 +39,8 @@ export function summarizeOffboarding(
   const views = OFFBOARDING_STEP_IDS.map((id): OffboardingStepView => {
     const state = steps[id];
     const status = state.status === "done" && !hasReadTime(state) ? "unknown" : state.status;
-    const isSkipped = status !== "done" && skippedByChoice.includes(id);
-    return { id, state, status, isSkipped, isHandled: isSkipped || status === "done" };
+    const isSkipped = status !== "done" && !state.unresolved && skippedByChoice.includes(id);
+    return { id, state, status, isSkipped, isHandled: isSkipped || (status === "done" && !state.unresolved) };
   });
   const loading = views.filter((view) => view.status === "loading").map((view) => view.id);
   const leftCount = views.filter((view) => !view.isHandled).length;
@@ -60,10 +60,25 @@ export function withUnresolvedChanges(
   isUnresolved: (id: OffboardingStepId) => boolean
 ): OffboardingStepStates {
   const result = { ...steps };
+  // Google can assign licenses by organizational unit, so an unfinished move can still add one.
+  if (isUnresolved("org_unit") && steps.license.status === "done") {
+    result.license = {
+      ...steps.license,
+      status: "unknown",
+      summary: "The licenses can still change, because a move to another unit has no confirmed outcome.",
+      detail:
+        "Google can assign licenses by organizational unit. Finish or resolve the move first; then the licenses are read again."
+    };
+  }
   for (const id of OFFBOARDING_STEP_IDS) {
-    if (!isUnresolved(id) || steps[id].status === "loading") continue;
+    if (!isUnresolved(id)) continue;
+    if (steps[id].status === "loading") {
+      result[id] = { ...steps[id], unresolved: true };
+      continue;
+    }
     result[id] = {
       ...steps[id],
+      unresolved: true,
       status: "unknown",
       summary: "A change in this step has no confirmed outcome yet.",
       detail:

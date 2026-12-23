@@ -636,6 +636,15 @@ function App() {
     restoreSession();
   }, [activateAccountTheme, handleRequestError, loadWorkspace, resetThemeSession]);
 
+  // Also when the next organization has no access to the page that would drop it.
+  const progressOrganizationId = useRef("");
+  useEffect(() => {
+    if (progressOrganizationId.current && progressOrganizationId.current !== selectedOrganizationId) {
+      clearOffboardingProgress();
+    }
+    progressOrganizationId.current = selectedOrganizationId;
+  }, [selectedOrganizationId]);
+
   useEffect(() => {
     if (!selectedCustomerId) {
       return;
@@ -1674,6 +1683,8 @@ function App() {
                   organizationName={selectedOrganization?.name ?? null}
                   connectorConfig={googleWorkspaceConnectorConfig}
                   canManage={canManageConnectorCredentials}
+                  actorEmail={currentUser?.email ?? null}
+                  isPlatformAdmin={currentUser?.role === "platform_admin"}
                   onOpenGroup={openGroup}
                 />
             ) : currentRoute.id === "groups" ? (

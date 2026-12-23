@@ -161,6 +161,8 @@ export function UserSecurity({
 
   const completeAction = useCallback((message: string) => {
     setAction(null);
+    // Together with the rest: a later update would look like a second settled change.
+    setDialogUnresolved(false);
     setNotice(message);
     void load();
     onChanged?.();

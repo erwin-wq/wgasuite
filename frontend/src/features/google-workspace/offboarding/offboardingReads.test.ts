@@ -2,13 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   ApiError,
+  getGoogleWorkspaceLicenseChangeCatalogue,
   getGoogleWorkspaceUserById,
   getGoogleWorkspaceUserSecurity,
   listGmailDelegates,
   listGoogleWorkspaceUserGroupMemberships,
   listGoogleWorkspaceUserLicenses
 } from "../../../api/client";
-import { testGroups, testLicenses, testSecurity, testUser } from "./offboardingFixtures";
+import { testCatalogue, testConnector, testGroups, testLicenses, testSecurity, testUser } from "./offboardingFixtures";
 import {
   delegatesUnreadable,
   deriveDelegates,
@@ -25,9 +26,11 @@ import {
   readUserSteps,
   settleDelegates
 } from "./offboardingReads";
+import { refusalReason } from "./offboardingRefusals";
 
 vi.mock("../../../api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/client")>()),
+  getGoogleWorkspaceLicenseChangeCatalogue: vi.fn(),
   getGoogleWorkspaceUserById: vi.fn(),
   getGoogleWorkspaceUserSecurity: vi.fn(),
   listGmailDelegates: vi.fn(),
@@ -161,7 +164,7 @@ describe("suspension", () => {
 
 describe("organizational unit", () => {
   it("is done only when the unit differs from the first read", () => {
-    expect(deriveOrgUnit(testUser, "/Staff").status).toBe("open");
+    expect(deriveOrgUnit(testUser, "/Staff")).toMatchObject({ status: "open", items: [] });
     expect(deriveOrgUnit(testUser, null).status).toBe("open");
     expect(deriveOrgUnit({ ...testUser, org_unit_path: "/Left" }, "/Staff").status).toBe("done");
     expect(deriveOrgUnit({ ...testUser, org_unit_path: null }, "/Staff").status).toBe("unknown");
@@ -287,29 +290,95 @@ describe("groups", () => {
 });
 
 describe("licenses", () => {
+  const writable = testCatalogue(["Business", "Vault"]).products;
+
   it("is done with a caveat when a complete check finds nothing", () => {
-    const state = deriveLicense(testUser, testLicenses([], { unavailable_product_ids: ["x"] }));
+    expect(deriveLicense(testUser, testLicenses(), writable)).toMatchObject({
+      status: "done",
+      summary: "No reviewed license is assigned.",
+      detail: "Only the license products reviewed by WGASuite are checked."
+    });
+    const state = deriveLicense(testUser, testLicenses([], { unavailable_product_ids: ["x"] }), writable);
     expect(state.status).toBe("done");
-    expect(state.detail).toContain("Only the license products reviewed by WGASuite");
-    expect(state.detail).toContain("1 product was not available");
+    expect(state.summary).toBe("No license was found in the products that could be checked.");
+    expect(state.detail).toContain("1 product is not available to this tenant or could not be read");
   });
 
   it("never finishes an incomplete or empty check", () => {
-    expect(deriveLicense(testUser, testLicenses([], { incomplete: true, unchecked_sku_count: 2 })).status).toBe("unknown");
     expect(
-      deriveLicense(testUser, testLicenses([], { unavailable_product_ids: ["a", "b", "c"] })).status
+      deriveLicense(testUser, testLicenses([], { incomplete: true, unchecked_sku_count: 2 }), writable).status
+    ).toBe("unknown");
+    expect(
+      deriveLicense(testUser, testLicenses([], { unavailable_product_ids: ["a", "b", "c"] }), writable).status
     ).toBe("unknown");
   });
 
-  it("is open, or blocked for protected and archived users", () => {
+  it("is open, or blocked for protected users", () => {
     const inventory = testLicenses(["Business"]);
-    expect(deriveLicense(testUser, inventory).status).toBe("open");
-    expect(deriveLicense({ ...testUser, is_super_admin: null }, inventory).status).toBe("blocked");
-    expect(deriveLicense({ ...testUser, archived: true }, inventory).status).toBe("blocked");
+    expect(deriveLicense(testUser, inventory, writable).status).toBe("open");
+    for (const changes of [{ is_super_admin: null }, { archived: true }, { is_guest_user: true }]) {
+      expect(deriveLicense({ ...testUser, ...changes }, inventory, writable).status).toBe("blocked");
+    }
+  });
+
+  it("names the licenses that can be removed only in the Google Admin console", () => {
+    const blocked = deriveLicense(testUser, testLicenses(["Archived"]), writable);
+    expect(blocked.status).toBe("blocked");
+    expect(blocked.detail).toBe("WGASuite cannot remove Archived. Do that in the Google Admin console.");
+    const mixed = deriveLicense(testUser, testLicenses(["Business", "Gemini"]), writable);
+    expect(mixed.status).toBe("open");
+    expect(mixed.detail).toContain("cannot remove Gemini.");
+    expect(mixed.detail).not.toContain("Business");
+  });
+
+  it("does not claim that a license can be removed when that could not be read", async () => {
+    vi.mocked(listGoogleWorkspaceUserLicenses).mockResolvedValue(testLicenses(["Business"]));
+    vi.mocked(getGoogleWorkspaceLicenseChangeCatalogue).mockRejectedValue(new TypeError("offline"));
+    expect(await readLicenseStep("org-1", testUser, signal)).toMatchObject({
+      status: "unknown",
+      summary: "1 license is still assigned.",
+      detail: expect.stringContaining("could not check which licenses it can remove")
+    });
   });
 
   it("is unknown after a failed read", async () => {
     vi.mocked(listGoogleWorkspaceUserLicenses).mockRejectedValue(new ApiError("x", 403));
     expect((await readLicenseStep("org-1", testUser, signal)).status).toBe("unknown");
+  });
+});
+
+describe("refusals", () => {
+  const context = { connectorConfig: testConnector, actorEmail: "Me@example.test", isPlatformAdmin: false };
+  const steps = ["suspend", "apps", "app_passwords", "org_unit", "license"] as const;
+  const refused = (user: typeof testUser, other = context) =>
+    steps.filter((id) => refusalReason(id, user, other) !== null);
+
+  it("refuses nothing for an ordinary user", () => expect(refused(testUser)).toEqual([]));
+
+  it("protects the account of the connection, the service identity and the administrator's own account", () => {
+    const connectorConfig = { ...testConnector, service_account_email: "service@example.test" };
+    for (const [email, words] of [
+      ["admin@example.test", "connects to Google through this administrator account"],
+      ["me@example.test", "your own account"],
+      ["service@example.test", "service identity"]
+    ]) {
+      const user = { ...testUser, aliases: [email] };
+      const all = { ...context, connectorConfig, isPlatformAdmin: true };
+      expect(refused(user, all)).toEqual(steps);
+      expect(refusalReason("license", user, all)).toContain(words);
+    }
+  });
+
+  it("leaves the apps of an administrator to a platform administrator only", () => {
+    const admin = { ...testUser, is_delegated_admin: true };
+    expect(refused(admin)).toEqual(steps);
+    expect(refusalReason("apps", admin, context)).toContain("platform administrator");
+    expect(refused(admin, { ...context, isPlatformAdmin: true })).toEqual(["suspend", "org_unit", "license"]);
+  });
+
+  it("refuses everything but the suspension for a guest", () => {
+    for (const is_guest_user of [true, null]) {
+      expect(refused({ ...testUser, is_guest_user })).toEqual(["apps", "app_passwords", "org_unit", "license"]);
+    }
   });
 });

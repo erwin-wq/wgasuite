@@ -44,7 +44,7 @@ import {
   readOffboardingProgress,
   writeOffboardingProgress
 } from "./offboardingProgress";
-import { isProtectedAdministrator } from "./offboardingReads";
+import { isProtectedAdministrator } from "./offboardingRefusals";
 import { OffboardingReport } from "./OffboardingReport";
 import { OffboardingStatusBadge } from "./OffboardingStatusBadge";
 import { summarizeOffboarding, withUnresolvedChanges } from "./offboardingSummary";
@@ -56,6 +56,9 @@ interface OffboardingAssistantProps {
   connectorConfig: ConnectorConfig | null;
   /** Customer administrators only, for reading as well as for changing. */
   canManage: boolean;
+  /** The signed-in administrator; several workflows refuse a change to their own account. */
+  actorEmail: string | null;
+  isPlatformAdmin: boolean;
   onOpenGroup: (groupEmail: string) => void;
 }
 
@@ -65,17 +68,17 @@ const STEP_NOTES: Record<OffboardingStepId, string> = {
   delegates:
     "Gmail does not show or change the delegates of a suspended or archived user. Do this before you suspend the account.",
   suspend:
-    "A suspended user cannot sign in. No data is deleted. Administrators and archived users cannot be suspended here.",
+    "A suspended user cannot sign in. No data is deleted. Administrators, archived users, your own account and the accounts that WGASuite connects with cannot be suspended here.",
   apps:
-    "Each app needs its own confirmation. Changes are not possible for archived users. How Google handles this for a suspended user has not been verified live, so check the new status after each change.",
+    "Each app needs its own confirmation. Changes are not possible for guests, archived users and, unless you are a platform administrator, for anyone with an administrator role. How Google handles this for a suspended user has not been verified live, so check the new status after each change.",
   app_passwords:
-    "Each app password needs its own confirmation. Changes are not possible for archived users. How Google handles this for a suspended user has not been verified live, so check the new status after each change.",
+    "Each app password needs its own confirmation. Changes are not possible for guests, archived users and, unless you are a platform administrator, for anyone with an administrator role. How Google handles this for a suspended user has not been verified live, so check the new status after each change.",
   groups:
-    "An owner must first become a manager or member, and the last direct owner of a group is protected. External and indirect memberships cannot be removed here.",
+    "An owner must first become a manager or member, and the last direct owner of a group is protected. Arrange this in the group before you suspend the account, because opening a group leaves this page. External and indirect memberships cannot be removed here.",
   org_unit:
     "There is no unit that is right for everyone, so WGASuite cannot tell when this step is finished. It is done once a new read shows another unit than when you opened this page. If the user is already in the right unit, choose “Keep the current unit”.",
   license:
-    "The check covers only the license products reviewed by WGASuite. Licenses of administrators and archived users cannot be removed here."
+    "The check covers only the license products reviewed by WGASuite, and some license types can be removed only in the Google Admin console. Licenses of administrators, guests and archived users cannot be removed here."
 };
 
 function isMissingUser(error: unknown): boolean {
@@ -92,6 +95,8 @@ function Assistant({
   organizationName,
   connectorConfig,
   canManage,
+  actorEmail,
+  isPlatformAdmin,
   onOpenGroup
 }: OffboardingAssistantProps) {
   const {
@@ -103,12 +108,13 @@ function Assistant({
     refreshStep,
     refreshAfterChange,
     trackDelegateChange
-  } = useOffboardingSteps(organizationId);
+  } = useOffboardingSteps(organizationId, { connectorConfig, actorEmail, isPlatformAdmin });
   const [query, setQuery] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [isPicking, setIsPicking] = useState(false);
-  const [confirmSwitch, setConfirmSwitch] = useState(false);
+  /** The way out that waits for a confirmation. */
+  const [leaving, setLeaving] = useState<{ to: "user" } | { to: "group"; email: string } | null>(null);
   const [skipped, setSkipped] = useState<readonly OffboardingStepId[]>([]);
   const [expanded, setExpanded] = useState<readonly OffboardingStepId[]>([]);
   /** Opened panels stay mounted until another user is chosen. */
@@ -124,6 +130,7 @@ function Assistant({
   const focusSearch = useRef(false);
   const searchInput = useRef<HTMLInputElement>(null);
   const userHeading = useRef<HTMLHeadingElement>(null);
+  const groupTrigger = useRef<HTMLButtonElement | null>(null);
   const connectorReady = connectorConfig?.status === "connected";
 
   const openUser = useCallback(
@@ -135,7 +142,7 @@ function Assistant({
       setMounted([]);
       setPending({});
       setOutcomes({});
-      setConfirmSwitch(false);
+      setLeaving(null);
       setQuery("");
       start(nextUser);
     },
@@ -169,9 +176,10 @@ function Assistant({
 
   // After a reload: same organization, same immutable user, everything read again.
   useEffect(() => {
-    if (!organizationId || !canManage || hasUser.current) return;
+    if (!organizationId || hasUser.current) return;
+    // Also without permission: this drops the progress of another organization.
     const progress = readOffboardingProgress(organizationId);
-    if (!progress || !connectorReady) return;
+    if (!progress || !canManage || !connectorReady) return;
     void pick(
       async (signal) => {
         const found = await getGoogleWorkspaceUserById(organizationId, progress.userId, signal);
@@ -235,7 +243,7 @@ function Assistant({
     setMounted([]);
     setPending({});
     setOutcomes({});
-    setConfirmSwitch(false);
+    setLeaving(null);
     setNotice(message);
   }
 
@@ -484,26 +492,57 @@ function Assistant({
           <Button
             variant="secondary"
             size="sm"
-            aria-expanded={confirmSwitch}
-            onClick={() => setConfirmSwitch((current) => !current)}
+            aria-expanded={leaving?.to === "user"}
+            onClick={() => setLeaving((current) => (current?.to === "user" ? null : { to: "user" }))}
           >
             Choose another user
           </Button>
         </div>
       </Card>
 
-      {confirmSwitch ? (
-        <Alert variant="warning" title="Leave this user?">
-          <p>
-            {pendingTitles.length > 0
-              ? `A change is still running or has an unknown outcome in: ${pendingTitles.join(", ")}. Finish or resolve it first; after leaving you can no longer do that here.`
-              : "Your skipped steps are forgotten."}
-          </p>
+      {leaving ? (
+        <Alert
+          key={leaving.to === "group" ? leaving.email : "user"}
+          variant="warning"
+          title={leaving.to === "group" ? `Leave this page to open ${leaving.email}?` : "Leave this user?"}
+        >
+          {pendingTitles.length > 0 ? (
+            <p>
+              A change is still running or has an unknown outcome in: {pendingTitles.join(", ")}. Finish
+              or resolve it first; after leaving you can no longer do that here.
+            </p>
+          ) : null}
+          {leaving.to === "group" ? (
+            <p>
+              This page then forgets the organizational unit the user started in and the earlier check of
+              the mailbox delegates. A suspended user&apos;s delegates cannot be checked again. Your
+              skipped steps are kept, and every step is read again when you come back.
+            </p>
+          ) : pendingTitles.length === 0 ? (
+            <p>Your skipped steps are forgotten.</p>
+          ) : null}
           <div className="offboarding-actions">
-            <Button variant="danger" size="sm" onClick={() => leaveUser(null)}>
-              {pendingTitles.length > 0 ? "Leave anyway" : "Leave this user"}
+            <Button
+              variant="danger"
+              size="sm"
+              onClick={() => (leaving.to === "group" ? onOpenGroup(leaving.email) : leaveUser(null))}
+            >
+              {pendingTitles.length > 0
+                ? "Leave anyway"
+                : leaving.to === "group"
+                  ? "Leave and open the group"
+                  : "Leave this user"}
             </Button>
-            <Button variant="secondary" size="sm" onClick={() => setConfirmSwitch(false)}>
+            <Button
+              variant="secondary"
+              size="sm"
+              // The question appears above the list of groups, possibly out of view.
+              autoFocus={leaving.to === "group"}
+              onClick={() => {
+                setLeaving(null);
+                if (leaving.to === "group") groupTrigger.current?.focus();
+              }}
+            >
               Stay
             </Button>
           </div>
@@ -519,8 +558,11 @@ function Assistant({
           {user.is_super_admin || user.is_delegated_admin
             ? "This user is an administrator."
             : "The administrator status of this user could not be verified."}{" "}
-          WGASuite does not suspend or move administrators and does not remove their licenses. Remove
-          the role in the Google Admin console, then choose “Read everything again”.
+          WGASuite does not suspend or move administrators and does not remove their licenses.{" "}
+          {isPlatformAdmin
+            ? ""
+            : "Their apps and app passwords can be removed only by a WGASuite platform administrator. "}
+          Remove the role in the Google Admin console, then choose “Read everything again”.
         </Alert>
       ) : null}
 
@@ -551,7 +593,10 @@ function Assistant({
                             variant="ghost"
                             size="sm"
                             aria-label={`Open group ${item.label}`}
-                            onClick={() => onOpenGroup(item.label)}
+                            onClick={(event) => {
+                              groupTrigger.current = event.currentTarget;
+                              setLeaving({ to: "group", email: item.label });
+                            }}
                           >
                             Open group <ExternalLink aria-hidden="true" />
                           </Button>
@@ -620,7 +665,7 @@ function Assistant({
                   >
                     <RefreshCw aria-hidden="true" /> Read again
                   </Button>
-                  {status !== "done" ? (
+                  {status !== "done" && !state.unresolved ? (
                     <Button
                       variant="ghost"
                       size="sm"

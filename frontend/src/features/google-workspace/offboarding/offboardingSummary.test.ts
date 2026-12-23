@@ -50,9 +50,25 @@ describe("offboarding summary", () => {
     expect(state.groups.status).toBe("loading");
     expect(state.license.status).toBe("done");
     expect(summarizeOffboarding(state, []).isFinished).toBe(false);
-    expect(summarizeOffboarding(withUnresolvedChanges(steps(), (id) => id === "apps"), ["apps"])).toMatchObject({
-      skipped: ["apps"],
-      isFinished: true
+  });
+
+  it("does not count a step with an unresolved change as handled, even when it is skipped or read again", () => {
+    for (const status of ["open", "loading", "done"] as const) {
+      const state = withUnresolvedChanges(steps({ apps: { status } }), (id) => id === "apps");
+      expect(summarizeOffboarding(state, ["apps"])).toMatchObject({
+        skipped: [],
+        leftCount: 1,
+        isFinished: false
+      });
+    }
+  });
+
+  it("does not trust an empty license list while a move is unresolved", () => {
+    const moving = (id: OffboardingStepId) => id === "org_unit";
+    expect(withUnresolvedChanges(steps(), moving).license).toMatchObject({
+      status: "unknown",
+      summary: expect.stringContaining("move to another unit")
     });
+    expect(withUnresolvedChanges(steps({ license: { status: "open" } }), moving).license.status).toBe("open");
   });
 });

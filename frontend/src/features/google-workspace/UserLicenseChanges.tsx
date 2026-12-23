@@ -1,5 +1,5 @@
 import { AlertTriangle, KeyRound, ShieldAlert } from "lucide-react";
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   ApiError,
@@ -160,6 +160,7 @@ export function UserLicenseChanges({
   const controller = useRef<AbortController | null>(null);
   const generation = useRef(0);
   const inFlight = useRef(false);
+  const reasonId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const firstField = useRef<HTMLSelectElement>(null);
 
@@ -472,9 +473,11 @@ export function UserLicenseChanges({
           {catalogueError ? <Alert variant="warning">{catalogueError}</Alert> : null}
           {assignments.length > 0 ? (
             <ul className="user-license-changes__list" aria-label="License changes">
-              {assignments.map((assignment) => {
+              {assignments.map((assignment, index) => {
                 const reviewed = writable(catalogue, assignment) !== null;
                 const blocked = adminProtected || !reviewed || locked;
+                const isReadOnly = catalogue !== null && !reviewed;
+                const readOnlyId = isReadOnly ? `${reasonId}-${index}` : undefined;
                 return (
                   <li key={`${assignment.product_id}:${assignment.sku_id}`}>
                     <span>{assignment.sku_name}</span>
@@ -493,11 +496,18 @@ export function UserLicenseChanges({
                       variant="danger"
                       size="sm"
                       disabled={blocked}
+                      aria-describedby={readOnlyId}
                       onClick={() => open("license_remove", assignment)}
                       aria-label={`Remove ${assignment.sku_name}`}
                     >
                       Remove
                     </Button>
+                    {isReadOnly ? (
+                      <small id={readOnlyId}>
+                        WGASuite cannot {removeOnly ? "remove" : "change or remove"} this license type.
+                        Use the Google Admin console.
+                      </small>
+                    ) : null}
                   </li>
                 );
               })}

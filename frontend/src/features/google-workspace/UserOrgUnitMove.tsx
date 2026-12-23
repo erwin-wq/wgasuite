@@ -28,9 +28,13 @@ import {
   UserChangeUnknownResolution,
   type UserChangeResolvedHandler
 } from "./UserChangeUnknownResolution";
-import { EARLIER_UNKNOWN_USER_CHANGE_HINT } from "./googleWorkspaceUserPresentation";
+import {
+  DIFFERENT_ACCOUNT_MESSAGE,
+  EARLIER_UNKNOWN_USER_CHANGE_HINT
+} from "./googleWorkspaceUserPresentation";
 import type { OffboardingPanelProps } from "./offboarding/offboardingContract";
 import { UnconfirmedChangeNotice } from "./UnconfirmedChangeNotice";
+import { UnresolvedChangeNotice } from "./UnresolvedChangeNotice";
 import { isUnansweredChange, useUnresolvedReport } from "./useUnresolvedReport";
 import { UserOrgUnitMoveAdminCoverage } from "./UserOrgUnitMoveAdminCoverage";
 
@@ -151,6 +155,9 @@ export function UserOrgUnitMove({
   const [ambiguousPreview, setAmbiguousPreview] =
     useState<GoogleWorkspaceUserOrgUnitMovePreview | null>(null);
   const [unresolved, setUnresolved] = useState<UnresolvedUserChange | null>(null);
+  /** Whether the form to resolve the change is shown; its correlation ID stays in view either way. */
+  const [reference, setReference] = useState<"open" | "parked" | "reopened">("open");
+  const [referenceClosed, setReferenceClosed] = useState(false);
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState<"load" | "preview" | "move" | "reconcile" | null>(null);
   const [feedback, setFeedback] = useState<{ type: "success" | "error" | "warning"; message: string } | null>(null);
@@ -198,6 +205,8 @@ export function UserOrgUnitMove({
     setPreview(null);
     setAmbiguousPreview(null);
     setUnresolved(null);
+    setReference("open");
+    setReferenceClosed(false);
     setUnanswered(false);
     setConfirmed(false);
     setBusy(null);
@@ -205,6 +214,13 @@ export function UserOrgUnitMove({
     mutationInFlight.current = false;
     return () => controller.current?.abort();
   }, [organizationId, user.id, user.org_unit_path]);
+
+  function settleUnresolved() {
+    setUnresolved(null);
+    setAmbiguousPreview(null);
+    setUnanswered(false);
+    setFeedback(null);
+  }
 
   async function openPicker() {
     if (!canMutate || restriction || busy) return;
@@ -244,10 +260,14 @@ export function UserOrgUnitMove({
         selected.id,
         requestController.signal
       );
-      if (current === sequence.current) {
-        setPreview(result);
-        setConfirmed(false);
+      if (current !== sequence.current) return;
+      if (result.target_google_id !== user.id) {
+        setOpen(false);
+        setFeedback({ type: "error", message: DIFFERENT_ACCOUNT_MESSAGE });
+        return;
       }
+      setPreview(result);
+      setConfirmed(false);
     } catch (error) {
       if (!requestController.signal.aborted && current === sequence.current) {
         setFeedback({ type: "error", message: errorMessage(error) });
@@ -318,6 +338,8 @@ export function UserOrgUnitMove({
       ) {
         setOpen(false);
         setAmbiguousPreview(change);
+        setReference("open");
+        setReferenceClosed(false);
         setUnresolved(error.correlationId ? {
           correlationId: error.correlationId,
           label: "Organizational Unit move",
@@ -360,34 +382,42 @@ export function UserOrgUnitMove({
         <div className={`user-status-feedback ${feedback.type}`} role={feedback.type === "error" ? "alert" : "status"}>
           {feedback.type === "success" ? <CheckCircle2 aria-hidden="true" /> : <AlertCircle aria-hidden="true" />}
           <span>{feedback.message}</span>
-          {feedback.type === "warning" && ambiguousPreview && (
-            <button type="button" className="secondary-button" onClick={() => void reconcile(ambiguousPreview, sequence.current)} disabled={busy !== null}>
-              <RefreshCw aria-hidden="true" /> Check again
-            </button>
-          )}
         </div>
       )}
-      {canMutate && unresolved && busy !== "reconcile" && (
+      {/* Apart from the feedback, which the picker clears. */}
+      {ambiguousPreview && (
+        <div className="user-status-feedback warning">
+          <span>The move to {ambiguousPreview.destination_org_unit_path} has no confirmed outcome.</span>
+          <button type="button" className="secondary-button" onClick={() => void reconcile(ambiguousPreview, sequence.current)} disabled={busy !== null}>
+            <RefreshCw aria-hidden="true" /> Check again
+          </button>
+        </div>
+      )}
+      {canMutate && unresolved && reference !== "parked" && busy !== "reconcile" && (
         <UserChangeUnknownResolution
           key={unresolved.correlationId}
           organizationId={organizationId}
           change={unresolved}
+          autoFocus={reference === "reopened"}
           onResolved={async (result) => {
-            setUnresolved(null);
-            setAmbiguousPreview(null);
-            setFeedback(null);
+            settleUnresolved();
             await onChangeResolved(result);
           }}
-          onDismiss={() => setUnresolved(null)}
+          onReferenceClosed={() => setReferenceClosed(true)}
+          onDismiss={() => setReference("parked")}
         />
       )}
+      {canMutate && unresolved && reference === "parked" ? (
+        <UnresolvedChangeNotice
+          title={`The ${unresolved.label} has an unknown outcome`}
+          correlationId={unresolved.correlationId}
+          onReopen={() => setReference("reopened")}
+          onDismiss={referenceClosed ? settleUnresolved : undefined}
+        />
+      ) : null}
       {onUnresolvedChange && busy === null && (unanswered || (ambiguousPreview && !unresolved)) ? (
         <UnconfirmedChangeNotice
-          onGiveUp={() => {
-            setUnanswered(false);
-            setAmbiguousPreview(null);
-            setFeedback(null);
-          }}
+          onGiveUp={settleUnresolved}
         />
       ) : null}
       {open && (

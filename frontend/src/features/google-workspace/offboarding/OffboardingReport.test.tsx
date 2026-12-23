@@ -94,7 +94,7 @@ describe("OffboardingReport", () => {
       "Not covered by this report"
     ]);
     const groups = step("groups");
-    expect(groups).toHaveTextContent("Open: something is still attached");
+    expect(groups).toHaveTextContent("Open: still to do");
     expect(groups).toHaveTextContent("Two groups left.");
     expect(groups).toHaveTextContent("One is external.");
     expect(groups).toHaveTextContent("team@northstar.example.invalid (member)");
@@ -117,7 +117,7 @@ describe("OffboardingReport", () => {
   });
 
   it.each([
-    ["open", "Open: something is still attached"],
+    ["open", "Open: still to do"],
     ["blocked", "Blocked: WGASuite cannot do this"],
     ["unknown", "Unknown: the state could not be verified"],
     ["loading", "Still being read"]
@@ -150,6 +150,18 @@ describe("OffboardingReport", () => {
     expect(step("apps")).toHaveTextContent("Still attached at the time of the read:Calendar helper");
     expect(step("license")).toHaveTextContent("Skipped by choice. State: Unknown");
     expect(step("license")).toHaveTextContent("No list of what is still attached is available");
+  });
+
+  it("does not speak of attached things for the suspension and the unit", () => {
+    renderReport({ suspend: { status: "open" }, org_unit: { status: "open" } }, ["org_unit"]);
+    expect(step("suspend")).toHaveTextContent("Open: still to do");
+    for (const id of ["suspend", "org_unit"] as const) expect(step(id)).not.toHaveTextContent(/attached/i);
+  });
+
+  it("does not count a skipped step with an unresolved change", () => {
+    renderReport({ apps: { status: "unknown", unresolved: true } }, ["apps"]);
+    expect(screen.getByText("Not complete: 1 step of 7 not done")).toBeInTheDocument();
+    expect(step("apps")).not.toHaveTextContent("Skipped");
   });
 
   it("stays not complete when an unskipped step is left next to a skipped one", () => {

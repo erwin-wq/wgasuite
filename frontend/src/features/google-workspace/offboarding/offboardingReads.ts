@@ -1,5 +1,6 @@
 import {
   ApiError,
+  getGoogleWorkspaceLicenseChangeCatalogue,
   getGoogleWorkspaceUserById,
   getGoogleWorkspaceUserSecurity,
   listGmailDelegates,
@@ -8,6 +9,7 @@ import {
 } from "../../../api/client";
 import type {
   GmailDelegateList,
+  GoogleWorkspaceLicenseWritableProduct,
   GoogleWorkspaceUser,
   GoogleWorkspaceUserGroupMembership,
   GoogleWorkspaceUserGroupMembershipResult,
@@ -23,13 +25,11 @@ import type {
   OffboardingStepState,
   OffboardingStepStatus
 } from "./offboardingContract";
+import { isProtectedAdministrator, refusalReason, UNKNOWN_CONTEXT } from "./offboardingRefusals";
 
 const GROUP_PAGE_SIZE = 25;
 /** Up to 500 memberships. A user with more is reported as unknown, never as finished. */
 export const GROUP_PAGE_LIMIT = 20;
-
-const ADMIN_DETAIL =
-  "This is an administrator account, or its administrator status could not be verified. Remove the administrator role in the Google Admin console first.";
 
 function step(
   id: OffboardingStepId,
@@ -84,11 +84,6 @@ export function offboardingReadError(error: unknown): string {
   if (error.status === 404) return "Google no longer returns this user.";
   if (error.status === 403) return "You do not have permission to read this for the organization.";
   return "Read this step again. If it keeps failing, check the connection to Google Workspace.";
-}
-
-/** Unknown administrator flags count as an administrator, as in the guarded workflows. */
-export function isProtectedAdministrator(user: GoogleWorkspaceUser): boolean {
-  return user.is_super_admin !== false || user.is_delegated_admin !== false;
 }
 
 // Delegates
@@ -203,8 +198,10 @@ export function settleDelegates(
 
 // Suspension and organizational unit, both from one fresh user read
 
-export function deriveSuspend(user: GoogleWorkspaceUser): OffboardingStepState {
-  const admin = isProtectedAdministrator(user);
+export function deriveSuspend(
+  user: GoogleWorkspaceUser,
+  context = UNKNOWN_CONTEXT
+): OffboardingStepState {
   if (user.suspended) {
     const bySystem = user.suspension_reason?.trim().toUpperCase() !== "ADMIN";
     return step(
@@ -214,7 +211,7 @@ export function deriveSuspend(user: GoogleWorkspaceUser): OffboardingStepState {
       joinDetails(
         bySystem &&
           "The suspension is not verified as set by an administrator, so Google may lift it.",
-        admin &&
+        isProtectedAdministrator(user) &&
           "The account may still hold an administrator role. Remove the role in the Google Admin console."
       )
     );
@@ -230,16 +227,16 @@ export function deriveSuspend(user: GoogleWorkspaceUser): OffboardingStepState {
       "WGASuite cannot suspend archived accounts. Check the account in the Google Admin console, or skip this step."
     );
   }
-  if (admin) {
-    return step("suspend", "blocked", "The account is active and protected.", ADMIN_DETAIL);
-  }
+  const reason = refusalReason("suspend", user, context);
+  if (reason) return step("suspend", "blocked", "The account is active and protected.", reason);
   return step("suspend", "open", "The account is active and the user can sign in.");
 }
 
 /** `firstPath` is the unit first read on this page visit; there is no other proof of a move. */
 export function deriveOrgUnit(
   user: GoogleWorkspaceUser,
-  firstPath: string | null
+  firstPath: string | null,
+  context = UNKNOWN_CONTEXT
 ): OffboardingStepState {
   const path = user.org_unit_path;
   if (!path) {
@@ -248,16 +245,8 @@ export function deriveOrgUnit(
   if (firstPath && path !== firstPath) {
     return step("org_unit", "done", `Moved from ${firstPath} to ${path}.`);
   }
-  const items = [{ key: "org_unit", label: path }];
-  const summary = `The user is in ${path}.`;
-  const reason = isProtectedAdministrator(user)
-    ? ADMIN_DETAIL
-    : user.archived || user.deletion_time
-      ? "Archived and deleted users cannot be moved here."
-      : user.is_guest_user !== false
-        ? "This is a guest account, or its guest status could not be verified, so it cannot be moved."
-        : null;
-  return step("org_unit", reason ? "blocked" : "open", summary, reason, items);
+  const reason = refusalReason("org_unit", user, context);
+  return step("org_unit", reason ? "blocked" : "open", `The user is in ${path}.`, reason);
 }
 
 export interface UserStepsResult {
@@ -270,12 +259,13 @@ export async function readUserSteps(
   organizationId: string,
   userId: string,
   firstPath: string | null,
-  signal: AbortSignal
+  signal: AbortSignal,
+  context = UNKNOWN_CONTEXT
 ): Promise<UserStepsResult> {
   try {
     const user = await getGoogleWorkspaceUserById(organizationId, userId, signal);
     if (user.id !== userId) throw new Error("Unexpected user");
-    return { user, steps: [deriveSuspend(user), deriveOrgUnit(user, firstPath)] };
+    return { user, steps: [deriveSuspend(user, context), deriveOrgUnit(user, firstPath, context)] };
   } catch (error) {
     const detail = offboardingReadError(error);
     return { user: null, steps: [failedStep("suspend", detail), failedStep("org_unit", detail)] };
@@ -286,9 +276,9 @@ export async function readUserSteps(
 
 function deriveSecuritySection(
   id: "apps" | "app_passwords",
-  user: GoogleWorkspaceUser,
   section: GoogleWorkspaceUserSecuritySection & { truncated: boolean },
-  items: OffboardingStepItem[]
+  items: OffboardingStepItem[],
+  reason: string | null
 ): OffboardingStepState {
   const noun = id === "apps" ? "connected app" : "app password";
   if (section.status !== "ok") return failedStep(id, securitySectionMessage(section));
@@ -297,43 +287,47 @@ function deriveSecuritySection(
       id,
       "unknown",
       `At least ${plural(items.length, noun)}; the list is incomplete.`,
-      "Google returned more than WGASuite reads at once. Remove the ones shown, then read this step again.",
+      joinDetails(
+        "Google returned more than WGASuite reads at once.",
+        reason ?? "Remove the ones shown, then read this step again."
+      ),
       items
     );
   }
   if (items.length === 0) return step(id, "done", `There are no ${noun}s.`);
   return step(
     id,
-    user.archived ? "blocked" : "open",
+    reason ? "blocked" : "open",
     `${plural(items.length, noun)} ${items.length === 1 ? "remains" : "remain"}.`,
-    user.archived ? "Archived users cannot be changed here. Use the Google Admin console." : null,
+    reason,
     items
   );
 }
 
 export function deriveSecurity(
   user: GoogleWorkspaceUser,
-  security: GoogleWorkspaceUserSecurity
+  security: GoogleWorkspaceUserSecurity,
+  context = UNKNOWN_CONTEXT
 ): readonly [OffboardingStepState, OffboardingStepState] {
   return [
     deriveSecuritySection(
       "apps",
-      user,
       security.oauth_tokens,
       security.oauth_tokens.items.map((token) => ({
         key: token.client_id,
         label: token.display_text ?? token.client_id,
         detail: plural(token.scopes.length, "scope")
-      }))
+      })),
+      refusalReason("apps", user, context)
     ),
     deriveSecuritySection(
       "app_passwords",
-      user,
       security.app_passwords,
       security.app_passwords.items.map((password) => ({
         key: String(password.code_id),
         label: password.name ?? `App password ${password.code_id}`
-      }))
+      })),
+      refusalReason("app_passwords", user, context)
     )
   ];
 }
@@ -341,12 +335,13 @@ export function deriveSecurity(
 export async function readSecuritySteps(
   organizationId: string,
   user: GoogleWorkspaceUser,
-  signal: AbortSignal
+  signal: AbortSignal,
+  context = UNKNOWN_CONTEXT
 ): Promise<readonly [OffboardingStepState, OffboardingStepState]> {
   try {
     const security = await getGoogleWorkspaceUserSecurity(organizationId, user.id, signal);
     if (security.user.id !== user.id) throw new Error("Unexpected user");
-    return deriveSecurity(user, security);
+    return deriveSecurity(user, security, context);
   } catch (error) {
     const detail = userSecurityErrorMessage(error);
     return [failedStep("apps", detail), failedStep("app_passwords", detail)];
@@ -434,9 +429,12 @@ export async function readGroupsStep(
 
 // Licenses
 
+/** `writable` lists what WGASuite can remove; null when that is not known. */
 export function deriveLicense(
   user: GoogleWorkspaceUser,
-  inventory: GoogleWorkspaceUserLicenseInventory
+  inventory: GoogleWorkspaceUserLicenseInventory,
+  writable: readonly GoogleWorkspaceLicenseWritableProduct[] | null,
+  context = UNKNOWN_CONTEXT
 ): OffboardingStepState {
   const items = inventory.assignments.map((assignment) => ({
     key: `${assignment.product_id}:${assignment.sku_id}`,
@@ -452,40 +450,84 @@ export function deriveLicense(
       "unknown",
       `Found ${plural(items.length, "license")}; the check is incomplete.`,
       nothingChecked
-        ? "Google made none of the reviewed products available for this check."
+        ? "None of the reviewed products is available to this tenant or could be read."
         : `${plural(inventory.unchecked_sku_count, "license type")} could not be checked. Read this step again.`,
       items
     );
   }
-  const caveat = joinDetails(
-    items.length === 0 && "Only the license products reviewed by WGASuite are checked.",
+  const skipped =
     unavailable > 0 &&
-      `${plural(unavailable, "product")} ${unavailable === 1 ? "was" : "were"} not available to this tenant and skipped.`
-  );
-  if (items.length === 0) return step("license", "done", "No reviewed license is assigned.", caveat);
-  const reason = isProtectedAdministrator(user)
-    ? ADMIN_DETAIL
-    : user.archived
-      ? "Licenses of archived users cannot be changed here. Use the Google Admin console."
-      : null;
+    `${plural(unavailable, "product")} ${unavailable === 1 ? "is" : "are"} not available to this tenant or could not be read, so a license for ${unavailable === 1 ? "it" : "them"} is not seen here.`;
+  if (items.length === 0) {
+    return step(
+      "license",
+      "done",
+      skipped
+        ? "No license was found in the products that could be checked."
+        : "No reviewed license is assigned.",
+      joinDetails(skipped, "Only the license products reviewed by WGASuite are checked.")
+    );
+  }
+
+  const summary = `${plural(items.length, "license")} ${items.length === 1 ? "is" : "are"} still assigned.`;
+  const reason = refusalReason("license", user, context);
+  if (reason) return step("license", "blocked", summary, joinDetails(reason, skipped), items);
+  if (!writable) {
+    return step(
+      "license",
+      "unknown",
+      summary,
+      joinDetails(
+        "WGASuite could not check which licenses it can remove. Read this step again.",
+        skipped
+      ),
+      items
+    );
+  }
+  const elsewhere = inventory.assignments
+    .filter(({ product_id, sku_id }) => !isRemovableLicense(writable, product_id, sku_id))
+    .map((assignment) => assignment.sku_name);
   return step(
     "license",
-    reason ? "blocked" : "open",
-    `${plural(items.length, "license")} ${items.length === 1 ? "is" : "are"} still assigned.`,
-    joinDetails(reason, caveat),
+    elsewhere.length === items.length ? "blocked" : "open",
+    summary,
+    joinDetails(
+      elsewhere.length > 0 &&
+        `WGASuite cannot remove ${elsewhere.join(", ")}. Do that in the Google Admin console.`,
+      skipped
+    ),
     items
+  );
+}
+
+function isRemovableLicense(
+  writable: readonly GoogleWorkspaceLicenseWritableProduct[],
+  productId: string,
+  skuId: string
+): boolean {
+  return writable.some(
+    (product) => product.product_id === productId && product.skus.some((sku) => sku.sku_id === skuId)
   );
 }
 
 export async function readLicenseStep(
   organizationId: string,
   user: GoogleWorkspaceUser,
-  signal: AbortSignal
+  signal: AbortSignal,
+  context = UNKNOWN_CONTEXT
 ): Promise<OffboardingStepState> {
   try {
     const inventory = await listGoogleWorkspaceUserLicenses(organizationId, user.id, signal);
     if (inventory.user.id !== user.id) throw new Error("Unexpected user");
-    return deriveLicense(user, inventory);
+    let writable: readonly GoogleWorkspaceLicenseWritableProduct[] | null = null;
+    if (inventory.assignments.length > 0) {
+      try {
+        writable = (await getGoogleWorkspaceLicenseChangeCatalogue(organizationId, signal)).products;
+      } catch {
+        // The licenses were read; only what WGASuite can do with them stays unknown.
+      }
+    }
+    return deriveLicense(user, inventory, writable, context);
   } catch (error) {
     return failedStep("license", licensingErrorMessage(error));
   }

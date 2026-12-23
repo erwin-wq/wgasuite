@@ -13,7 +13,7 @@ import { summarizeOffboarding } from "./offboardingSummary";
 
 const STATUS_WORDS: Record<OffboardingStepStatus, string> = {
   loading: "Still being read",
-  open: "Open: something is still attached",
+  open: "Open: still to do",
   done: "Done",
   blocked: "Blocked: WGASuite cannot do this",
   unknown: "Unknown: the state could not be verified"
@@ -141,7 +141,7 @@ export function OffboardingReport({ organizationName, user, steps, skipped }: Of
                     ))}
                   </ul>
                 </>
-              ) : isSkipped ? <p>No list of what is still attached is available for this skipped step.</p> : null}
+              ) : isSkipped && id !== "suspend" && id !== "org_unit" ? <p>No list of what is still attached is available for this skipped step.</p> : null}
               <p className="offboarding-report__read">
                 Read from Google: {formatTime(step.readAt) ?? "no completed read"}
               </p>

@@ -344,6 +344,34 @@ test("a skipped step survives a reload and only IDs are kept", async ({ page }, 
   expectClean();
 });
 
+test("opening a group asks first and keeps only the skipped steps", async ({ page }, testInfo) => {
+  desktopOnly(testInfo);
+  const { tenant, expectClean } = await setUp(page, { delegates: [] });
+  await openUser(page);
+  await expect(badge(page, "Connected apps")).toHaveText("To do");
+  await step(page, "Connected apps").getByRole("button", { name: "Skip this step" }).click();
+  await suspend(page);
+  await expect(step(page, "Mailbox delegates")).toContainText("before the account was suspended");
+
+  await page.getByText("Show 1 item for Group memberships").click();
+  await page.getByRole("button", { name: `Open group ${GROUP}` }).click();
+  await expect(page.getByText(`Leave this page to open ${GROUP}?`)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stay" })).toBeFocused();
+  await expectAccessible(page, ".offboarding");
+  await page.getByRole("button", { name: "Stay" }).click();
+  await expect(page.getByRole("button", { name: `Open group ${GROUP}` })).toBeFocused();
+  await page.getByRole("button", { name: `Open group ${GROUP}` }).click();
+  await page.getByRole("button", { name: "Leave and open the group" }).click();
+  await expect(page).toHaveURL(/\/directory\/groups$/);
+
+  await page.goBack();
+  await expect(page.getByRole("heading", { level: 2, name: "Alex Example" })).toBeVisible();
+  await expect(badge(page, "Connected apps")).toHaveText("Skipped");
+  await expect(badge(page, "Mailbox delegates")).toHaveText("Blocked");
+  expect(writes(tenant)).toEqual(["users/suspend"]);
+  expectClean();
+});
+
 test("switching the organization drops the user, the skips and late answers", async ({ page }, testInfo) => {
   desktopOnly(testInfo);
   // The platform administrator sees both customers.

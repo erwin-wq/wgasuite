@@ -1,5 +1,6 @@
 import type {
   ConnectorConfig,
+  GoogleWorkspaceLicenseWritableCatalogue,
   GoogleWorkspaceUser,
   GoogleWorkspaceUserGroupMembershipResult,
   GoogleWorkspaceUserLicenseInventory,
@@ -73,6 +74,19 @@ export function testGroups(
     omitted_external_count: 0,
     omitted_indirect_count: 0,
     ...changes
+  };
+}
+
+/** The license types that WGASuite can remove. */
+export function testCatalogue(skuIds: string[] = ["Business"]): GoogleWorkspaceLicenseWritableCatalogue {
+  return {
+    products: [
+      {
+        product_id: "product",
+        product_name: "Workspace",
+        skus: skuIds.map((sku_id) => ({ sku_id, sku_name: sku_id }))
+      }
+    ]
   };
 }
 

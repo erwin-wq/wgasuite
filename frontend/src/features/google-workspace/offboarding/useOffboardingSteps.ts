@@ -9,7 +9,6 @@ import {
 } from "./offboardingContract";
 import {
   delegatesFor,
-  isProtectedAdministrator,
   loadingStep,
   readDelegatesStep,
   readGroupsStep,
@@ -18,6 +17,7 @@ import {
   readUserSteps,
   settleDelegates
 } from "./offboardingReads";
+import { refusalReason, type OffboardingContext } from "./offboardingRefusals";
 
 type ReadId = "user" | "delegates" | "security" | "groups" | "license";
 
@@ -60,7 +60,11 @@ function loadingStates(ids: readonly OffboardingStepId[]): Partial<OffboardingSt
  * Reads every step independently. A newer read of the same kind, another user or an unmount aborts
  * the running one, and its late answer is ignored.
  */
-export function useOffboardingSteps(organizationId: string) {
+export function useOffboardingSteps(organizationId: string, context: OffboardingContext) {
+  const latestContext = useRef(context);
+  useEffect(() => {
+    latestContext.current = context;
+  });
   const [user, setUser] = useState<GoogleWorkspaceUser | null>(null);
   const [steps, setSteps] = useState<OffboardingStepStates>(
     () => loadingStates(OFFBOARDING_STEP_IDS) as OffboardingStepStates
@@ -108,11 +112,17 @@ export function useOffboardingSteps(organizationId: string) {
         let freshUser: GoogleWorkspaceUser | null = null;
         if (read === "user") {
           const firstPath = firstPaths.current.get(user.id) ?? null;
-          const result = await readUserSteps(organizationId, user.id, firstPath, signal);
+          const result = await readUserSteps(
+            organizationId,
+            user.id,
+            firstPath,
+            signal,
+            latestContext.current
+          );
           results = result.steps;
           freshUser = result.user;
         } else if (read === "security") {
-          results = await readSecuritySteps(organizationId, user, signal);
+          results = await readSecuritySteps(organizationId, user, signal, latestContext.current);
         } else if (read === "delegates") {
           const changesBefore = delegateChange.current.count;
           const result = await readDelegatesStep(organizationId, user.id, signal);
@@ -128,7 +138,7 @@ export function useOffboardingSteps(organizationId: string) {
         } else if (read === "groups") {
           results = [await readGroupsStep(organizationId, user, signal)];
         } else {
-          results = [await readLicenseStep(organizationId, user, signal)];
+          results = [await readLicenseStep(organizationId, user, signal, latestContext.current)];
         }
         if (controllers.current[read] !== controller) return null;
 
@@ -144,14 +154,15 @@ export function useOffboardingSteps(organizationId: string) {
         const previous = latestUser.current;
         latestUser.current = freshUser;
         setUser(freshUser);
-        // These steps were judged with the older account flags.
-        if (
-          previous &&
-          (previous.archived !== freshUser.archived ||
-            isProtectedAdministrator(previous) !== isProtectedAdministrator(freshUser))
-        ) {
-          void run("security", freshUser);
-          void run("license", freshUser);
+        // These steps were judged with the older account details.
+        for (const [read, id] of [["security", "apps"], ["license", "license"]] as const) {
+          if (
+            previous &&
+            refusalReason(id, previous, latestContext.current) !==
+              refusalReason(id, freshUser, latestContext.current)
+          ) {
+            void run(read, freshUser);
+          }
         }
         if (
           previous &&

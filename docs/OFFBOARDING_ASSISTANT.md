@@ -31,20 +31,26 @@ Two steps behave differently from what you may expect:
 - **Mailbox delegates after the suspension.** Gmail no longer answers for a suspended owner. If the
   last read before the suspension showed no delegates, the step stays *Done*, says that this cannot
   be checked again now, and keeps the time of that earlier read, also in the report. That proof is
-  kept in memory only. It is gone after a reload or after leaving the user, and when a later read of
-  the active account finds delegates or fails, or a delegate change is submitted after it. The step
-  is then *Blocked*, as it is for a user who was already suspended when you opened the page: skip
+  kept in memory only. It is gone after a reload, after opening any other page of WGASuite or after
+  leaving the user, and when a later read of the active account finds delegates or fails, or a
+  delegate change is submitted after it. The step is then *Blocked*, as it is for a user who was already suspended when you opened the page: skip
   it, or reactivate the account to read the delegates.
 - **Organizational unit.** WGASuite does not know which unit is right. The step is done only when a
   read shows another unit than when the page was opened. That starting point is not kept: after a
-  reload the step is open again. Use **Keep the current unit** then.
+  reload or a visit to another page the step is open again. Use **Keep the current unit** then.
+
+**Any navigation inside WGASuite leaves the page**, not only a reload: an unresolved change, the
+proof about the delegates and the starting unit are lost, while the skipped steps are kept. **Open
+group** asks first and names the steps with an unresolved change; the menu and the back button do not
+ask. If the user owns groups, arrange another owner and change the role of the user in the group
+**before** you suspend the account.
 
 ## Statuses
 
 | Status | Meaning |
 | --- | --- |
 | Reading | Not read yet, or being read again after a change. |
-| To do (*Open* in the report) | A complete read shows something is still attached, and WGASuite can act on it. |
+| To do (*Open* in the report) | A complete read shows something is still to do, and WGASuite can act on it. |
 | Done | A complete read shows nothing left to do. For delegates of a suspended user this is the last read before the suspension. |
 | Blocked | The read succeeded, but WGASuite cannot act. The step says why and what to do instead. |
 | Unknown | The read failed, was cut off or was incomplete. |
@@ -55,6 +61,10 @@ Two steps behave differently from what you may expect:
 - **Skipped** is a choice of the administrator, not a status from Google. The report shows a skipped
   step as skipped, with its state and what was still attached. A skipped step that a read proves done
   counts as done.
+- A step with a running or unresolved change is never handled, also not when it is skipped: the
+  license actions stay locked and the offboarding is not complete. The skip counts again afterwards.
+- While a move to another unit is running or unresolved, the license step cannot be done either,
+  because Google can assign licenses by organizational unit.
 
 ## Report
 
@@ -77,14 +87,33 @@ Not covered:
 
 Known refusals:
 
+The page shows a step as *Blocked*, with the reason, for every refusal below that it can recognize.
+
 - **Administrators:** suspension, OU move and license removal refuse super administrators and
   delegated administrators, and accounts whose administrator status Google does not report. Revoking
-  an app or deleting an app password of an administrator needs a WGASuite platform administrator.
-- **Archived users:** app, app password, license and OU changes are refused.
+  an app or deleting an app password of an administrator needs a WGASuite platform administrator;
+  for a platform administrator these two steps are not blocked.
+- **Your own account, the delegated administrator and the service identity of the connection:**
+  suspension, app, app password, OU and license changes are refused, also for a platform
+  administrator.
+- **Guests,** and accounts whose guest status Google does not report: app, app password, OU and
+  license changes are refused.
+- **Archived users:** suspension, app, app password, license and OU changes are refused.
+- **Not visible beforehand:** WGASuite also refuses an app or app password change by a customer
+  administrator when the user holds an administrator role that Google reports only in the role
+  assignments. The refusal then appears in the dialog.
+- **Another account behind the address:** a suspension or OU move is refused before the confirmation
+  when the preview is for another immutable user ID than the user on the page.
 - **Groups:** an owner must first be made a member, and the last direct owner is protected.
   External and indirect memberships cannot be removed here.
 - **Licenses:** the check covers only the catalogue reviewed in
-  [LIC-001_LICENSING.md](LIC-001_LICENSING.md). A license outside it is not seen.
+  [LIC-001_LICENSING.md](LIC-001_LICENSING.md). A license outside it is not seen, and neither is one
+  for a product that is not available to the tenant or could not be read; the step says so, also when
+  it is done.
+- **License types that WGASuite only reads,** such as archived-user, education and Gemini licenses:
+  remove these in the Google Admin console. With only such licenses left the step is *Blocked*. With
+  others next to them it is *To do* and names the ones to remove there. When WGASuite cannot read
+  which types it can remove, the step is *Unknown*.
 
 ## Privacy
 
@@ -107,13 +136,13 @@ While a change is unresolved, its step stays *Unknown* on the page and in the re
 read shows.
 
 1. Stay on the page. Reading again or hiding the actions of a step keeps the unresolved change;
-   leaving the user, reloading or changing the organization loses it.
+   leaving the user, opening another page, reloading or changing the organization loses it.
 2. If a correlation ID is shown, keep it. It is also in the audit log.
 3. Check or resolve the change in the step itself:
 
 | Change | Way out |
 | --- | --- |
-| Suspend, OU move | **Check status** or **Check again**, or resolve by correlation ID, on this step or under **Resolve an earlier unknown user change** on the user lookup page. |
+| Suspend, OU move | **Check status** or **Check again**, or resolve by correlation ID. After **Leave unresolved** a notice with the correlation ID stays; **Resolve this change** opens it again. It can also be done under **Resolve an earlier unknown user change** on the user lookup page. |
 | App, app password | Resolve in the dialog. After closing it, a notice with the correlation ID stays; **Resolve this change** opens it again ([DIR-0015_RECOVERY.md](DIR-0015_RECOVERY.md)). |
 | License | The same dialog and notice ([LIC-001.2_RECOVERY.md](LIC-001.2_RECOVERY.md)). |
 | Delegate, group membership | **Check status** or **Check current state**. When WGASuite can no longer check it, **Stop checking and refresh** reads the list again; this claims nothing about the outcome. If the item is still there, review the removal again. |

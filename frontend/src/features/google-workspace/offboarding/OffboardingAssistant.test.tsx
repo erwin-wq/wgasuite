@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   executeGoogleWorkspaceUserStatusChange,
+  getGoogleWorkspaceLicenseChangeCatalogue,
   getGoogleWorkspaceUserById,
   getGoogleWorkspaceUserSecurity,
   listGmailDelegates,
@@ -20,11 +21,12 @@ import type { GoogleWorkspaceUser } from "../../../types";
 import { useUnresolvedReport } from "../useUnresolvedReport";
 import { OffboardingAssistant } from "./OffboardingAssistant";
 import { OFFBOARDING_PROGRESS_KEY, type OffboardingPanelProps, type OffboardingReportProps } from "./offboardingContract";
-import { testConnector, testGroups, testLicenses, testSecurity, testUser } from "./offboardingFixtures";
+import { testCatalogue, testConnector, testGroups, testLicenses, testSecurity, testUser } from "./offboardingFixtures";
 
 vi.mock("../../../api/client", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/client")>()),
   executeGoogleWorkspaceUserStatusChange: vi.fn(),
+  getGoogleWorkspaceLicenseChangeCatalogue: vi.fn(),
   getGoogleWorkspaceUserById: vi.fn(),
   getGoogleWorkspaceUserSecurity: vi.fn(),
   listGmailDelegates: vi.fn(),
@@ -100,6 +102,8 @@ function renderPage(overrides = {}) {
     organizationName: "Example",
     connectorConfig: testConnector,
     canManage: true,
+    actorEmail: "admin-user@example.test",
+    isPlatformAdmin: false,
     onOpenGroup: vi.fn(),
     ...overrides
   };
@@ -131,6 +135,7 @@ beforeEach(() => {
   });
   vi.mocked(listGoogleWorkspaceUserGroupMemberships).mockResolvedValue(testGroups());
   vi.mocked(listGoogleWorkspaceUserLicenses).mockResolvedValue(testLicenses(["Business"]));
+  vi.mocked(getGoogleWorkspaceLicenseChangeCatalogue).mockResolvedValue(testCatalogue());
 });
 
 describe("OffboardingAssistant", () => {
@@ -633,13 +638,33 @@ describe("OffboardingAssistant", () => {
     expect(screen.getByRole("heading", { name: "Example Person" })).toBeVisible();
   });
 
-  it("opens a group from the overview", async () => {
+  it("drops the progress of another organization, also without permission in the new one", () => {
+    window.sessionStorage.setItem(
+      OFFBOARDING_PROGRESS_KEY,
+      JSON.stringify({ version: 1, organizationId: "org-1", userId: "user-1", skipped: [] })
+    );
+    const { rerender, props } = renderPage({ connectorConfig: null });
+    expect(window.sessionStorage.getItem(OFFBOARDING_PROGRESS_KEY)).not.toBeNull();
+    rerender(<OffboardingAssistant {...props} organizationId="org-2" canManage={false} />);
+    expect(window.sessionStorage.getItem(OFFBOARDING_PROGRESS_KEY)).toBeNull();
+  });
+
+  it("asks before it opens a group, and keeps the progress", async () => {
     vi.mocked(listGoogleWorkspaceUserGroupMemberships).mockResolvedValue(testGroups(["g@example.test"]));
     const { props } = renderPage();
     const events = await openUser();
-    await events.click(
-      await screen.findByRole("button", { name: "Open group g@example.test", hidden: true })
-    );
+    const trigger = await screen.findByRole("button", { name: "Open group g@example.test", hidden: true });
+    await events.click(trigger);
+    expect(screen.getByText("Leave this page to open g@example.test?")).toBeVisible();
+    expect(screen.getByText(/forgets the organizational unit the user started in/)).toBeVisible();
+    expect(screen.queryByText("Your skipped steps are forgotten.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stay" })).toHaveFocus();
+    await events.click(screen.getByRole("button", { name: "Stay" }));
+    expect(props.onOpenGroup).not.toHaveBeenCalled();
+
+    await events.click(trigger);
+    await events.click(screen.getByRole("button", { name: "Leave and open the group" }));
+    expect(window.sessionStorage.getItem(OFFBOARDING_PROGRESS_KEY)).not.toBeNull();
     expect(props.onOpenGroup).toHaveBeenCalledWith("g@example.test");
   });
 });
