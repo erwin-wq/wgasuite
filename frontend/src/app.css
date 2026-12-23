@@ -7987,6 +7987,79 @@ h4 {
   }
 }
 
+/* Offboarding report: screen */
+.offboarding-report-panel { display: grid; gap: var(--space-4); min-width: 0; }
+.offboarding-report-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.offboarding-report-toolbar p { margin: 0; color: var(--color-text-secondary); }
+.offboarding-report { padding: var(--space-5); border: 1px solid var(--color-border-default); border-radius: var(--radius-md); background: var(--color-surface-primary); color: var(--color-text-primary); min-width: 0; overflow-wrap: anywhere; }
+.offboarding-report h2, .offboarding-report h3, .offboarding-report p { margin: 0 0 var(--space-2); }
+.offboarding-report__headline { font-size: 1.15rem; font-weight: 700; }
+.offboarding-report__facts { display: grid; gap: var(--space-2); margin: 0 0 var(--space-4); }
+.offboarding-report__facts > div { display: grid; grid-template-columns: minmax(0, 13rem) minmax(0, 1fr); gap: var(--space-3); }
+.offboarding-report__facts dt, .offboarding-report__status, .offboarding-report__items-heading { font-weight: 650; }
+.offboarding-report__facts dd { margin: 0; }
+.offboarding-report__steps { margin: 0; padding: 0; list-style: none; }
+.offboarding-report__steps > li, .offboarding-report__not-covered { padding-block: var(--space-4); border-block-start: 1px solid var(--color-border-default); }
+.offboarding-report ul { margin: 0 0 var(--space-2); padding-inline-start: 1.25rem; }
+.offboarding-report__read { color: var(--color-text-secondary); font-size: 0.875rem; }
+
+/* Offboarding report: print. Every rule needs the report on the page, so other pages print as before. */
+@media print {
+  /* Drop everything that is not the report, its content or one of its ancestors. */
+  body:has(.offboarding-report) *:not(:has(.offboarding-report), .offboarding-report, .offboarding-report *) {
+    display: none !important;
+  }
+
+  /* The ancestors stay, but without layout, colors or clipping of the application shell. */
+  :root:has(.offboarding-report),
+  :root:has(.offboarding-report) :has(.offboarding-report) {
+    background: #fff !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    color-scheme: light !important;
+    display: block !important;
+    height: auto !important;
+    margin: 0 !important;
+    max-width: none !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    padding: 0 !important;
+    position: static !important;
+    transform: none !important;
+  }
+
+  .offboarding-report {
+    border: 0;
+    border-radius: 0;
+    font-size: 10.5pt;
+    padding: 0;
+  }
+
+  .offboarding-report,
+  .offboarding-report * {
+    background: #fff !important;
+    border-color: #777 !important;
+    color: #000 !important;
+  }
+
+  .offboarding-report h2,
+  .offboarding-report h3,
+  .offboarding-report__items-heading {
+    break-after: avoid;
+  }
+
+  .offboarding-report header,
+  .offboarding-report__step-head,
+  .offboarding-report__not-covered,
+  .offboarding-report ul > li {
+    break-inside: avoid;
+  }
+
+  .offboarding-report__read {
+    break-before: avoid;
+  }
+}
+
 .tenant-dashboard-actions { display: flex; justify-content: flex-end; margin-block-end: var(--space-4); }
 .tenant-onboarding { display: grid; gap: var(--space-5); min-width: 0; }
 .replacement-workflow { display: grid; gap: var(--space-4); padding: var(--space-4); border: 1px solid var(--color-border); background: var(--color-surface-subtle); min-width: 0; }
