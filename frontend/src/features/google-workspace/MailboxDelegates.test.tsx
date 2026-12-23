@@ -479,3 +479,124 @@ describe("MailboxDelegates", () => {
     expect(executeGmailDelegateChange).toHaveBeenCalledTimes(1);
   });
 });
+
+describe("MailboxDelegates in the offboarding assistant", () => {
+  const removePreview: GmailDelegateChangePreview = {
+    ...createPreview,
+    operation: "remove",
+    delegate_primary_email: "delegate@primary.example"
+  };
+  const ambiguous = new ApiError("private timeout", 504, "google_timeout", {
+    reconciliationAvailable: true
+  });
+
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.mocked(listGmailDelegates).mockResolvedValue(populatedList);
+    vi.mocked(previewGmailDelegateChange).mockResolvedValue(removePreview);
+  });
+
+  async function revoke(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+    await user.click(await screen.findByRole("button", { name: "Revoke access" }));
+  }
+
+  it("hides the add form with removeOnly and keeps removal available", async () => {
+    renderDelegates({ removeOnly: true });
+    expect(await screen.findByRole("button", { name: "Remove" })).toBeEnabled();
+    expect(screen.queryByText("Grant mailbox access")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Delegate primary email or alias")).not.toBeInTheDocument();
+  });
+
+  it("reports one confirmed removal once, and not its preview or cancel", async () => {
+    vi.mocked(executeGmailDelegateChange).mockResolvedValue({
+      operation: "remove",
+      owner_primary_email: owner.primary_email,
+      delegate_primary_email: removePreview.delegate_primary_email,
+      message: "Access was revoked."
+    } as Awaited<ReturnType<typeof executeGmailDelegateChange>>);
+    const onChanged = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = renderDelegates({ onChanged, removeOnly: true });
+    await user.click(await screen.findByRole("button", { name: "Remove" }));
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(onChanged).not.toHaveBeenCalled();
+
+    await revoke(user);
+    expect(await screen.findByText("Access was revoked.")).toBeVisible();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <MailboxDelegates organizationId="organization-1" owner={{ ...owner }} canMutate removeOnly />
+    );
+    expect(screen.getByText("Access was revoked.")).toBeVisible();
+  });
+
+  it("does not report a definitive failure", async () => {
+    vi.mocked(executeGmailDelegateChange).mockRejectedValue(
+      new ApiError("private", 409, "gmail_delegate_not_found")
+    );
+    const onChanged = vi.fn();
+    renderDelegates({ onChanged });
+    await revoke(userEvent.setup());
+    expect(await screen.findByText(/no longer exists/)).toBeVisible();
+    expect(onChanged).not.toHaveBeenCalled();
+  });
+
+  it("keeps an unknown removal through a failed refresh and an equal owner, then reports it once", async () => {
+    vi.mocked(executeGmailDelegateChange).mockRejectedValue(ambiguous);
+    vi.mocked(reconcileGmailDelegateChange).mockResolvedValueOnce({
+      ...verifiedReconciliation,
+      operation: "remove",
+      status: "unknown",
+      message: "Not observed yet."
+    });
+    const onChanged = vi.fn();
+    const user = userEvent.setup();
+    const { rerender } = renderDelegates({ onChanged });
+    await revoke(user);
+    expect(await screen.findByText("Not observed yet.")).toBeVisible();
+    expect(onChanged).not.toHaveBeenCalled();
+
+    vi.mocked(listGmailDelegates).mockRejectedValueOnce(
+      new ApiError("private", 429, "google_rate_limited")
+    );
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeVisible();
+    rerender(
+      <MailboxDelegates
+        organizationId="organization-1"
+        owner={{ ...owner }}
+        canMutate
+        onChanged={onChanged}
+      />
+    );
+    expect(screen.getByText("Outcome unknown")).toBeVisible();
+
+    const check = deferred<GmailDelegateReconciliationResult>();
+    vi.mocked(reconcileGmailDelegateChange).mockReturnValueOnce(check.promise);
+    await user.click(screen.getByRole("button", { name: "Check status" }));
+    // A list read would abort the running check and leave the unknown outcome stuck.
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    check.resolve({ ...verifiedReconciliation, operation: "remove", message: "Now absent." });
+
+    expect(await screen.findByText("Now absent.")).toBeVisible();
+    expect(screen.queryByText("Outcome unknown")).not.toBeInTheDocument();
+    expect(executeGmailDelegateChange).toHaveBeenCalledTimes(1);
+    expect(onChanged).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not report a change that finishes after unmounting", async () => {
+    const pending = deferred<Awaited<ReturnType<typeof executeGmailDelegateChange>>>();
+    vi.mocked(executeGmailDelegateChange).mockReturnValue(pending.promise);
+    const onChanged = vi.fn();
+    const { unmount } = renderDelegates({ onChanged });
+    await revoke(userEvent.setup());
+    unmount();
+    pending.resolve({ message: "Late." } as Awaited<ReturnType<typeof executeGmailDelegateChange>>);
+    await pending.promise;
+    await Promise.resolve();
+    expect(onChanged).not.toHaveBeenCalled();
+    expect(listGmailDelegates).toHaveBeenCalledTimes(1);
+  });
+});

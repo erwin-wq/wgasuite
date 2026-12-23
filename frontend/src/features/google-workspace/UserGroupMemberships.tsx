@@ -1,7 +1,7 @@
 import { ExternalLink, RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { ApiError, listGoogleWorkspaceUserGroupMemberships } from "../../api/client";
+import { listGoogleWorkspaceUserGroupMemberships } from "../../api/client";
 import { Button } from "../../components/ui/Button";
 import { DataTable, DataTablePagination, type DataTableColumn } from "../../components/ui/DataTable";
 import { Badge } from "../../components/ui/Feedback";
@@ -10,33 +10,12 @@ import type {
   GoogleWorkspaceUserGroupMembership,
   GoogleWorkspaceUserGroupMembershipResult
 } from "../../types";
+import { membershipsErrorMessage } from "./groupMembershipErrors";
 
 interface UserGroupMembershipsProps {
   organizationId: string;
   user: GoogleWorkspaceUser;
   onOpenGroup: (groupEmail: string) => void;
-}
-
-function membershipsErrorMessage(error: unknown): string {
-  if (!(error instanceof ApiError)) {
-    return "Group memberships could not be loaded. Check the connection and try again.";
-  }
-
-  const messages: Record<string, string> = {
-    google_operation_budget_exceeded:
-      "This page exceeded the safe verification limit. Reduce the page size and try again.",
-    google_page_token_invalid:
-      "This result page expired. Refresh memberships to start again.",
-    missing_scope_or_permission:
-      "Google denied this request. Verify the read-only Directory group scope and delegated administrator privileges.",
-    google_rate_limited: "Google rate-limited this request. Wait a moment and try again.",
-    google_timeout: "Google timed out while verifying memberships. Try again shortly.",
-    google_network_error: "Google could not be reached. Check the connection and try again.",
-    google_service_unavailable: "Google is temporarily unavailable. Try again shortly."
-  };
-  if (error.code && messages[error.code]) return messages[error.code];
-  if (error.status === 403) return "Administrator access is required for this organization.";
-  return error.message;
 }
 
 export function UserGroupMemberships({
