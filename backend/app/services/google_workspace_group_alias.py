@@ -58,22 +58,22 @@ from app.services.google_workspace_groups import (
     GoogleWorkspaceGroupsService,
 )
 from app.services.google_workspace_mutation_safety import (
-    CONFIRMATION_LIFETIME,
     RECONCILIATION_BACKOFF_SECONDS,
     RECONCILIATION_MAX_WAIT_SECONDS,
     BoundedReconciliationWindow,
     ConfirmationReissueConflict,
     acquire_mutation_claim_lock,
+    conclude_unresolved_confirmation,
     confirmation_blocks_new_preview,
     confirmation_claim_is_active,
     confirmation_is_expired,
+    confirmation_is_unresolved,
     confirmation_token_digest,
     consume_confirmation,
     is_ambiguous_mutation_error,
     issue_confirmation,
     reissue_confirmation,
     set_confirmation_status,
-    transition_confirmation_status,
 )
 from app.services.google_workspace_user_lookup import GoogleWorkspaceUserLookup
 
@@ -94,9 +94,6 @@ GROUP_ALIAS_INELIGIBLE_CODES = frozenset(
         GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_STATE_CHANGED,
     }
 )
-UNRESOLVED_STATUSES = ("unknown", "executing")
-# An executing row younger than this may still have its single write in flight.
-STALE_EXECUTING_AFTER = CONFIRMATION_LIFETIME
 
 
 @dataclass(frozen=True)
@@ -368,7 +365,7 @@ class GoogleWorkspaceGroupAliasService:
         )
         if (
             confirmation is None
-            or confirmation.status not in UNRESOLVED_STATUSES
+            or not confirmation_is_unresolved(confirmation.status, confirmation.consumed_at)
             or confirmation.alias_key != normalized
         ):
             raise GoogleWorkspaceError(
@@ -409,7 +406,7 @@ class GoogleWorkspaceGroupAliasService:
                 return self._conclude(
                     confirmation, digest, group.id, normalized, observed, attempts
                 )
-        if observed is not None and self._write_settled(confirmation):
+        if observed is not None:
             # The bounded window ended with a successful read that still shows the opposite
             # state: the uncertain write is concluded as not applied, releasing the group.
             return self._conclude(confirmation, digest, group.id, normalized, observed, attempts)
@@ -444,10 +441,11 @@ class GoogleWorkspaceGroupAliasService:
                 GoogleWorkspaceGroupAliasConfirmation.id == correlation_id,
                 GoogleWorkspaceGroupAliasConfirmation.organization_id == organization_id,
                 GoogleWorkspaceGroupAliasConfirmation.operation.in_(GROUP_ALIAS_OPERATIONS),
-                GoogleWorkspaceGroupAliasConfirmation.status.in_(UNRESOLVED_STATUSES),
             )
         )
-        if confirmation is None or not self._write_settled(confirmation):
+        if confirmation is None or not confirmation_is_unresolved(
+            confirmation.status, confirmation.consumed_at
+        ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE
             )
@@ -469,16 +467,6 @@ class GoogleWorkspaceGroupAliasService:
         )
         return self._conclude(confirmation, digest, group.id, alias, alias in aliases, 1)
 
-    @staticmethod
-    def _write_settled(confirmation: GoogleWorkspaceGroupAliasConfirmation) -> bool:
-        """Unknown rows are settled; an executing row only once its write cannot be running."""
-
-        if confirmation.status == "unknown":
-            return True
-        return confirmation.consumed_at is not None and confirmation_is_expired(
-            confirmation.consumed_at + STALE_EXECUTING_AFTER
-        )
-
     def _conclude(
         self,
         confirmation: GoogleWorkspaceGroupAliasConfirmation,
@@ -491,13 +479,12 @@ class GoogleWorkspaceGroupAliasService:
         applied = alias_present == (confirmation.operation == "group_alias_add")
         # Compare-and-set on this attempt: a concurrent conclusion, or a later attempt that
         # re-issued the row, leaves it untouched and nothing is reported as concluded.
-        if not transition_confirmation_status(
+        if not conclude_unresolved_confirmation(
             self.db,
             GoogleWorkspaceGroupAliasConfirmation,
             confirmation.id,
+            "reconciled" if applied else "failed",
             token_digest=token_digest,
-            expected=UNRESOLVED_STATUSES,
-            status="reconciled" if applied else "failed",
         ):
             raise GoogleWorkspaceError(
                 GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE

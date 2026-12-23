@@ -682,6 +682,10 @@ def test_timeout_is_ambiguous_and_read_only_reconciliation_finds_created_unit(
     )
     assert len(factory.client.calls) == 1
     assert orgunits.list_calls[-1]["request_timeout_seconds"] <= 5
+    row = db_session.scalar(select(GoogleWorkspaceOrgUnitCreationConfirmation))
+    assert row is not None
+    db_session.refresh(row)
+    assert (row.status, row.created_org_unit_id) == ("reconciled", "id:created")
 
 
 def test_read_only_reconciliation_reports_unknown_when_creation_is_not_observed(

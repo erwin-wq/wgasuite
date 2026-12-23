@@ -1345,6 +1345,7 @@ def test_resolving_unknown_add_on_deleted_group_records_not_applied(db_session: 
         ("pending", None, False),
         ("succeeded", 30, False),
         ("executing", 0, False),  # the single write may still be running
+        ("executing", 9, False),  # past the confirmation window, still inside the lease
         ("executing", 30, True),  # crashed mid-write long ago
     ],
 )
@@ -1375,6 +1376,29 @@ def test_resolve_unknown_only_accepts_settled_unresolved_rows(
         == GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE
     )
     assert confirmation(db_session).status == status
+
+
+def test_reconcile_never_closes_a_live_executing_row(db_session: Session) -> None:
+    setup = setup_service(db_session)
+    preview = ambiguous_add(setup, [])
+    row = confirmation(db_session)
+    row.status = "executing"
+    row.consumed_at = datetime.now(UTC)
+    db_session.commit()
+    # Google would already show the alias, but the original request may still be running.
+    setup.factory.responses = [
+        *resolution(["sales@example.test"]),
+        alias_list("sales@example.test"),
+    ]
+
+    with pytest.raises(GoogleWorkspaceError) as caught:
+        reconcile(setup, preview)
+
+    assert (
+        caught.value.code
+        == GoogleWorkspaceErrorCode.GOOGLE_GROUP_ALIAS_RECONCILIATION_NOT_AVAILABLE
+    )
+    assert confirmation(db_session).status == "executing"
 
 
 def test_api_resolve_unknown_is_customer_admin_only_and_audited(
